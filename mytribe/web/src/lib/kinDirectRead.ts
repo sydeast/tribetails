@@ -80,9 +80,17 @@ export function kinDtoFromDoc(id: string, data: Record<string, unknown>): KinDto
   };
 }
 
-/** Reads the roster for one household. Throws whatever Firestore throws; the caller decides the fallback. */
+/**
+ * Reads the roster for one household. Throws whatever Firestore throws; the caller decides the fallback.
+ *
+ * #2900: `getDocs` does not throw when it cannot reach the server. It resolves
+ * with what the local cache holds, which on a first open is nothing, and the
+ * page then told a household with Kin that it had none. An empty answer counts
+ * only when the server gave it.
+ */
 export async function readKinDirect(kinfolkId: string): Promise<GetMyKinResult> {
   const snap = await getDocs(collection(firestore, 'families', kinfolkId, 'kin'));
+  if (snap.empty && snap.metadata.fromCache) throw new Error('kin roster: the server was not reached');
   const kin: KinDto[] = [];
   for (const d of snap.docs) {
     const dto = kinDtoFromDoc(d.id, d.data() as Record<string, unknown>);

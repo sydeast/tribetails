@@ -406,8 +406,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * owner's own words. It imports `lib/firestoreAdmin.ts`, `lib/staffGate.ts`,
  * `lib/logger.ts` and `lib/wrapTrigger.ts`, all already here, so the entry is
  * the only module it adds.
+ *
+ * 481 since #2904: `admin/getInvoiceTotals.ts`, the Invoices tiles and Home's
+ * Outstanding over every matching invoice. Every module it imports was already
+ * here, so the entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 480;
+const MAX_OWN_EAGER_MODULES = 481;
 
 interface Edge {
   spec: string;

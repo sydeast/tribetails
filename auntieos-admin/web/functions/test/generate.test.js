@@ -8,6 +8,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
+const { modelReply } = require('./fixtures/modelReply');
 const fs = require('node:fs');
 const path = require('node:path');
 const gen = require('../generate.js');
@@ -119,9 +120,9 @@ function fullDb() {
 function fakeAnthropic(text, { fail = false } = {}) {
   return {
     messages: {
-      async create() {
+      async create(req) {
         if (fail) throw new Error('overloaded_error');
-        return { content: [{ type: 'text', text }], usage: { input_tokens: 10, output_tokens: 20 } };
+        return { content: [{ type: 'text', text: modelReply(req, text) }], usage: { input_tokens: 10, output_tokens: 20 } };
       },
     },
   };
@@ -319,7 +320,7 @@ function scriptedAnthropic(texts, { failOn = -1 } = {}) {
         calls.push(req);
         if (calls.length - 1 === failOn) throw new Error('overloaded_error');
         const text = texts[calls.length - 1] ?? '';
-        return { content: [{ type: 'text', text }], usage: {} };
+        return { content: [{ type: 'text', text: modelReply(req, text) }], usage: {} };
       },
     },
   };
@@ -669,7 +670,7 @@ describe('buildUserMessage', () => {
     const msg = gen.buildUserMessage(base);
     // raw notes come after the last DATA_END (trusted operator input, not data)
     const tail = msg.split('<DATA_END>').pop();
-    assert.ok(tail.includes('RAW NOTES FROM SYD'));
+    assert.ok(tail.includes('RAW NOTES FROM THE OFFICE'));
     assert.ok(tail.includes('fed the cats'));
     assert.ok(msg.startsWith('COMMUNICATION TYPE:'));
   });
@@ -957,7 +958,7 @@ function visitModel(replies) {
         const reply = replies[Math.min(i, replies.length - 1)];
         i += 1;
         return typeof reply === 'string'
-          ? { content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage: {} }
+          ? { content: [{ type: 'text', text: modelReply(req, reply) }], stop_reason: 'end_turn', usage: {} }
           : reply;
       },
     },

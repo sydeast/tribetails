@@ -2,6 +2,7 @@ import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../lib/firestoreAdmin';
 import { logEvent } from '../lib/logger';
+import { captureFunctionError } from '../lib/sentry';
 import { wrapTrigger } from '../lib/wrapTrigger';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { enqueueNotification } from '../notifications/dispatcher';
@@ -14,6 +15,7 @@ import {
   mirrorStamp,
   projectChanged,
   toFlatFields,
+  withMirrorRetry,
 } from './kinMirror';
 import { isInactiveKinStatus } from '../lib/kinStatus';
 import { adoptUnlinkedFlatKinByName, healKinLink, resolveKinLink } from '../lib/kinLink';
@@ -341,7 +343,7 @@ export const onFamilyKinWrite = onDocumentWritten(
     // Mirror to the flat AuntieOS kin/ collection. Best-effort: a mirror fault
     // must not block the kinfolk-facing notification below.
     try {
-      const mirrored = await mirrorFamilyKinToFlat(kinfolkId, kinId, before, after);
+      const mirrored = await withMirrorRetry(() => mirrorFamilyKinToFlat(kinfolkId, kinId, before, after));
       if (linkWasWritten(after, mirrored)) {
         // #2350: this Kin now has an admin record it did not have when this
         // write was made, so its stored id moved off the card. A visit booked
@@ -351,11 +353,15 @@ export const onFamilyKinWrite = onDocumentWritten(
         await recordVisitKinIdsAfterLink(kinfolkId, 'onFamilyKinWrite');
       }
     } catch (err) {
+      // #2918: the admin now has no copy of this write, or no record of this
+      // Kin at all, and nothing tries again. Reported as the error it is;
+      // `repair:kin-pairs` is what puts the pair right.
+      const sentryId = captureFunctionError(err, { function: 'onFamilyKinWrite', kind: 'mirror', kinfolkId, kinId });
       logEvent({
-        severity: 'warn',
+        severity: 'error',
         function: 'onFamilyKinWrite',
         event: 'mirror.flat.failed',
-        extra: { kinfolkId, kinId, err: (err as Error)?.message },
+        extra: { kinfolkId, kinId, err: (err as Error)?.message, sentryId },
       });
     }
 

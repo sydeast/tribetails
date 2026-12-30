@@ -172,6 +172,8 @@ fun HomeScreen(
     onOpenVisit: (sessionId: String) -> Unit = { onNavigate(Destination.Sessions) },
     /** #2002: a Gatekeeper row opens that household's profile. */
     onOpenHousehold: (kinfolkId: String) -> Unit = { onNavigate(Destination.Directory) },
+    /** #2899: Cash Flow's Outstanding opens Invoices on its Open tab, the ones it counts. */
+    onOpenOutstanding: () -> Unit = { onNavigate(Destination.Invoices) },
 ) {
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
@@ -584,7 +586,7 @@ fun HomeScreen(
                                         CashFlowRow(
                                             "Outstanding", formatMoney(outstandingTotal),
                                             if (outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
-                                        ) { onNavigate(Destination.Invoices) }
+                                        ) { onOpenOutstanding() }
                                         Text(
                                             "${outstanding.count} unpaid invoice${if (outstanding.count == 1) "" else "s"}",
                                             style = AuntieTheme.typography.bodySmall,

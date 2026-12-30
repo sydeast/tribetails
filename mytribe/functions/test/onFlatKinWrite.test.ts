@@ -473,6 +473,22 @@ describe('#2290: a link to a household copy that is not there finds the Kin the 
    * ties a record to the household's Kin can be an edit: a record from before
    * the link existed, saved with one field changed.
    */
+  it('#2900: a save that changes no shared field still makes the card its link names and the household never had', async () => {
+    const link = 'families/home1/kin/r1';
+    const record = { kinfolkId: 'home1', name: 'Scout', species: 'Dog', status: 'active', familyKinPath: link, legacyKinId: 'r1' };
+    const docs: Record<string, any> = { 'kin/r1': { ...record, officeNotes: 'new note' } };
+    const ctx = buildDbMock({ writeThrough: true, docs });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await mirrorFlatKinToFamily({ ...record, officeNotes: 'old' } as any, docs['kin/r1'], 'r1');
+    expect(res.action).toBe('adopted');
+    expect(docs[link]).toMatchObject({ name: 'Scout', status: 'active', legacyKinId: 'r1' });
+    expect(docs[link]).not.toHaveProperty('officeNotes');
+    // With the card there, the next such save writes nothing.
+    ctx.writes.length = 0;
+    const next = await mirrorFlatKinToFamily(docs['kin/r1'], { ...docs['kin/r1'], officeNotes: 'newer' }, 'r1');
+    expect(next).toMatchObject({ action: 'skipped', reason: 'no-change' });
+    expect(ctx.writes).toEqual([]);
+  });
   it('an edit on a record with no link ties it to the household Kin and takes the edit with it', async () => {
     const before = { ...FLAT, familyKinPath: '', weight: '40 lbs', allergies: 'Chicken' };
     const after = { ...before, weight: '45 lbs' };

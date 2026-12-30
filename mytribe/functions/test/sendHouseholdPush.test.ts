@@ -87,6 +87,18 @@ describe('sendHouseholdPush (#2061)', () => {
     });
   });
 
+  it('#2911 SAD: a stored draft with a note to the office is not pushed, and opens for approval again', async () => {
+    const copy = 'The notes don\'t mention a time.\nBiscuit had a great walk today.';
+    const ctx = seed({ ...HOUSEHOLD, ...PUSH_ON, ...draftSaying(copy) });
+    await expect(sendHouseholdPushHandler(req({ body: copy }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      message: expect.stringContaining('The notes don\'t mention a time.'),
+      details: { code: 'push_words_changed' },
+    });
+    expect(mocks.multicast).not.toHaveBeenCalled();
+    expect(ctx.writes.find((w) => w.path === noticePath)).toBeUndefined();
+    expect(ctx.docs[draftPath]?.['pushClaimedAt']).toBeUndefined();
+  });
   it('#1834 HAPPY: notices to households switched off, the push still goes (a single message passes)', async () => {
     const ctx = seed({ ...HOUSEHOLD, ...PUSH_ON, 'business_settings/business_settings': { householdNotificationsLive: false } });
 

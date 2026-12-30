@@ -289,6 +289,9 @@ export const AUDIT_EVENTS = {
   // (deleteGeneratedDraft).
   KINTALE_DRAFT_PUBLISHED: 'KINTALE_DRAFT_PUBLISHED',
   KINTALE_DRAFT_DELETED: 'KINTALE_DRAFT_DELETED',
+  // #2921: any other unsent Communicate draft deleted (email, text, push,
+  // social, blog, general). The sentence says which.
+  MESSAGE_DRAFT_DELETED: 'MESSAGE_DRAFT_DELETED',
 
   ERROR_RULE_DENY: 'ERROR_RULE_DENY',
   ERROR_FUNCTION_FAILURE: 'ERROR_FUNCTION_FAILURE',
@@ -805,6 +808,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.CONTENT_SHARE_LINK_EXPIRED,
   AUDIT_EVENTS.CONTENT_SHARE_LINK_REVOKED,
   AUDIT_EVENTS.KINTALE_DRAFT_DELETED,
+  AUDIT_EVENTS.MESSAGE_DRAFT_DELETED,
   AUDIT_EVENTS.KINTALE_DRAFT_PUBLISHED,
   AUDIT_EVENTS.KINTALE_REPORT_DRAFT_DELETED,
   // #1821: `sendKinTaleReport` writes the send's line in the send transaction.

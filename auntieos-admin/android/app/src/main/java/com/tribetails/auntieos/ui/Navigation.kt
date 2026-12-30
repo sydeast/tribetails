@@ -154,6 +154,8 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     // Admin Data Screens
     object AdminData : Screen("admin_data", "Business Data", Lucide.LayoutDashboard)
     object AdminInvoices : Screen("admin_invoices", "Invoices", Lucide.LayoutDashboard)
+    /** #2899: Invoices on its Open tab, from Home's Outstanding. */
+    object AdminInvoicesOpen : Screen("admin_invoices_open", "Invoices", Lucide.LayoutDashboard)
     object AdminInvoicesQuote : Screen("admin_invoices_quote/{kinfolkId}", "New Quote", Lucide.LayoutDashboard) {
         fun createRoute(kinfolkId: String) = "admin_invoices_quote/$kinfolkId"
     }
@@ -854,6 +856,7 @@ private fun AuthenticatedNavHost(
                         navController.navigate(Screen.Directory.route) { launchSingleTop = true }
                     },
                     onNavigateToInvoices = { navController.navigate(Screen.AdminInvoices.route) },
+                    onNavigateToOpenInvoices = { navController.navigate(Screen.AdminInvoicesOpen.route) },
                     onWriteKinTale        = { sessionId ->
                         navController.navigate(Screen.KinTaleReport.createRoute(sessionId))
                     },
@@ -1271,6 +1274,20 @@ private fun AuthenticatedNavHost(
                         onOpenVisit = { sessionId ->
                             navController.navigate(Screen.KinCareDetail.createRoute(sessionId))
                         },
+                    )
+                }
+            }
+            composable(Screen.AdminInvoicesOpen.route) {
+                AdminGate(repository = app.repository, onDenied = { navController.popBackStack() }) {
+                    InvoicesScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenDetail = { invoiceId ->
+                            navController.navigate(Screen.InvoiceDetail.createRoute(invoiceId))
+                        },
+                        onOpenVisit = { sessionId ->
+                            navController.navigate(Screen.KinCareDetail.createRoute(sessionId))
+                        },
+                        startOnOpen = true,
                     )
                 }
             }

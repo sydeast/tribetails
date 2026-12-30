@@ -1,15 +1,15 @@
-import { str } from "./coerce";
-import { tsToDate } from "./time";
+import { str } from './coerce';
+import { tsToDate } from './time';
 import {
   APPROVED_STATUS,
   kinTaleState,
   kinTaleTimeOf,
   SENDING_STATUS,
   SEND_UNCONFIRMED_STATUS,
-} from "./kinTaleFormat";
-import { draftListPlace } from "./draftSent";
-import type { KinTaleEntry } from "../api/kinTales";
-import type { GeneratedDraftRow } from "../api/drafts";
+} from './kinTaleFormat';
+import { draftListPlace } from './draftSent';
+import type { KinTaleEntry } from '../api/kinTales';
+import type { GeneratedDraftRow } from '../api/drafts';
 
 /**
  * The KinTales LIST's row model: one KinTale, from either of the two
@@ -41,7 +41,7 @@ import type { GeneratedDraftRow } from "../api/drafts";
  */
 
 /** Which collection a row came out of. Rendered nowhere; used for keys and for the detail route a later phase will wire. */
-export type KinTaleSource = "kin_care_reports" | "generated_drafts";
+export type KinTaleSource = 'kin_care_reports' | 'generated_drafts';
 
 export interface KinTaleListRow extends KinTaleEntry {
   source: KinTaleSource;
@@ -67,7 +67,7 @@ export interface KinTaleListRow extends KinTaleEntry {
 /** First non-blank of the two spellings this collection is written in. See `GeneratedDraftRow`'s field notes. */
 function either(a: unknown, b: unknown): string {
   const first = str(a).trim();
-  return first !== "" ? first : str(b).trim();
+  return first !== '' ? first : str(b).trim();
 }
 
 /** The draft's household name, either spelling. */
@@ -106,9 +106,7 @@ export function draftCreatedAt(draft: GeneratedDraftRow): string {
  * Home so the two surfaces name the same draft the same way.
  */
 export function draftTypeLabel(draft: GeneratedDraftRow): string {
-  return either(draft.communicationType, draft.communication_type)
-    .replace(/_/g, " ")
-    .trim();
+  return either(draft.communicationType, draft.communication_type).replace(/_/g, ' ').trim();
 }
 
 /**
@@ -138,10 +136,10 @@ export function draftTypeLabel(draft: GeneratedDraftRow): string {
  */
 export function draftStatusAsKinTaleStatus(status: string): string {
   switch (str(status).trim().toLowerCase()) {
-    case "generated":
-    case "pending":
-    case "":
-      return "DRAFT";
+    case 'generated':
+    case 'pending':
+    case '':
+      return 'DRAFT';
     default:
       return str(status);
   }
@@ -153,7 +151,7 @@ export function draftStatusAsKinTaleStatus(status: string): string {
  * it under Sent, so the draft it came from is not a second row.
  */
 export function isPublishedDraft(draft: GeneratedDraftRow): boolean {
-  return str(draft.publishedReportId).trim() !== "";
+  return str(draft.publishedReportId).trim() !== '';
 }
 /**
  * #2293: an approved Push draft the server held back (household notices off,
@@ -163,10 +161,9 @@ export function isPublishedDraft(draft: GeneratedDraftRow): boolean {
  */
 export function isHeldPushDraft(draft: GeneratedDraftRow): boolean {
   return (
-    either(draft.communicationType, draft.communication_type).toLowerCase() ===
-      "push" &&
-    str(draft.status).trim().toLowerCase() === "approved" &&
-    str(draft.pushOutcome).trim() === "held"
+    either(draft.communicationType, draft.communication_type).toLowerCase() === 'push' &&
+    str(draft.status).trim().toLowerCase() === 'approved' &&
+    str(draft.pushOutcome).trim() === 'held'
   );
 }
 /**
@@ -176,10 +173,9 @@ export function isHeldPushDraft(draft: GeneratedDraftRow): boolean {
  */
 export function isUnansweredPushDraft(draft: GeneratedDraftRow): boolean {
   return (
-    either(draft.communicationType, draft.communication_type).toLowerCase() ===
-      "push" &&
-    str(draft.status).trim().toLowerCase() === "approved" &&
-    str(draft.pushOutcome).trim() === ""
+    either(draft.communicationType, draft.communication_type).toLowerCase() === 'push' &&
+    str(draft.status).trim().toLowerCase() === 'approved' &&
+    str(draft.pushOutcome).trim() === ''
   );
 }
 /**
@@ -194,19 +190,16 @@ export function isUnansweredPushDraft(draft: GeneratedDraftRow): boolean {
  * #2452: an Email or Text whose send got no answer is never `SENT`. It has its
  * own status, and one still being sent has another.
  */
-export function draftRowStatus(
-  draft: GeneratedDraftRow,
-  nowMs: number,
-): string {
-  if (isHeldPushDraft(draft) || isUnansweredPushDraft(draft)) return "DRAFT";
+export function draftRowStatus(draft: GeneratedDraftRow, nowMs: number): string {
+  if (isHeldPushDraft(draft) || isUnansweredPushDraft(draft)) return 'DRAFT';
   switch (draftListPlace(draft, nowMs)) {
-    case "sent":
-      return "SENT";
-    case "unconfirmed":
+    case 'sent':
+      return 'SENT';
+    case 'unconfirmed':
       return SEND_UNCONFIRMED_STATUS;
-    case "sending":
+    case 'sending':
       return SENDING_STATUS;
-    case "approved":
+    case 'approved':
       return APPROVED_STATUS;
     case null:
       return draftStatusAsKinTaleStatus(str(draft.status));
@@ -221,20 +214,10 @@ export function draftRowStatus(
  * (`CommunicatePersonalize`'s `messageTypeOfDraft`), so a row can never sit
  * in one list and open as the other kind.
  */
-const COMMUNICATE_DRAFT_TYPES: readonly string[] = [
-  "email",
-  "sms",
-  "push",
-  "social_post",
-  "blog_post",
-  "general",
-];
+const COMMUNICATE_DRAFT_TYPES: readonly string[] = ['email', 'sms', 'push', 'social_post', 'blog_post', 'general'];
 /** #1999: the draft's stored type, lower case, either spelling; blank when it has none. */
 export function draftStoredType(draft: GeneratedDraftRow): string {
-  return either(
-    draft.communicationType,
-    draft.communication_type,
-  ).toLowerCase();
+  return either(draft.communicationType, draft.communication_type).toLowerCase();
 }
 /** #1999: true for a KinTale draft, false for an Email, Text, Push, Social, Blog or General one. */
 export function isKinTaleDraft(draft: GeneratedDraftRow): boolean {
@@ -247,23 +230,17 @@ export function isKinTaleDraft(draft: GeneratedDraftRow): boolean {
  * whose send got no answer keeps its place under Sent or Needs another look
  * on KinTales (#2440, #2452).
  */
-export function isSavedCommunicateDraft(
-  draft: GeneratedDraftRow,
-  nowMs: number,
-): boolean {
+export function isSavedCommunicateDraft(draft: GeneratedDraftRow, nowMs: number): boolean {
   if (isKinTaleDraft(draft) || isPublishedDraft(draft)) return false;
   const status = draftRowStatus(draft, nowMs);
-  return status === "DRAFT" || status === SENDING_STATUS;
+  return status === 'DRAFT' || status === SENDING_STATUS;
 }
 /** #1999: Communicate > Saved drafts, in the stream's order (newest first). */
-export function savedCommunicateDrafts(
-  drafts: readonly GeneratedDraftRow[],
-  nowMs: number,
-): GeneratedDraftRow[] {
+export function savedCommunicateDrafts(drafts: readonly GeneratedDraftRow[], nowMs: number): GeneratedDraftRow[] {
   return drafts.filter((d) => isSavedCommunicateDraft(d, nowMs));
 }
 /** The prefix `rowFromDraft` puts on a draft row's `_id`. */
-export const DRAFT_ROW_PREFIX = "generated_drafts/";
+export const DRAFT_ROW_PREFIX = 'generated_drafts/';
 /**
  * #1563: the bare `generated_drafts` doc id behind a list row id, or null when
  * the id names a `kin_care_reports` doc.
@@ -276,13 +253,13 @@ export const DRAFT_ROW_PREFIX = "generated_drafts/";
 export function draftIdFromListRowId(id: string): string | null {
   if (!id.startsWith(DRAFT_ROW_PREFIX)) return null;
   const bare = id.slice(DRAFT_ROW_PREFIX.length).trim();
-  return bare === "" ? null : bare;
+  return bare === '' ? null : bare;
 }
 // ── the two adapters ───────────────────────────────────────────────────────
 
 /** A `kin_care_reports` row, tagged with where it came from. No field is rewritten. */
 export function rowFromReport(entry: KinTaleEntry): KinTaleListRow {
-  return { ...entry, source: "kin_care_reports" };
+  return { ...entry, source: 'kin_care_reports' };
 }
 
 /**
@@ -301,21 +278,18 @@ export function rowFromReport(entry: KinTaleEntry): KinTaleListRow {
  * no `sessionId`. `createdAt` carries the draft's own creation instant so the
  * row dates itself through the same `kinTaleWhen` path every report uses.
  */
-export function rowFromDraft(
-  draft: GeneratedDraftRow,
-  nowMs: number = Date.now(),
-): KinTaleListRow {
+export function rowFromDraft(draft: GeneratedDraftRow, nowMs: number = Date.now()): KinTaleListRow {
   const type = draftTypeLabel(draft);
   return {
     _id: `${DRAFT_ROW_PREFIX}${draft._id}`,
-    source: "generated_drafts",
+    source: 'generated_drafts',
     kinfolkId: draftKinfolkId(draft),
     kinfolkName: draftHousehold(draft),
     title: draftTitle(draft),
     bodyCopy: draftBody(draft),
     status: draftRowStatus(draft, nowMs),
     createdAt: draftCreatedAt(draft),
-    ...(type !== "" ? { draftType: type } : {}),
+    ...(type !== '' ? { draftType: type } : {}),
   };
 }
 
@@ -354,8 +328,7 @@ export function draftsInWindow(
   const bound = startIso === null ? null : Date.parse(startIso);
   const wantHousehold = str(kinfolkId).trim();
   return drafts.filter((d) => {
-    if (wantHousehold !== "" && draftKinfolkId(d) !== wantHousehold)
-      return false;
+    if (wantHousehold !== '' && draftKinfolkId(d) !== wantHousehold) return false;
     if (bound === null || Number.isNaN(bound)) return true;
     const at = createdMs({ createdAt: draftCreatedAt(d) });
     return at === null || at >= bound;
@@ -373,7 +346,7 @@ export function draftsInWindow(
  * rejects outright (see `kinTaleFormat.ts` and `parseFlexibleDate`). A bare
  * parse here would call the majority of the archive undated.
  */
-function createdMs(row: Pick<KinTaleEntry, "createdAt">): number | null {
+function createdMs(row: Pick<KinTaleEntry, 'createdAt'>): number | null {
   // `tsToDate`, not `t.toDate()`: FsTime is `Timestamp | null | undefined`.
   const d = tsToDate(kinTaleTimeOf(str(row.createdAt)));
   return d === null ? null : d.getTime();
@@ -391,12 +364,11 @@ function createdMs(row: Pick<KinTaleEntry, "createdAt">): number | null {
  * Same precedence, same parser, so the two can no longer disagree.
  */
 export function shownMs(
-  row: Pick<KinTaleEntry, "createdAt"> &
-    Partial<Pick<KinTaleEntry, "visitDate" | "arrivedAt" | "sentAt">>,
+  row: Pick<KinTaleEntry, 'createdAt'> & Partial<Pick<KinTaleEntry, 'visitDate' | 'arrivedAt' | 'sentAt'>>,
 ): number | null {
   const raw = [row.visitDate, row.arrivedAt, row.sentAt, row.createdAt]
     .map((v) => str(v).trim())
-    .find((v) => v !== "");
+    .find((v) => v !== '');
   if (raw === undefined) return null;
   const d = tsToDate(kinTaleTimeOf(raw));
   return d === null ? null : d.getTime();
@@ -421,21 +393,18 @@ export function shownMs(
  * migration time.
  */
 export function reportsNewestFirst<
-  T extends Pick<KinTaleEntry, "createdAt"> &
-    Partial<Pick<KinTaleEntry, "visitDate" | "arrivedAt" | "sentAt">>,
+  T extends Pick<KinTaleEntry, 'createdAt'> & Partial<Pick<KinTaleEntry, 'visitDate' | 'arrivedAt' | 'sentAt'>>,
 >(rows: readonly T[]): T[] {
-  return (
-    rows
-      // #1856: by the instant the label shows, not `createdAt` alone.
-      .map((row, index) => ({ row, index, at: shownMs(row) }))
-      .sort((a, b) => {
-        if (a.at === null && b.at === null) return a.index - b.index;
-        if (a.at === null) return 1;
-        if (b.at === null) return -1;
-        return b.at - a.at || a.index - b.index;
-      })
-      .map((entry) => entry.row)
-  );
+  return rows
+    // #1856: by the instant the label shows, not `createdAt` alone.
+    .map((row, index) => ({ row, index, at: shownMs(row) }))
+    .sort((a, b) => {
+      if (a.at === null && b.at === null) return a.index - b.index;
+      if (a.at === null) return 1;
+      if (b.at === null) return -1;
+      return b.at - a.at || a.index - b.index;
+    })
+    .map((entry) => entry.row);
 }
 export interface LegacyJoinOptions extends DraftWindowOptions {
   /** True while the ISO pager has older pages left to load. */
@@ -463,18 +432,13 @@ export function legacyReportsInList(
   const pagedFloor = hasMore
     ? isoPage.reduce<number | null>((oldest, r) => {
         const at = createdMs(r);
-        return at === null
-          ? oldest
-          : oldest === null
-            ? at
-            : Math.min(oldest, at);
+        return at === null ? oldest : oldest === null ? at : Math.min(oldest, at);
       }, null)
     : null;
   return legacy.filter((r) => {
     const at = createdMs(r);
     if (at === null) return true;
-    if (windowStart !== null && !Number.isNaN(windowStart) && at < windowStart)
-      return false;
+    if (windowStart !== null && !Number.isNaN(windowStart) && at < windowStart) return false;
     return pagedFloor === null || at >= pagedFloor;
   });
 }
@@ -529,17 +493,11 @@ export function kinTaleListRows(
   reports: readonly KinTaleEntry[],
   drafts: readonly GeneratedDraftRow[],
   options: DraftWindowOptions,
-  legacy: { rows: readonly KinTaleEntry[]; hasMore: boolean } = {
-    rows: [],
-    hasMore: false,
-  },
+  legacy: { rows: readonly KinTaleEntry[]; hasMore: boolean } = { rows: [], hasMore: false },
   nowMs: number = Date.now(),
   waiting?: WaitingKinTalesInput,
 ): KinTaleListRow[] {
-  const placedLegacy = legacyReportsInList(legacy.rows, reports, {
-    ...options,
-    hasMore: legacy.hasMore,
-  });
+  const placedLegacy = legacyReportsInList(legacy.rows, reports, { ...options, hasMore: legacy.hasMore });
   const windowed = mergeByCreatedDesc(
     reportsNewestFirst([...reports, ...placedLegacy]).map(rowFromReport),
     draftsInWindow(drafts, options)

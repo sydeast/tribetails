@@ -1,21 +1,17 @@
-import { threadHouseholdName, threadPreviewText } from "./inboxFormat";
+import { threadHouseholdName, threadPreviewText } from './inboxFormat';
 import {
   isOverdueSession,
   sessionState,
   sessionDayKey,
   sessionHousehold,
   shiftDayIso,
-} from "./sessionFormat";
-import {
-  formatCentsUsd,
-  humanizeDate,
-  isoDatePrefixOrNull,
-} from "./invoiceFormat";
-import { str, arr } from "./coerce";
-import { cutWhole } from "./cutText";
-import { businessInstantMs } from "./businessZoneTime";
-import { DEFAULT_BUSINESS_TIME_ZONE } from "./businessOperations";
-import { isKinInCare } from "../api/directory";
+} from './sessionFormat';
+import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
+import { str, arr } from './coerce';
+import { cutWhole } from './cutText';
+import { businessInstantMs } from './businessZoneTime';
+import { DEFAULT_BUSINESS_TIME_ZONE } from './businessOperations';
+import { isKinInCare } from '../api/directory';
 import {
   draftBody,
   draftCreatedAt,
@@ -23,20 +19,16 @@ import {
   draftStatusAsKinTaleStatus,
   draftTypeLabel,
   isKinTaleDraft,
-} from "./kinTaleList";
-import {
-  invoiceStamp,
-  isArchivedInvoice,
-  type InvoiceEntry,
-} from "../api/invoices";
-import type { GeneratedDraftRow } from "../api/drafts";
-import type { WaitingKinTales } from "./useWaitingKinTales";
-import type { ConversationSummary } from "../api/inbox";
-import type { SessionEntry } from "../api/sessions";
-import type { KinfolkProfile } from "../api/kinfolkProfile";
-import type { ExpirationRow } from "../api/expirations";
-import type { ExpenseRow } from "../api/expenses";
-import type { SupplyRow } from "../api/supplies";
+} from './kinTaleList';
+import { isArchivedInvoice, type InvoiceEntry } from '../api/invoices';
+import type { GeneratedDraftRow } from '../api/drafts';
+import type { WaitingKinTales } from './useWaitingKinTales';
+import type { ConversationSummary } from '../api/inbox';
+import type { SessionEntry } from '../api/sessions';
+import type { KinfolkProfile } from '../api/kinfolkProfile';
+import type { ExpirationRow } from '../api/expirations';
+import type { ExpenseRow } from '../api/expenses';
+import type { SupplyRow } from '../api/supplies';
 
 /**
  * Pure logic behind the Home dashboard insight widgets (the React port of the
@@ -91,9 +83,7 @@ export function unreadClientMessages(
  * Total unread threads (the widget's headline count), independent of the
  * [unreadClientMessages] display cap so "3 shown" can still say "12 waiting".
  */
-export function unreadClientMessageCount(
-  rows: readonly ConversationSummary[],
-): number {
+export function unreadClientMessageCount(rows: readonly ConversationSummary[]): number {
   return rows.reduce((n, r) => (r.unreadForAdmin ? n + 1 : n), 0);
 }
 
@@ -123,7 +113,7 @@ export function nextUpcomingSession(
   let bestMs = 0;
   for (const s of sessions) {
     const state = sessionState(str(s.status));
-    if (state === "cancelled" || state === "completed") continue;
+    if (state === 'cancelled' || state === 'completed') continue;
     const startMs = businessInstantMs(str(s.startTime), businessZone);
     if (startMs === null || startMs < nowMs) continue;
     if (best === null || startMs < bestMs) {
@@ -157,24 +147,19 @@ export interface AccessLine {
  */
 export function safeboxAccessLines(p: KinfolkProfile): AccessLine[] {
   const lines: AccessLine[] = [];
-  const add = (
-    label: string,
-    value: string,
-    mono = false,
-    secret = false,
-  ): void => {
-    if (value.trim() === "") return;
+  const add = (label: string, value: string, mono = false, secret = false): void => {
+    if (value.trim() === '') return;
     const line: AccessLine = { label, value };
     if (mono) line.mono = true;
     if (secret) line.secret = true;
     lines.push(line);
   };
-  add("Address", p.serviceAddress);
-  add("Gate / door code", p.gateCode, true, true);
-  add("Entry notes", p.entryNotes);
-  add("Parking", p.parkingInstructions);
-  add("WiFi network", p.wifiName);
-  add("WiFi password", p.wifiPassword, true, true);
+  add('Address', p.serviceAddress);
+  add('Gate / door code', p.gateCode, true, true);
+  add('Entry notes', p.entryNotes);
+  add('Parking', p.parkingInstructions);
+  add('WiFi network', p.wifiName);
+  add('WiFi password', p.wifiPassword, true, true);
   return lines;
 }
 
@@ -187,8 +172,8 @@ export function safeboxAccessLines(p: KinfolkProfile): AccessLine[] {
  * tiny private helper rather than widening that module's surface.
  */
 function wholeDaysBetween(aIso: string, bIso: string): number {
-  const [ay, am, ad] = aIso.slice(0, 10).split("-").map(Number);
-  const [by, bm, bd] = bIso.slice(0, 10).split("-").map(Number);
+  const [ay, am, ad] = aIso.slice(0, 10).split('-').map(Number);
+  const [by, bm, bd] = bIso.slice(0, 10).split('-').map(Number);
   const aUtc = Date.UTC(ay ?? 1970, (am ?? 1) - 1, ad ?? 1);
   const bUtc = Date.UTC(by ?? 1970, (bm ?? 1) - 1, bd ?? 1);
   return Math.round((bUtc - aUtc) / 86_400_000);
@@ -197,7 +182,7 @@ function wholeDaysBetween(aIso: string, bIso: string): number {
 // ── AO-37 Care Flags ────────────────────────────────────────────────────────────
 
 /** Which care concern a flag is about. Drives both the label and the sort order. */
-export type CareFlagKind = "reactive" | "medication" | "feeding";
+export type CareFlagKind = 'reactive' | 'medication' | 'feeding';
 
 /** One care concern for one pet on today's roster, ready to render as a row. */
 export interface CareFlag {
@@ -227,11 +212,7 @@ export interface KinCareInfo {
 }
 
 /** reactive first, then medication, then feeding (the render + sort priority). */
-const CARE_KIND_RANK: Record<CareFlagKind, number> = {
-  reactive: 0,
-  medication: 1,
-  feeding: 2,
-};
+const CARE_KIND_RANK: Record<CareFlagKind, number> = { reactive: 0, medication: 1, feeding: 2 };
 
 /**
  * The care flags for TODAY's roster (AO-37). Reads no backend of its own: it
@@ -269,19 +250,18 @@ export function careFlags(
   };
 
   for (const s of sessions) {
-    if (sessionState(str(s.status)) === "cancelled") continue;
+    if (sessionState(str(s.status)) === 'cancelled') continue;
     if (sessionDayKey(str(s.startTime)) !== todayIso) continue;
     const household = sessionHousehold(str(s.kinfolkName));
     for (const storedId of arr<string>(s.kinIds)) {
       const info = kinById.get(storedId);
       if (!info) continue;
       const kinId = info.id ?? storedId;
-      if (info.reactive)
-        push(kinId, info, household, "reactive", "Reactive, handle with care");
+      if (info.reactive) push(kinId, info, household, 'reactive', 'Reactive, handle with care');
       const meds = info.medicationHealthNotes.trim();
-      if (meds !== "") push(kinId, info, household, "medication", meds);
+      if (meds !== '') push(kinId, info, household, 'medication', meds);
       const feed = info.feedingBrand.trim();
-      if (feed !== "") push(kinId, info, household, "feeding", feed);
+      if (feed !== '') push(kinId, info, household, 'feeding', feed);
     }
   }
 
@@ -312,7 +292,7 @@ export interface ExpRow {
  * input.
  */
 export function upcomingExpirations(
-  rows: readonly Pick<ExpirationRow, "_id" | "label" | "dateIso" | "kind">[],
+  rows: readonly Pick<ExpirationRow, '_id' | 'label' | 'dateIso' | 'kind'>[],
   todayIso: string,
   withinDays = 60,
 ): ExpRow[] {
@@ -322,17 +302,9 @@ export function upcomingExpirations(
     if (iso === null) continue;
     const daysUntil = wholeDaysBetween(todayIso, iso);
     if (daysUntil < 0 || daysUntil > withinDays) continue;
-    out.push({
-      _id: r._id,
-      label: str(r.label),
-      dateIso: iso,
-      daysUntil,
-      kind: str(r.kind),
-    });
+    out.push({ _id: r._id, label: str(r.label), dateIso: iso, daysUntil, kind: str(r.kind) });
   }
-  out.sort((a, b) =>
-    a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0,
-  );
+  out.sort((a, b) => (a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0));
   return out;
 }
 
@@ -353,7 +325,7 @@ export interface ExpAllRow {
  * dates last. Does not mutate its input.
  */
 export function allExpirations(
-  rows: readonly Pick<ExpirationRow, "_id" | "label" | "dateIso" | "kind">[],
+  rows: readonly Pick<ExpirationRow, '_id' | 'label' | 'dateIso' | 'kind'>[],
   todayIso: string,
 ): ExpAllRow[] {
   const out: ExpAllRow[] = rows.map((r) => {
@@ -384,10 +356,7 @@ export function allExpirations(
  * descending and caps at [limit]. A non-positive limit yields no rows. Does not
  * mutate its input.
  */
-export function recentExpenses(
-  list: readonly ExpenseRow[],
-  limit = 5,
-): ExpenseRow[] {
+export function recentExpenses(list: readonly ExpenseRow[], limit = 5): ExpenseRow[] {
   return list
     .slice()
     .sort((a, b) => {
@@ -438,7 +407,7 @@ export function formatDuration(minutes: number): string {
   const total = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0;
   const h = Math.floor(total / 60);
   const m = total % 60;
-  return h === 0 ? `${m}m` : `${h}h ${String(m).padStart(2, "0")}m`;
+  return h === 0 ? `${m}m` : `${h}h ${String(m).padStart(2, '0')}m`;
 }
 // ─────────────────────────────────────────────────────────────────────────────
 // D2 PARITY PORT: the twelve widgets android draws and this admin did not.
@@ -469,18 +438,18 @@ export function formatDuration(minutes: number): string {
 export function mondayOfWeekIso(todayIso: string): string | null {
   const iso = isoDatePrefixOrNull(todayIso);
   if (iso === null) return null;
-  const [y, m, d] = iso.split("-").map(Number);
+  const [y, m, d] = iso.split('-').map(Number);
   const at = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
   return shiftDayIso(iso, -((at.getUTCDay() + 6) % 7));
 }
 /** Cancelled spelled both ways, exactly as android's `CANCELLED_STATUSES`. */
-function isCancelledSession(row: Pick<SessionEntry, "status">): boolean {
+function isCancelledSession(row: Pick<SessionEntry, 'status'>): boolean {
   const s = str(row.status).trim().toUpperCase();
-  return s === "CANCELLED" || s === "CANCELED";
+  return s === 'CANCELLED' || s === 'CANCELED';
 }
 /** True only for a session whose status literally reads COMPLETED. */
-function isCompletedSession(row: Pick<SessionEntry, "status">): boolean {
-  return str(row.status).trim().toUpperCase() === "COMPLETED";
+function isCompletedSession(row: Pick<SessionEntry, 'status'>): boolean {
+  return str(row.status).trim().toUpperCase() === 'COMPLETED';
 }
 // ── W8 Weekly capacity ────────────────────────────────────────────────────────
 /**
@@ -534,8 +503,7 @@ export function weeklyCapacity(
     record,
     capacity,
     fraction: Math.min(1, Math.max(0, booked / capacity)),
-    beatingRecord:
-      (record >= 1 && record < booked) || (record === 0 && booked > 0),
+    beatingRecord: (record >= 1 && record < booked) || (record === 0 && booked > 0),
   };
 }
 // ── W9 Overdue visits ─────────────────────────────────────────────────────────
@@ -560,14 +528,11 @@ export interface OverdueVisit {
  * [todayIso] is a `YYYY-MM-DD` day. `endedAt` is the end the visit ran past
  * (its start when no end was stamped), for the row's date.
  */
-export function overdueVisits(
-  sessions: readonly SessionEntry[],
-  todayIso: string,
-): OverdueVisit[] {
+export function overdueVisits(sessions: readonly SessionEntry[], todayIso: string): OverdueVisit[] {
   const out: OverdueVisit[] = [];
   for (const s of sessions) {
     if (!isOverdueSession(s, todayIso)) continue;
-    const end = str(s.endTime) === "" ? str(s.startTime) : str(s.endTime);
+    const end = str(s.endTime) === '' ? str(s.startTime) : str(s.endTime);
     out.push({
       sessionId: s._id,
       household: sessionHousehold(str(s.kinfolkName)),
@@ -575,9 +540,7 @@ export function overdueVisits(
       endedAt: end,
     });
   }
-  out.sort((a, b) =>
-    a.endedAt < b.endedAt ? 1 : a.endedAt > b.endedAt ? -1 : 0,
-  );
+  out.sort((a, b) => (a.endedAt < b.endedAt ? 1 : a.endedAt > b.endedAt ? -1 : 0));
   return out;
 }
 // ── W10 Kin by type ───────────────────────────────────────────────────────────
@@ -597,19 +560,14 @@ export function speciesBreakdown(
 ): SpeciesSlice[] {
   const counts = new Map<string, number>();
   for (const k of kin) {
-    if (str(k.status).trim().toLowerCase() === "archived") continue;
+    if (str(k.status).trim().toLowerCase() === 'archived') continue;
     const raw = str(k.species).trim().toLowerCase();
-    const label =
-      raw === "" ? "Unknown" : raw.charAt(0).toUpperCase() + raw.slice(1);
+    const label = raw === '' ? 'Unknown' : raw.charAt(0).toUpperCase() + raw.slice(1);
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts.entries()]
     .map(([species, count]) => ({ species, count }))
-    .sort(
-      (a, b) =>
-        b.count - a.count ||
-        (a.species < b.species ? -1 : a.species > b.species ? 1 : 0),
-    );
+    .sort((a, b) => b.count - a.count || (a.species < b.species ? -1 : a.species > b.species ? 1 : 0));
 }
 // ── W11 Frequent flyers ───────────────────────────────────────────────────────
 /** One household and how many completed visits it has had in the window. */
@@ -637,20 +595,19 @@ export function frequentFlyers(
   const groups = new Map<string, { name: string; visits: number }>();
   for (const s of sessions) {
     if (!isCompletedSession(s)) continue;
-    const stamp =
-      str(s.completedAt) === "" ? str(s.startTime) : str(s.completedAt);
+    const stamp = str(s.completedAt) === '' ? str(s.startTime) : str(s.completedAt);
     const day = isoDatePrefixOrNull(stamp);
     if (day === null || day < since || day > today) continue;
     const name = str(s.kinfolkName).trim();
     const id = str(s.kinfolkId).trim();
-    const key = id === "" ? name : id;
-    const entry = groups.get(key) ?? { name: "", visits: 0 };
+    const key = id === '' ? name : id;
+    const entry = groups.get(key) ?? { name: '', visits: 0 };
     entry.visits += 1;
-    if (entry.name === "" && name !== "") entry.name = name;
+    if (entry.name === '' && name !== '') entry.name = name;
     groups.set(key, entry);
   }
   return [...groups.values()]
-    .filter((g) => g.name !== "")
+    .filter((g) => g.name !== '')
     .map((g) => ({ household: g.name, visits: g.visits }))
     .sort((a, b) => b.visits - a.visits)
     .slice(0, Math.max(0, limit));
@@ -688,30 +645,20 @@ export interface PetCareHoliday {
   dateIso: string;
 }
 /** The [n]th [isoWeekday] (Mon=1 … Sun=7) of a month, as `YYYY-MM-DD`. */
-function nthWeekdayIso(
-  year: number,
-  month: number,
-  isoWeekday: number,
-  n: number,
-): string {
+function nthWeekdayIso(year: number, month: number, isoWeekday: number, n: number): string {
   const first = new Date(Date.UTC(year, month - 1, 1));
   const firstIso = ((first.getUTCDay() + 6) % 7) + 1;
   const offset = (isoWeekday - firstIso + 7) % 7;
   const day = 1 + offset + 7 * (n - 1);
-  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 /** The last [isoWeekday] on or before [lastDay] of a month, as `YYYY-MM-DD`. */
-function lastWeekdayIso(
-  year: number,
-  month: number,
-  lastDay: number,
-  isoWeekday: number,
-): string {
+function lastWeekdayIso(year: number, month: number, lastDay: number, isoWeekday: number): string {
   const last = new Date(Date.UTC(year, month - 1, lastDay));
   const lastIso = ((last.getUTCDay() + 6) % 7) + 1;
   const back = (lastIso - isoWeekday + 7) % 7;
   return shiftDayIso(
-    `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
+    `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
     -back,
   );
 }
@@ -721,15 +668,12 @@ function lastWeekdayIso(
  */
 export function usPetCareHolidays(year: number): PetCareHoliday[] {
   return [
-    {
-      name: "New Year's Day",
-      dateIso: `${String(year).padStart(4, "0")}-01-01`,
-    },
-    { name: "Memorial Day", dateIso: lastWeekdayIso(year, 5, 31, 1) },
-    { name: "July 4th", dateIso: `${String(year).padStart(4, "0")}-07-04` },
-    { name: "Labor Day", dateIso: nthWeekdayIso(year, 9, 1, 1) },
-    { name: "Thanksgiving", dateIso: nthWeekdayIso(year, 11, 4, 4) },
-    { name: "Christmas", dateIso: `${String(year).padStart(4, "0")}-12-25` },
+    { name: "New Year's Day", dateIso: `${String(year).padStart(4, '0')}-01-01` },
+    { name: 'Memorial Day', dateIso: lastWeekdayIso(year, 5, 31, 1) },
+    { name: 'July 4th', dateIso: `${String(year).padStart(4, '0')}-07-04` },
+    { name: 'Labor Day', dateIso: nthWeekdayIso(year, 9, 1, 1) },
+    { name: 'Thanksgiving', dateIso: nthWeekdayIso(year, 11, 4, 4) },
+    { name: 'Christmas', dateIso: `${String(year).padStart(4, '0')}-12-25` },
   ];
 }
 /** One upcoming holiday and what is already on the books around it. */
@@ -756,9 +700,7 @@ export function holidayRunway(
   if (!Number.isFinite(year)) return [];
   return [...usPetCareHolidays(year), ...usPetCareHolidays(year + 1)]
     .filter((h) => h.dateIso >= today)
-    .sort((a, b) =>
-      a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0,
-    )
+    .sort((a, b) => (a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0))
     .slice(0, Math.max(0, count))
     .map((h) => {
       const from = shiftDayIso(h.dateIso, -2);
@@ -805,17 +747,16 @@ export function householdVisitGaps(
     if (!isCompletedSession(s)) continue;
     const name = str(s.kinfolkName).trim();
     const id = str(s.kinfolkId).trim();
-    const key = id === "" ? name : id;
-    const stamp =
-      str(s.completedAt) === "" ? str(s.startTime) : str(s.completedAt);
+    const key = id === '' ? name : id;
+    const stamp = str(s.completedAt) === '' ? str(s.startTime) : str(s.completedAt);
     const day = isoDatePrefixOrNull(stamp);
-    const entry = groups.get(key) ?? { name: "", id, last: "" };
-    if (entry.name === "" && name !== "") entry.name = name;
+    const entry = groups.get(key) ?? { name: '', id, last: '' };
+    if (entry.name === '' && name !== '') entry.name = name;
     if (day !== null && day > entry.last) entry.last = day;
     groups.set(key, entry);
   }
   return [...groups.values()]
-    .filter((g) => g.name !== "" && g.last !== "")
+    .filter((g) => g.name !== '' && g.last !== '')
     .map((g) => ({
       household: g.name,
       kinfolkId: g.id,
@@ -832,32 +773,22 @@ export function householdVisitGaps(
  * total. A zero-total invoice is not revenue, it is paperwork.
  */
 export function invoiceIsPaidForRevenue(
-  row: Pick<InvoiceEntry, "status" | "amountDue" | "total">,
+  row: Pick<InvoiceEntry, 'status' | 'amountDue' | 'total'>,
 ): boolean {
   const status = str(row.status).trim().toLowerCase();
   // #2090: a written-off invoice owes nothing, but nobody paid the part given
   // up, so it is never counted whole. `revenueOf` counts what did come in.
-  return (
-    status !== "draft" &&
-    status !== "written_off" &&
-    row.amountDue <= 0 &&
-    row.total > 0
-  );
+  return status !== 'draft' && status !== 'written_off' && row.amountDue <= 0 && row.total > 0;
 }
 /**
  * What one invoice adds to revenue, in dollars: its total when it is paid, and
  * for a written-off one (#2090) only what was collected before the rest was
  * written off. Nothing for anything else.
  */
-export function revenueOf(
-  row: Pick<InvoiceEntry, "status" | "amountDue" | "total" | "writtenOffCents">,
-): number {
+export function revenueOf(row: Pick<InvoiceEntry, 'status' | 'amountDue' | 'total' | 'writtenOffCents'>): number {
   if (invoiceIsPaidForRevenue(row)) return row.total;
-  if (str(row.status).trim().toLowerCase() !== "written_off") return 0;
-  const writtenOff =
-    typeof row.writtenOffCents === "number" && row.writtenOffCents > 0
-      ? row.writtenOffCents
-      : 0;
+  if (str(row.status).trim().toLowerCase() !== 'written_off') return 0;
+  const writtenOff = typeof row.writtenOffCents === 'number' && row.writtenOffCents > 0 ? row.writtenOffCents : 0;
   return Math.max(0, Math.round(row.total * 100) - writtenOff) / 100;
 }
 /**
@@ -889,38 +820,6 @@ export function weeklyRevenue(
   }
   return sum;
 }
-/** What is still owed across the book, and across how many invoices. */
-export interface OutstandingTotals {
-  total: number;
-  count: number;
-}
-/**
- * The Cash Flow card's second row: what households have been asked to pay and
- * have not, summed.
- *
- * #2000: THE SAME RULE AS THE INVOICES SCREEN'S OUTSTANDING CARD, so Home and
- * Invoices agree. A POSITIVE test on the stored stamp (ADR-0002): `open`, a
- * balance above zero, and not archived. An unsent draft has gone to nobody and
- * a quote is not a bill, so neither is owed; this card used to count every
- * invoice with a balance, and read an unsent $28.00 draft as money unpaid. The
- * archive guard is the one `weeklyRevenue` applies: an invoice that has been
- * written off is not money anyone is waiting on. Android and the desktop
- * console read the same rule (`cashFlowOutstanding`).
- */
-export function outstandingTotals(
-  invoices: readonly InvoiceEntry[],
-): OutstandingTotals {
-  let total = 0;
-  let count = 0;
-  for (const inv of invoices) {
-    if (isArchivedInvoice(inv)) continue;
-    if (invoiceStamp(inv).state !== "open") continue;
-    if (!(inv.amountDue > 0)) continue;
-    total += inv.amountDue;
-    count += 1;
-  }
-  return { total, count };
-}
 /**
  * "$1,280" from a dollar amount: the stat tile's compact label, rounded to the
  * dollar and thousands-grouped, ported from android's `formatRevenue`. The Cash
@@ -929,8 +828,8 @@ export function outstandingTotals(
  */
 export function formatRevenue(dollars: number): string {
   const n = Number.isFinite(dollars) ? Math.round(dollars) : 0;
-  const sign = n < 0 ? "-" : "";
-  const grouped = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const sign = n < 0 ? '-' : '';
+  const grouped = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return `${sign}$${grouped}`;
 }
 // ── W1 Stats + W2 Today's Pack ────────────────────────────────────────────────
@@ -955,10 +854,7 @@ export interface TodayPack {
  * COMPLETED and `underWay` counts ON_MY_WAY, ARRIVED and DEPARTED, the same
  * split Android and the console make.
  */
-export function todayPack(
-  sessions: readonly SessionEntry[],
-  todayIso: string,
-): TodayPack {
+export function todayPack(sessions: readonly SessionEntry[], todayIso: string): TodayPack {
   const visits = sessions
     .filter((s) => sessionDayKey(str(s.startTime)) === todayIso)
     .slice()
@@ -972,26 +868,17 @@ export function todayPack(
   let cancelled = 0;
   for (const s of visits) {
     const state = sessionState(str(s.status));
-    if (state === "completed") done += 1;
-    if (state === "onMyWay" || state === "arrived" || state === "departed")
-      underWay += 1;
-    if (state === "cancelled") cancelled += 1;
+    if (state === 'completed') done += 1;
+    if (state === 'onMyWay' || state === 'arrived' || state === 'departed') underWay += 1;
+    if (state === 'cancelled') cancelled += 1;
   }
-  return {
-    visits,
-    count: visits.length - cancelled,
-    done,
-    underWay,
-    cancelled,
-  };
+  return { visits, count: visits.length - cancelled, done, underWay, cancelled };
 }
 
 /** #2001: "1 done, 1 under way", then ", 2 cancelled" when any were. Same words on Android and the console. */
 export function todayPackTrend(pack: TodayPack): string {
   const base = `${String(pack.done)} done, ${String(pack.underWay)} under way`;
-  return pack.cancelled > 0
-    ? `${base}, ${String(pack.cancelled)} cancelled`
-    : base;
+  return pack.cancelled > 0 ? `${base}, ${String(pack.cancelled)} cancelled` : base;
 }
 // ── W3 KinTales pending ───────────────────────────────────────────────────────
 /**
@@ -1029,22 +916,22 @@ export function pendingTaleRows(
       const type = draftTypeLabel(d);
       const firstLine =
         draftBody(d)
-          .split("\n")
+          .split('\n')
           .map((line) => line.trim())
-          .find((line) => line !== "") ?? "";
+          .find((line) => line !== '') ?? '';
       const household = draftHousehold(d);
       const created = draftCreatedAt(d).slice(0, 10);
       // #1598 ruling (2026-11-05): a written but unsent KinTale is a "Draft"
       // everywhere, Home included. Every row here is unsent (filtered above),
       // so the word is constant; the stored status (`pending`, `generated`)
       // printed as PENDING / GENERATED and disagreed with KinTales > Drafts.
-      const meta = ["DRAFT", household, created]
-        .filter((part) => part !== "")
-        .join(" · ");
+      const meta = ['DRAFT', household, created]
+        .filter((part) => part !== '')
+        .join(' · ');
       return {
         id: d._id,
-        title: type === "" ? "Visit report" : type,
-        blurb: firstLine === "" ? "No copy yet" : cutWhole(firstLine, 120),
+        title: type === '' ? 'Visit report' : type,
+        blurb: firstLine === '' ? 'No copy yet' : cutWhole(firstLine, 120),
         meta,
       };
     });
@@ -1101,9 +988,9 @@ export function isDraftAwaitingReview(d: GeneratedDraftRow): boolean {
   return (
     // #1999: KinTale drafts only. Email, Text and Push drafts are Communicate's.
     isKinTaleDraft(d) &&
-    draftBody(d) !== "" &&
-    str(d.publishedReportId).trim() === "" &&
-    draftStatusAsKinTaleStatus(str(d.status)) === "DRAFT"
+    draftBody(d) !== '' &&
+    str(d.publishedReportId).trim() === '' &&
+    draftStatusAsKinTaleStatus(str(d.status)) === 'DRAFT'
   );
 }
 
@@ -1113,9 +1000,7 @@ export function isDraftAwaitingReview(d: GeneratedDraftRow): boolean {
  * `status === 'pending'`, so a generate.js draft (`generated`) could show as a
  * row and not in the count.
  */
-export function pendingDraftCount(
-  drafts: readonly GeneratedDraftRow[],
-): number {
+export function pendingDraftCount(drafts: readonly GeneratedDraftRow[]): number {
   return drafts.reduce((n, d) => (isDraftAwaitingReview(d) ? n + 1 : n), 0);
 }
 /**
@@ -1123,8 +1008,6 @@ export function pendingDraftCount(
  * to count every record, so Sandbox Bird, marked inactive, was "in care").
  * The Directory's Kin tab "In care" filter uses the same `isKinInCare`.
  */
-export function activeKinCount(
-  kin: readonly { status?: string | undefined }[],
-): number {
+export function activeKinCount(kin: readonly { status?: string | undefined }[]): number {
   return kin.reduce((n, k) => (isKinInCare(k) ? n + 1 : n), 0);
 }

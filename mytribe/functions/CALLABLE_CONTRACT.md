@@ -1222,7 +1222,18 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
 - Capped at 500 rows. `scanned` and `truncated` report the page honestly, so an
   empty result is distinguishable from a truncated one.
 
-### getInvoiceLedger
+### getInvoiceTotals
+- req `{ startDay: string | null /* YYYY-MM-DD; null = every date */, today: string /* YYYY-MM-DD */, kinfolkId?: string, archived?: 'exclude' | 'include' | 'only' /* default 'exclude' */ }` (`.strict()`)
+- res `{ ok: true, invoiceCount: number, outstandingCents: number, outstandingCount: number, billedCents: number /* SIGNED */, unbilledCount: number, overdueCount: number, worstOverdue: { household: string, daysPastDue: number | null } | null, unreadableDueCount: number, undatedCount: number, archiveExcludedCount: number }`
+- #2904, #2899. Read only. The figures cover EVERY invoice that matches, never
+  a page of them: the admin web Invoices tiles and Home's Outstanding read this
+  and add nothing up themselves.
+- State is the stored stamp (ADR-0002). Outstanding is `open` with a balance
+  (`lib/amountDueRule.ts`). Billed leaves out `draft`, `quote` and `cancelled`.
+- `undatedCount` is the invoices a dated window cannot place, because their
+  `date` names no day. An imported "July 14, 2026" names one and is placed.
+- GATE: `refuseAuntie` first, then `resolveInvoiceWriteActor` (owner; a sandbox
+  test admin only over their test household). Kinfolk are refused.
 - req `{ invoiceId: string /* 1..200 */ }` (`.strict()`)
 - res `{ invoiceId: string, payments: Array<{ paymentId: string, amountCents: number, method: string|null, reference: string|null, paidAt: string|null /* ISO */, recordedBy: string|null, sourcePaymentId: string|null /* the ROOT payments row an apply came in on */, methodLabel: string /* #2334 plain words: Card, Klarna, Affirm, a wallet, 'Online payment' for an old checkout row; '' when no method */ }>, paidCents: number /* rows + broughtOverPaidCents */, broughtOverPaidCents: number /* #2470, 0 unless brought over part paid */, totalCents: number, amountDueCents: number, ledgerPayments: Array<{ paymentId: string, amountCents: number /* gross tip INCLUDED */, amountResolved: boolean /* false = the units could not be read; the 0 is a floor, not a figure */, tipCents: number /* GROSS when tipBasis says so */, feeCents: number, tipBasis: 'gross'|'net'|'unknown', reconciles: boolean /* false = a migrated row whose fee was dropped */, appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, autoApply: boolean, appliedInvoiceId: string, appliedInvoiceNumber: string /* the "Applied to #n" column */, method: string, methodLabel: string /* #2334, as above */, reference: string, date: string /* FREE TEXT; #2334 a checkout row's Timestamp reads as its business day YYYY-MM-DD */, notes: string /* STAFF ONLY */, recordedBy: string|null }>, unlinkedKinfolkPayments: Array<{ /* same row shape as ledgerPayments */ }>, unresolvedAmountCount: number /* rows with amountResolved: false, across BOTH root lists */, sessions: Array<{ sessionId: string, serviceType: string, status: string, startTime: string /* ISO */, completedAt: string|null, durationMinutes: number|null, linkedBack: boolean }>, missingSessionIds: string[], orphanSessionIds: string[], truncated: boolean }`
 - Read only. Writes nothing, stamps no classifier state, repairs nothing. No `ok`
@@ -3492,8 +3503,17 @@ these two; none of them writes the send itself.
   id with `alreadyPublished: true` and writes nothing.
 - Refusals: `not-found` (no draft), `failed-precondition` (no household on the
   draft, or the household doc is gone), `invalid-argument` (blank body).
+- #2911: publish, `sendGeneratedDraft` and `sendHouseholdPush` refuse words
+  that hold a note to the office still standing as the generator wrote it
+  (`failed-precondition`, `details.code: 'draft_has_office_notes'`; a push
+  answers `'push_words_changed'`, which every screen meets by opening the draft
+  for approval again). The message quotes the passage. The draft is untouched.
+  `lib/officeNotes.ts` is the check.
 - Delete refuses a published draft (`failed-precondition`). Both write an
-  audit entry: `KINTALE_DRAFT_PUBLISHED`, `KINTALE_DRAFT_DELETED`.
+  audit entry: `KINTALE_DRAFT_PUBLISHED`, and for a delete
+  `KINTALE_DRAFT_DELETED` (a KinTale, or a draft with no type) or
+  `MESSAGE_DRAFT_DELETED` (every other type, #2921). The delete's sentence
+  names the kind ("Deleted an email draft").
 - #2428: delete also refuses every other draft a household was sent
   (`failed-precondition`, `details.code: 'draft_already_sent'`): an Email or
   Text that is approved or stamped `sentAt`, and a Push whose `pushOutcome` is

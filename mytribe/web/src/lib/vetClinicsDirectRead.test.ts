@@ -14,8 +14,8 @@ vi.mock('firebase/firestore', () => ({
 }));
 vi.mock('./firebase', () => ({ firestore: { name: 'test-firestore' } }));
 import { readVetClinicsDirect, vetClinicDtoFromDoc } from './vetClinicsDirectRead';
-function snap(docs: Array<{ id: string; data: Record<string, unknown> }>) {
-  return { docs: docs.map((d) => ({ id: d.id, data: () => d.data })) };
+function snap(docs: Array<{ id: string; data: Record<string, unknown> }>, fromCache = false) {
+  return { empty: docs.length === 0, metadata: { fromCache }, docs: docs.map((d) => ({ id: d.id, data: () => d.data })) };
 }
 describe('vetClinicDtoFromDoc', () => {
   it('copies every portal field', () => {
@@ -82,6 +82,10 @@ describe('readVetClinicsDirect', () => {
     const result = await readVetClinicsDirect();
     expect(fs.collection).toHaveBeenCalledWith({ name: 'test-firestore' }, 'vet_clinics');
     expect(result.clinics.map((c) => c.id)).toEqual(['a', 'd']);
+  });
+  it('#2900: an empty answer from the cache is no answer', async () => {
+    fs.getDocs.mockResolvedValue(snap([], true));
+    await expect(readVetClinicsDirect()).rejects.toThrow(/server was not reached/);
   });
   it('lets a Firestore failure propagate so the caller can fall back', async () => {
     fs.getDocs.mockRejectedValue(Object.assign(new Error('denied'), { code: 'permission-denied' }));

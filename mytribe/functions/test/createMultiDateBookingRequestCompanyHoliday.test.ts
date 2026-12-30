@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
 import { CallableRequest } from 'firebase-functions/v2/https';
 
@@ -15,7 +15,10 @@ vi.mock('firebase-admin/firestore', async () => {
 
 import { createMultiDateBookingRequestHandler } from '../src/admin/createMultiDateBookingRequest';
 
+// #2924: the visits below are on fixed days, so the clock is fixed before them.
+afterEach(() => vi.useRealTimers());
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T12:00:00.000Z') });
   mocks.dbFn.mockReset();
 });
 

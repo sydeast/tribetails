@@ -1,6 +1,6 @@
-import { useMemo } from "react";
-import { StatCard } from "../../components/DenScreenKit";
-import { asyncScalar, type Async, type ResolvedScalar } from "../../lib/async";
+import { useMemo } from 'react';
+import { StatCard } from '../../components/DenScreenKit';
+import { asyncScalar, type Async, type ResolvedScalar } from '../../lib/async';
 import {
   activeKinCount,
   formatRevenue,
@@ -8,18 +8,15 @@ import {
   todayPack,
   todayPackTrend,
   weeklyRevenue,
-} from "../../lib/dashboardInsights";
+} from '../../lib/dashboardInsights';
 import {
   useInvoicesStream,
   useKinStream,
   useSessionsStream,
   useTodayIso,
-} from "./homeData";
-import {
-  useWaitingKinTales,
-  type WaitingKinTales,
-} from "../../lib/useWaitingKinTales";
-import "./widgets.css";
+} from './homeData';
+import { useWaitingKinTales, type WaitingKinTales } from '../../lib/useWaitingKinTales';
+import './widgets.css';
 
 /**
  * W1 The stat row, the parity port of android `HomeScreen.kt`'s `DashKey.STATS`
@@ -68,13 +65,12 @@ export function StatsWidget({
 
   const pack = useMemo(
     () =>
-      sessions.status === "ready" ? todayPack(sessions.data, todayIso) : null,
+      sessions.status === 'ready' ? todayPack(sessions.data, todayIso) : null,
     [sessions, todayIso],
   );
 
-  const todayValue: ResolvedScalar<number> = asyncScalar(
-    sessions,
-    (rows) => todayPack(rows, todayIso).count,
+  const todayValue: ResolvedScalar<number> = asyncScalar(sessions, (rows) =>
+    todayPack(rows, todayIso).count,
   );
   // #2915: the same waiting set the KinTales Drafts bucket and the pending list read.
   const reviewValue: ResolvedScalar<number> = asyncScalar(
@@ -84,15 +80,15 @@ export function StatsWidget({
   const kinValue: ResolvedScalar<number> = asyncScalar(kin, activeKinCount);
 
   return (
-    <div
-      className={
-        onOpenInvoices === null ? "stat-row stat-row--three" : "stat-row"
-      }
-    >
+    <div className={onOpenInvoices === null ? 'stat-row stat-row--three' : 'stat-row'}>
       <StatCard
         label="Today's pack"
         value={todayValue}
-        trend={pack === null ? "" : todayPackTrend(pack)}
+        trend={
+          pack === null
+            ? ''
+            : todayPackTrend(pack)
+        }
         tone="orange"
         feature
         className="stat-row__feature"
@@ -163,9 +159,7 @@ function RevenueStatCard({
  * second half of the bug the value guard above closes.
  */
 export function trendForDrafts(waiting: Async<WaitingKinTales>): string {
-  if (waiting.status !== "ready") return "";
-  if (waiting.data.count === 0) return "all caught up";
-  return waiting.data.truncated
-    ? "drafts waiting to send, at least"
-    : "drafts waiting to send";
+  if (waiting.status !== 'ready') return '';
+  if (waiting.data.count === 0) return 'all caught up';
+  return waiting.data.truncated ? 'drafts waiting to send, at least' : 'drafts waiting to send';
 }

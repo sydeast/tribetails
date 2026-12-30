@@ -3,8 +3,12 @@ import { DenPanel, EmptyHint } from '../../components/DenScreenKit';
 import { LoadingRow } from '../../components/LoadingRow';
 import { AsyncRegion } from '../../components/AsyncRegion';
 import { formatUsd } from '../../lib/invoiceFormat';
-import { mondayOfWeekIso, outstandingTotals, weeklyRevenue } from '../../lib/dashboardInsights';
+import { mondayOfWeekIso, weeklyRevenue } from '../../lib/dashboardInsights';
+import { useInvoiceTotals } from '../../lib/useInvoiceTotals';
 import { useInvoicesStream, useTodayIso } from './homeData';
+import type { Async } from '../../lib/async';
+import type { InvoiceEntry } from '../../api/invoices';
+import type { GetInvoiceTotalsResult } from '../../contracts/invoiceContracts.generated';
 import './widgets.css';
 
 /**
@@ -12,13 +16,12 @@ import './widgets.css';
  * `DashKey.CASH_FLOW` panel: money in this week, money still owed, and how many
  * invoices that is.
  *
- * The two amounts come from separate rules on purpose, both in
- * `lib/dashboardInsights.ts`. "Earned this week" is the canonical PAID test
- * (`invoiceIsPaidForRevenue`) over invoices DATED in the Monday-to-today
- * window; "Outstanding" is every SENT invoice still owed (stored state `open`,
- * a balance above zero, #2000), whatever week it belongs to, the Invoices
- * screen's rule. Archived invoices count towards neither: written off is
- * neither earned nor owed.
+ * "Earned this week" is the canonical PAID test (`invoiceIsPaidForRevenue`)
+ * over invoices DATED in the Monday-to-today window. "Outstanding" is every
+ * SENT invoice still owed (#2000), whatever week it belongs to: the figure the
+ * Invoices screen shows under All (archive), from the same `getInvoiceTotals`
+ * (#2899), and pressing it opens Invoices on those invoices. Archived invoices
+ * count towards neither.
  *
  * Amounts render with cents (`formatUsd`), unlike the stat tile's rounded
  * `formatRevenue`. Android draws the same distinction between its `formatMoney`
@@ -32,11 +35,23 @@ import './widgets.css';
 interface CashFlowWidgetProps {
   /** #2002: each figure opens Invoices. Null for an Auntie, who never sees money. */
   onOpenInvoices?: (() => void) | null;
+  /** #2899: Outstanding opens the open invoices of every date, the ones it counts. */
+  onOpenOutstanding?: (() => void) | null;
 }
-export function CashFlowWidget({ onOpenInvoices = null }: CashFlowWidgetProps = {}) {
+export function CashFlowWidget({ onOpenInvoices = null, onOpenOutstanding = null }: CashFlowWidgetProps = {}) {
   const invoices = useInvoicesStream();
   const todayIso = useTodayIso();
   const weekStart = useMemo(() => mondayOfWeekIso(todayIso), [todayIso]);
+  // The stream says when to ask again; the totals themselves cover every invoice.
+  const revision = useMemo(
+    () =>
+      invoices.status === 'ready'
+        ? invoices.data.map((r) => `${r._id}:${r.status}:${String(r.amountDue)}:${String(r.archivedAt != null)}`).join('|')
+        : '',
+    [invoices],
+  );
+  const totals = useInvoiceTotals({ startDay: null, today: todayIso, archived: 'exclude' }, revision);
+  const figures = useMemo(() => bothReady(invoices, totals), [invoices, totals]);
 
   return (
     <DenPanel
@@ -45,7 +60,7 @@ export function CashFlowWidget({ onOpenInvoices = null }: CashFlowWidgetProps = 
       hoverLift
     >
       <AsyncRegion
-        state={invoices}
+        state={figures}
         what="invoices"
         // Never empty: zero earned and zero owed is a real, reportable answer,
         // and hiding it behind an empty state would make a quiet week look like
@@ -54,9 +69,8 @@ export function CashFlowWidget({ onOpenInvoices = null }: CashFlowWidgetProps = 
         loading={<LoadingRow label="Loading invoices…" className="den-hint" />}
         empty={<EmptyHint>No invoices on the books yet.</EmptyHint>}
       >
-        {(rows) => {
+        {({ rows, totals: owed }) => {
           const earned = weekStart === null ? 0 : weeklyRevenue(rows, weekStart, todayIso);
-          const owed = outstandingTotals(rows);
           return (
             <div className="dash-widget">
               <ul className="cash-flow">
@@ -68,13 +82,13 @@ export function CashFlowWidget({ onOpenInvoices = null }: CashFlowWidgetProps = 
                 />
                 <CashFlowFigure
                   label="Outstanding"
-                  value={formatUsd(owed.total)}
-                  tone={owed.total > 0 ? 'orange' : 'success'}
-                  onOpen={onOpenInvoices}
+                  value={formatUsd(owed.outstandingCents / 100)}
+                  tone={owed.outstandingCents > 0 ? 'orange' : 'success'}
+                  onOpen={onOpenOutstanding}
                 />
               </ul>
               <p className="cash-flow__note">
-                {owed.count} unpaid invoice{owed.count === 1 ? '' : 's'}
+                {owed.outstandingCount} unpaid invoice{owed.outstandingCount === 1 ? '' : 's'}
               </p>
             </div>
           );
@@ -82,6 +96,17 @@ export function CashFlowWidget({ onOpenInvoices = null }: CashFlowWidgetProps = 
       </AsyncRegion>
     </DenPanel>
   );
+}
+
+/** Both reads as one state: either failing is the card failing, never a $0.00. */
+function bothReady(
+  rows: Async<InvoiceEntry[]>,
+  totals: Async<GetInvoiceTotalsResult>,
+): Async<{ rows: InvoiceEntry[]; totals: GetInvoiceTotalsResult }> {
+  if (rows.status === 'error') return rows;
+  if (totals.status === 'error') return totals;
+  if (rows.status !== 'ready' || totals.status !== 'ready') return { status: 'loading' };
+  return { status: 'ready', data: { rows: rows.data, totals: totals.data } };
 }
 
 /**

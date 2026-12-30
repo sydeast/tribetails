@@ -1,0 +1,28 @@
+{
+  "about": "#2911. Read by the tests of both copies of officeNotesIn: mytribe/functions/src/lib/officeNotes.ts and auntieos-admin/web/functions/officeNotes.js. `found` is every passage the check must name, in order; an empty list means the text is a clean message.",
+  "cases": [
+    {
+      "name": "the draft from the walk: working notes above the greeting",
+      "type": "email",
+      "text": "The Kin on file are Biscuit and Waffle, and the 411 text came from an older record. The note says this is a test, so I'll write this as a light hello.\n\nHi there, Kinfolk of the Sandbox!\n\nBiscuit had a lovely morning.",
+      "found": [
+        "The Kin on file are Biscuit and Waffle, and the 411 text came from an older record.",
+        "The note says this is a test, so I'll write this as a light hello."
+      ]
+    },
+    { "name": "one line above the greeting of a text", "type": "sms", "text": "Keeping it short.\nHey Dana, Biscuit is all set for Friday.", "found": ["Keeping it short."] },
+    { "name": "a rule between two parts of an email", "type": "email", "text": "Hi Dana,\nSee you Friday.\n\n---\nShorter option: see you then.", "found": ["---"] },
+    { "name": "a handover line above a KinTale", "type": "visit_report", "text": "Sure, here's the KinTale for Biscuit:\n\nBiscuit ran to the door.", "found": ["Sure, here's the KinTale for Biscuit:"] },
+    { "name": "the dossier named in a KinTale", "type": "visit_report", "text": "Biscuit ran to the door. The dossier says he likes that.", "found": ["The dossier says he likes that."] },
+    { "name": "an offer to rewrite, at the end", "type": "social_post", "text": "Hot days, slow walks.\n\nLet me know if you'd like a different version.", "found": ["Let me know if you'd like a different version."] },
+    { "name": "a word about the draft", "type": "blog_post", "text": "Hot days, slow walks. Before you send this, check the date.", "found": ["Before you send this, check the date."] },
+    { "name": "missing facts pointed out", "type": "push", "text": "Biscuit is home. The notes don't mention a time.", "found": ["The notes don't mention a time."] },
+    { "name": "a clean email", "type": "email", "text": "Hi Dana,\n\nBiscuit had a lovely morning. Let me know if you'd like me to change her dinner time.\n\nAuntie", "found": [] },
+    { "name": "an email with no greeting", "type": "email", "text": "Biscuit had a lovely morning.\n\nAuntie", "found": [] },
+    { "name": "a short walk is not a short message", "type": "visit_report", "text": "Biscuit was sleepy, so I kept it short and we came home early.", "found": [] },
+    { "name": "a KinTale may quote a greeting", "type": "visit_report", "text": "Waffle met me at the door.\nHi, Waffle!\nThen breakfast.", "found": [] },
+    { "name": "thanks for the household's own notes", "type": "sms", "text": "Hey Dana, thanks for your notes on Biscuit. I closed the window, there was a draft by the door.", "found": [] },
+    { "name": "a KinTale that opens with an update", "type": "visit_report", "text": "Here's your update on Biscuit:\nAll her dinner is gone.", "found": [] },
+    { "name": "nothing at all", "type": "email", "text": "", "found": [] }
+  ]
+}

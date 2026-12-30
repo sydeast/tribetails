@@ -84,6 +84,7 @@ getIntegrationsHealth
 getInvite
 getInvitePreview
 getInvoiceLedger
+getInvoiceTotals
 getKinTaleComments
 getKinTaleReaction
 getKinTaleTemplateUsage

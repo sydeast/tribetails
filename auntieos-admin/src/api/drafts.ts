@@ -1,4 +1,4 @@
-import { type CollectionSpec } from "../lib/firestore";
+import { type CollectionSpec } from '../lib/firestore';
 
 /**
  * The `generated_drafts` collection, read by Home's "KinTales pending" panel,
@@ -170,8 +170,8 @@ export interface GeneratedDraftRow {
 export const GENERATED_DRAFTS_MAX = 50;
 
 export const GENERATED_DRAFTS_QUERY: CollectionSpec = {
-  path: "generated_drafts",
-  order: ["createdOn", "desc"],
+  path: 'generated_drafts',
+  order: ['createdOn', 'desc'],
   max: GENERATED_DRAFTS_MAX,
 };
 /**
