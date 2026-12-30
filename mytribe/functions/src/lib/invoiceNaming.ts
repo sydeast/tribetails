@@ -19,9 +19,17 @@
 
 export type InvoiceKind = 'invoice' | 'quote';
 
-/** The stored number as it prints, or `''` when the invoice carries none. */
+/**
+ * The stored (or typed) number as it prints, or `''` when the invoice carries
+ * none. #2917: the "#" is the screens' to draw, so one kept in the number
+ * itself is dropped, and a count stored as a number reads as its digits. Both
+ * used to print differently from the rows beside them ("##1026", "No number").
+ */
 export function invoiceNumberText(invoiceNumber: unknown): string {
-  return typeof invoiceNumber === 'string' ? invoiceNumber.trim() : '';
+  if (typeof invoiceNumber === 'number') {
+    return Number.isSafeInteger(invoiceNumber) && invoiceNumber > 0 ? String(invoiceNumber) : '';
+  }
+  return typeof invoiceNumber === 'string' ? invoiceNumber.trim().replace(/^#+\s*/, '') : '';
 }
 
 /** Inside a sentence: "invoice 1042", or "an invoice with no number". */

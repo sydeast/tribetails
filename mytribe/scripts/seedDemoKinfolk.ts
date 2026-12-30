@@ -282,6 +282,8 @@ export interface InvoiceDoc {
   kinfolkId: string;
   kinfolkName: string;
   invoiceStatus: 'open' | 'paid' | 'credit';
+  /** The plain count (#1609). See demoInvoiceNumber. */
+  invoiceNumber: string;
   /** DOLLARS (float). */
   total: number;
   /** DOLLARS (float); negative is the credit signal. */
@@ -381,6 +383,15 @@ function baseDateForFamily(fam: DemoFamilyId): Date {
   const idx = DEMO_FAMILY_IDS.indexOf(fam);
   if (idx < 0) throw new Error(`baseDateForFamily: unknown family ${fam}`);
   return new Date(Date.UTC(2026, 0, 1 + idx * 7, 9, 0, 0));
+}
+
+/**
+ * #2917: 911 to 913 for the first demo family and 914 to 916 for the second.
+ * Plain, in the ruled style, and below 1001, where the imported invoices start,
+ * so the demo never moves the count on. The sandbox seed holds 901 to 903.
+ */
+function demoInvoiceNumber(fam: DemoFamilyId, n: 1 | 2 | 3): string {
+  return String(910 + DEMO_FAMILY_IDS.indexOf(fam) * 3 + n);
 }
 
 function isoOffsetDays(base: Date, days: number, hours = 0): string {
@@ -712,6 +723,7 @@ export function buildSeedPayload(fam: DemoFamilyId): SeedPayload {
   const invoices: InvoiceDoc[] = [
     {
       _id: invoiceId(fam, 1),
+      invoiceNumber: demoInvoiceNumber(fam, 1),
       kinfolkId: fam,
       kinfolkName: mock.kinfolkDisplay,
       invoiceStatus: 'open',
@@ -724,6 +736,7 @@ export function buildSeedPayload(fam: DemoFamilyId): SeedPayload {
     },
     {
       _id: invoiceId(fam, 2),
+      invoiceNumber: demoInvoiceNumber(fam, 2),
       kinfolkId: fam,
       kinfolkName: mock.kinfolkDisplay,
       invoiceStatus: 'paid',
@@ -743,6 +756,7 @@ export function buildSeedPayload(fam: DemoFamilyId): SeedPayload {
     },
     {
       _id: invoiceId(fam, 3),
+      invoiceNumber: demoInvoiceNumber(fam, 3),
       kinfolkId: fam,
       kinfolkName: mock.kinfolkDisplay,
       invoiceStatus: 'credit',

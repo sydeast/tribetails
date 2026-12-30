@@ -267,6 +267,9 @@ class InvoiceEditTest {
     fun aMissingNumberReadsAsWordsNotNone() {
         assertEquals("No number", invoiceNumberLabel(" "))
         assertEquals("#INV-2027-0001", invoiceNumberLabel("INV-2027-0001"))
+        // #2917: a "#" typed into the number is not drawn twice.
+        assertEquals("#1026", invoiceNumberLabel(" #1026 "))
+        assertEquals("No number", invoiceNumberLabel("#"))
     }
 
     // ── #1198: household, client, address and the legacy discount text ────────

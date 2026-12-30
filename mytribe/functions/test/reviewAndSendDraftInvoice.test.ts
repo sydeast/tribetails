@@ -132,13 +132,13 @@ describe('reviewAndSendDraftInvoice validation + sad paths', () => {
     });
   });
 
-  it('rejects a draft with no invoice number (failed-precondition)', async () => {
-    const ctx = seed({ kinfolkId: 'fam1', status: 'draft', total: 40 });
-    mocks.dbFn.mockReturnValue(ctx.db);
-    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({
-      code: 'failed-precondition',
-      message: expect.stringContaining('invoice number'),
+  it('a refused draft with no number draws none from the count', async () => {
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv1': { kinfolkId: 'fam1', status: 'draft', total: 0 }, 'counters/invoiceNumber': { nextPlain: 1027 } },
     });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({ code: 'failed-precondition' });
+    expect(ctx.writes).toEqual([]);
   });
 
   it('rejects unauthenticated caller', async () => {
@@ -157,6 +157,62 @@ describe('reviewAndSendDraftInvoice validation + sad paths', () => {
     const { updatedAt, ...after } = ((await ctx.db.doc('invoices/inv1').get()).data() ?? {}) as Record<string, unknown>;
     expect(updatedAt).toBe('__TS__');
     expect(after).toEqual(draft);
+  });
+});
+
+/** #2917: every sent invoice has a number. A stored draft without one is given the next as it goes out. */
+describe('reviewAndSendDraftInvoice: a draft with no number', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-06T18:00:00Z') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const draft = { kinfolkId: 'fam1', status: 'draft', invoiceStatus: 'draft', total: 40, amountDue: 40 };
+  const store = (extra: Record<string, unknown> = {}) =>
+    buildDbMock({
+      docs: { 'invoices/inv1': { ...draft, ...extra }, 'counters/invoiceNumber': { nextPlain: 1027 } },
+      writeThrough: true,
+    });
+  const read = async (ctx: ReturnType<typeof buildDbMock>, path: string) =>
+    ((await ctx.db.doc(path).get()).data() ?? {}) as Record<string, unknown>;
+
+  it('goes out under the next number, and the activity line names it', async () => {
+    const ctx = store();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    expect(await read(ctx, 'invoices/inv1')).toMatchObject({ status: 'open', invoiceNumber: '1027' });
+    expect(await read(ctx, 'counters/invoiceNumber')).toMatchObject({ nextPlain: 1028 });
+    expect(writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ description: expect.stringContaining('1027') }),
+    );
+  });
+
+  it('gets the year style from 2027', async () => {
+    vi.setSystemTime(new Date('2027-03-01T18:00:00Z'));
+    const ctx = store();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    expect((await read(ctx, 'invoices/inv1'))['invoiceNumber']).toBe('INV-2027-0001');
+  });
+
+  it('a draft that has a number keeps it, and the count does not move', async () => {
+    const ctx = store({ invoiceNumber: 'INV-2026-0001' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    expect((await read(ctx, 'invoices/inv1'))['invoiceNumber']).toBe('INV-2026-0001');
+    expect(await read(ctx, 'counters/invoiceNumber')).toEqual({ nextPlain: 1027 });
+  });
+
+  it('a failed notice leaves the number on the draft, and the next try sends that one', async () => {
+    const ctx = store();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValueOnce(new Error('boom'));
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toThrow('boom');
+    expect(await read(ctx, 'invoices/inv1')).toMatchObject({ status: 'draft', invoiceNumber: '1027' });
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    expect(await read(ctx, 'invoices/inv1')).toMatchObject({ status: 'open', invoiceNumber: '1027' });
+    expect(await read(ctx, 'counters/invoiceNumber')).toMatchObject({ nextPlain: 1028 });
   });
 });
 

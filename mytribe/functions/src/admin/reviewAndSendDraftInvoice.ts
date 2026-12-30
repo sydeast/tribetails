@@ -1,5 +1,6 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
-import { INVOICE_NOT_FOUND_WORDS } from '../lib/invoiceNaming';
+import { INVOICE_NOT_FOUND_WORDS, invoiceNumberText } from '../lib/invoiceNaming';
+import { mintInvoiceNumberInTransaction } from '../lib/invoiceNumber';
 import {
   FieldValue,
   type DocumentReference,
@@ -173,9 +174,6 @@ function sendableDraft(snap: DocumentSnapshot): InvoiceDoc {
   // createQuote has always allowed one); a bill for nothing is refused.
   if (!quote && (typeof data.total !== 'number' || !(data.total > 0))) missing.push('total');
   if (typeof data.kinfolkId !== 'string' || data.kinfolkId.length === 0) missing.push('household');
-  if (typeof data.invoiceNumber !== 'string' || data.invoiceNumber.trim().length === 0) {
-    missing.push(quote ? 'quote number' : 'invoice number');
-  }
   if (missing.length > 0) {
     throw new HttpsError(
       'failed-precondition',
@@ -357,6 +355,11 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
       if (!outcome.ok) throw new HttpsError('failed-precondition', outcome.message, { code: outcome.code });
       issued = outcome.fields;
     }
+    // #2917: a draft stored without a number gets the next one here, so nothing
+    // goes out without one. Drawn after the last read, because it writes the
+    // counter.
+    const minted =
+      invoiceNumberText(draft.invoiceNumber) === '' ? await mintInvoiceNumberInTransaction(tx, db()) : null;
     // A quote becomes a QUOTE (a proposal waiting for an answer), never `open`,
     // and loses the draft mark; `quoteSentBy` is what a failed notice's
     // put-back checks, as `sentBy` is for an invoice.
@@ -381,18 +384,21 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
       ...update,
       ...invoiceStateStampOf({ ...draft, ...update }, paidCents),
       ...payMethodSnapshot,
+      ...(minted === null ? {} : { invoiceNumber: minted }),
     };
     tx.set(ref, flip, { merge: true });
     stageClaims(tx, ref, draft, plan);
     // What each flipped field held before, so a failed notice can put the
-    // draft back exactly (`updatedAt` is restamped, not restored).
+    // draft back exactly (`updatedAt` is restamped, not restored). A number
+    // drawn here stays on the draft, so the next try sends that one rather than
+    // leaving a gap in the count.
     const before = draft as Record<string, unknown>;
     const prior = Object.fromEntries(
       Object.keys(flip)
-        .filter((k) => k !== 'updatedAt')
+        .filter((k) => k !== 'updatedAt' && k !== 'invoiceNumber')
         .map((k) => [k, before[k]]),
     ) as Record<string, unknown>;
-    return { data: draft, prior, quote };
+    return { data: minted === null ? draft : { ...draft, invoiceNumber: minted }, prior, quote };
   });
 
   const familyId = data.kinfolkId as string;
