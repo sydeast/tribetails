@@ -19,8 +19,8 @@ vi.mock('./firebase', () => ({ firestore: { name: 'test-firestore' } }));
 
 import { kinDtoFromDoc, readKinDirect } from './kinDirectRead';
 
-function snap(docs: Array<{ id: string; data: Record<string, unknown> }>) {
-  return { docs: docs.map((d) => ({ id: d.id, data: () => d.data })) };
+function snap(docs: Array<{ id: string; data: Record<string, unknown> }>, fromCache = false) {
+  return { empty: docs.length === 0, metadata: { fromCache }, docs: docs.map((d) => ({ id: d.id, data: () => d.data })) };
 }
 
 describe('kinDtoFromDoc', () => {
@@ -134,6 +134,16 @@ describe('readKinDirect', () => {
     expect(out.kin.map((k) => k.id)).toEqual(['a', 'c']);
   });
 
+  it('#2900: an empty answer from the cache is no answer, and an empty one from the server is', async () => {
+    fs.getDocs.mockResolvedValue(snap([], true));
+    await expect(readKinDirect('fam1')).rejects.toThrow(/server was not reached/);
+    fs.getDocs.mockResolvedValue(snap([]));
+    expect(await readKinDirect('fam1')).toEqual({ kin: [] });
+  });
+  it('#2900: Kin the cache does hold are still shown', async () => {
+    fs.getDocs.mockResolvedValue(snap([{ id: 'a', data: { name: 'Ash' } }], true));
+    expect((await readKinDirect('fam1')).kin.map((k) => k.id)).toEqual(['a']);
+  });
   it('lets a Firestore refusal through for the caller to handle', async () => {
     fs.getDocs.mockRejectedValue(Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }));
     await expect(readKinDirect('fam1')).rejects.toThrow(/insufficient permissions/);
