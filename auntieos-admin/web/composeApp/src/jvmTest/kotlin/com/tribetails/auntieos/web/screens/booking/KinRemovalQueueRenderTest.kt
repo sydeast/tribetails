@@ -96,7 +96,7 @@ class KinRemovalQueueRenderTest {
         JvmFirestoreFixtures.callableResponses = otherQueuesEmpty + mapOf(
             "listKinRemovalRequests" to """{"requests":[$biscuit]}""",
             "resolveKinRemovalRequest" to """{"ok":true,"decision":"archive","request":${biscuit.replace("\"pending\"", "\"archived\"")},
-                "flatArchived":true,"familyArchived":true,"householdNotified":true}""",
+                "flatArchived":true,"familyArchived":true,"householdNotified":false,"notice":{"told":false,"reason":"household_notices_off","name":null,"channels":[]}}""",
         )
         showBookings()
         waitUntil(timeoutMillis = 10_000) { tagged(KIN_REMOVAL_ROW_TAG) == 1 }
@@ -108,7 +108,7 @@ class KinRemovalQueueRenderTest {
         onNodeWithText("Archive it", useUnmergedTree = true).performClick()
 
         waitUntil(timeoutMillis = 10_000) { tagged(KIN_REMOVAL_ROW_TAG) == 0 }
-        assertTrue(shows("Biscuit is archived. The household has your answer."))
+        assertTrue(shows("Biscuit is archived. Nobody was told: notices to households are off in Settings."))
         val body = Json.parseToJsonElement(sent("resolveKinRemovalRequest").single().second).jsonObject
         assertEquals("kf1_k1", body["requestId"]!!.jsonPrimitive.content)
         assertEquals("archive", body["decision"]!!.jsonPrimitive.content)

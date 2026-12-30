@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.booking
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -42,7 +43,14 @@ class VisitAskQueueRenderTest {
         "endTimeMs":null,"reason":null,"requestedAtMs":1795100000000}"""
 
     // The Kin removal queue on Bookings answers empty, so its banners and buttons never stand in for these.
-    private val otherQueuesEmpty = mapOf("listKinRemovalRequests" to """{"requests":[]}""")
+    private val otherQueuesEmpty = mapOf(
+        "listKinRemovalRequests" to """{"requests":[]}""",
+        "previewVisitNotification" to """{"willNotify":false,"reason":"household_notices_off","name":null,"channels":[]}""",
+    )
+
+    /** Before both times in these asks; a test moves it past. */
+    private var now = 1795100000000L
+
     private fun seed() {
         JvmFirestoreFixtures.callableResponses = otherQueuesEmpty
         JvmFirestoreFixtures.businessSettings = BusinessSettings(timeZone = "America/Chicago")
@@ -54,7 +62,11 @@ class VisitAskQueueRenderTest {
     }
 
     private fun ComposeUiTest.show() {
-        setContent { AuntieAppTheme(themeMode = ThemeMode.DARK) { BookingScreen() } }
+        setContent {
+            CompositionLocalProvider(LocalRequestNow provides { now }) {
+                AuntieAppTheme(themeMode = ThemeMode.DARK) { BookingScreen() }
+            }
+        }
     }
 
     private fun ComposeUiTest.shows(text: String) =
@@ -63,7 +75,7 @@ class VisitAskQueueRenderTest {
     private fun ComposeUiTest.rows() =
         onAllNodesWithTag(VISIT_ASK_ROW_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
 
-    private fun sent(name: String) = JvmFirestoreFixtures.callablePayloads.filter { it.first == name }
+    private fun sent(name: String) = JvmFirestoreFixtures.callablePayloads.filter { it.first == name && "__warm" !in it.second }
 
     @Test
     fun aMoveAndACancellationShowWithNoNewRequestWaiting() = runDesktopComposeUiTest {
@@ -123,7 +135,7 @@ class VisitAskQueueRenderTest {
             "listRescheduleRequests" to """{"requests":[]}""",
             "listCancelRequests" to """{"requests":[$cancelRow]}""",
             "resolveBookingCancellationRequest" to
-                """{"ok":true,"visitId":"v2","decision":"decline","status":"scheduled","sessionUpdated":false,"rescheduleRequestClosed":false}""",
+                """{"ok":true,"visitId":"v2","decision":"decline","status":"scheduled","sessionUpdated":false,"rescheduleRequestClosed":false,"notice":{"told":false,"reason":"household_notices_off","name":null,"channels":[]}}""",
         )
         show()
         waitUntil(timeoutMillis = 10_000) { rows() == 1 }
@@ -131,13 +143,79 @@ class VisitAskQueueRenderTest {
         onNodeWithText("Decline", useUnmergedTree = true).performClick()
         waitForIdle()
         assertTrue(shows("Keep this visit for The Fenns"))
-        assertTrue(shows("Nov 25, 2026 14:00 stays on the schedule. The household will be told it is going ahead."))
+        assertTrue(shows("Nov 25, 2026 14:00 stays on the schedule."))
+        waitUntil(timeoutMillis = 10_000) { shows("Nobody will be told: notices to households are off in Settings.") }
         onNodeWithText("Send the decline", useUnmergedTree = true).performClick()
 
         waitUntil(timeoutMillis = 10_000) { rows() == 0 }
-        assertTrue(shows("The Fenns: Declined. The visit stays on the schedule and the household gets your answer."))
+        assertTrue(shows("The Fenns: Declined. The visit stays on the schedule. Nobody was told: notices to households are off in Settings."))
         val body = Json.parseToJsonElement(sent("resolveBookingCancellationRequest").single().second).jsonObject
         assertEquals("decline", body["decision"]!!.jsonPrimitive.content)
+    }
+
+    // #2907: a proposed time that has gone by is marked and can only be declined.
+    @Test
+    fun aMoveWhoseTimeHasPassedOffersOnlyTheDecline() = runDesktopComposeUiTest {
+        seed()
+        now = 1795707000001L
+        JvmFirestoreFixtures.callableResponses = otherQueuesEmpty + mapOf(
+            "listRescheduleRequests" to """{"requests":[$moveRow]}""",
+            "listCancelRequests" to """{"requests":[]}""",
+        )
+        show()
+        waitUntil(timeoutMillis = 10_000) { rows() == 1 }
+        assertTrue(shows("This can no longer be accepted"))
+        assertTrue(!shows("Accept"))
+        onNodeWithText("Decline", useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertTrue(shows("Decline this new time from The Wrens"))
+        assertTrue(shows("No notice goes to The Wrens for this."))
+    }
+
+    // #2907: the server is the backstop, and its refusal turns the step into the decline.
+    @Test
+    fun aMoveRefusedAsPastTurnsIntoTheDecline() = runDesktopComposeUiTest {
+        seed()
+        JvmFirestoreFixtures.callableResponses = otherQueuesEmpty + mapOf(
+            "listRescheduleRequests" to """{"requests":[$moveRow]}""",
+            "listCancelRequests" to """{"requests":[]}""",
+        )
+        JvmFirestoreFixtures.callableErrors = mapOf("resolveBookingRescheduleRequest" to "server words")
+        JvmFirestoreFixtures.callableErrorCodes = mapOf("resolveBookingRescheduleRequest" to "reschedule_in_past")
+        show()
+        waitUntil(timeoutMillis = 10_000) { rows() == 1 }
+        onNodeWithText("Accept", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithText("Move it", useUnmergedTree = true).performClick()
+        waitUntil(timeoutMillis = 10_000) { shows("Decline it") }
+        assertTrue(shows("This can no longer be accepted"))
+        onNodeWithText("Decline it", useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertTrue(shows("Send the decline"))
+    }
+
+    // #2919 and #2907 on a new request's own card.
+    @Test
+    fun aNewRequestSaysWhoIsToldAndMarksTheDatesThatHavePassed() = runDesktopComposeUiTest {
+        seed()
+        JvmFirestoreFixtures.callableResponses = otherQueuesEmpty + mapOf(
+            "listRescheduleRequests" to """{"requests":[]}""",
+            "listCancelRequests" to """{"requests":[]}""",
+        )
+        fun visit(id: String, start: String) = com.tribetails.auntieos.web.data.KinCareVisit(
+            _id = id, path = "families/kf1/bookings/$id/kinCares/$id", kinfolkName = "Home $id", startTime = start, status = "requested",
+        )
+        // now is 2026-11-19T14:53Z: one request is ahead, one has gone by.
+        JvmFirestoreFixtures.incomingKinCares = listOf(visit("ahead", "2026-11-25T17:00:00Z"), visit("gone", "2026-11-18T17:00:00Z"))
+        show()
+        waitUntil(timeoutMillis = 10_000) { shows("Home ahead") && shows("Home gone") }
+        assertTrue(shows("This can no longer be accepted"))
+        // Only the request still ahead can be approved.
+        onNodeWithText("Approve series", useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertTrue(shows("Book this request for Home ahead"))
+        waitUntil(timeoutMillis = 10_000) { shows("Nobody will be told: notices to households are off in Settings.") }
+        assertTrue(sent("manageBookingSeries").isEmpty())
     }
 
     @Test

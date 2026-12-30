@@ -288,8 +288,8 @@ class BookingViewModelExtTest {
 
     // ---- 1030: approveSeries/cancelSeries used to confirm nothing on a clean
     // success, only on failure. These pin the wording, matched to admin web's
-    // own single-booking sentences (desktop's ManageSeriesResult carries no
-    // householdNotified/newlyConfirmed to back a richer message). ----
+    // own single-booking sentences. A server that says nothing about the
+    // household's copy leaves the sentence as it is (#2919). ----
 
     @Test
     fun approveSeries_success_confirmsWithWebsApproveSentence() = runTest {
@@ -352,6 +352,47 @@ class BookingViewModelExtTest {
 
     // A stale confirmation from a prior series must not linger onto the next
     // one's in-flight window or its own outcome.
+    // #2919: the household's copy was held because notices to households are off.
+    // Nothing was sent, so the message says nobody was told.
+    @Test
+    fun approveSeries_withHouseholdNoticesOff_saysNobodyWasTold() = runTest {
+        val src = FakeAuntieDataSource()
+        src.manageBookingSeriesResult = com.tribetails.auntieos.web.data.WriteResult.Ok(
+            com.tribetails.auntieos.web.data.ManageSeriesResult(
+                affectedVisits = 1, newlyConfirmed = 1, householdNotified = false,
+                notice = com.tribetails.auntieos.web.screens.HouseholdNotice(false, "household_notices_off", null, emptyList()),
+            ),
+        )
+        val vm = BookingViewModel(src)
+        vm.approveSeries("kf1", "b1", "The Whitfields")
+        assertEquals(
+            "The Whitfields's request is now Scheduled. Nobody was told: notices to households are off in Settings.",
+            vm.seriesActionMessage,
+        )
+    }
+
+    @Test
+    fun approveSeries_ofARequestAlreadyBooked_claimsNoNewNotice() = runTest {
+        val src = FakeAuntieDataSource()
+        src.manageBookingSeriesResult = com.tribetails.auntieos.web.data.WriteResult.Ok(
+            com.tribetails.auntieos.web.data.ManageSeriesResult(affectedVisits = 1, newlyConfirmed = 0, householdNotified = false),
+        )
+        val vm = BookingViewModel(src)
+        vm.approveSeries("kf1", "b1", "The Whitfields")
+        assertEquals("The Whitfields's request was already booked, so nothing new was sent.", vm.seriesActionMessage)
+    }
+
+    // #2907: the server is the backstop when this machine still had the time ahead.
+    @Test
+    fun approveSeries_refusedAsPast_saysWhatToDoInstead() = runTest {
+        val src = FakeAuntieDataSource()
+        src.manageBookingSeriesResult = com.tribetails.auntieos.web.data.WriteResult.Err("server words", "approve_in_past")
+        val vm = BookingViewModel(src)
+        vm.approveSeries("kf1", "b1", "The Whitfields", visitCount = 1)
+        assertEquals(com.tribetails.auntieos.web.screens.schedule.refusedPastAdvice(1), vm.errorMessage)
+        assertNull(vm.seriesActionMessage)
+    }
+
     @Test
     fun seriesActionMessage_fromAPriorCall_doesNotLeakIntoTheNextFailure() = runTest {
         val ds = FakeAuntieDataSource()
