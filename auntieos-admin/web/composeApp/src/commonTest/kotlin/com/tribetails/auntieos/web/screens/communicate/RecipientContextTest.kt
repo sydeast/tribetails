@@ -85,6 +85,14 @@ class RecipientContextTest {
 
     // #2349: a Kin not in active care says so beside its name under "The 411".
     @Test
+    fun kinCountLabelSaysHowManyAreActiveWhenNotAllAre() {
+        assertEquals("1 Kin", kinCountLabel(listOf("")))
+        assertEquals("2 Kin", kinCountLabel(listOf("active", "")))
+        assertEquals("4 active, 1 inactive", kinCountLabel(listOf("active", "", "active", "active", " Inactive ")))
+        assertEquals("0 active, 1 inactive, 1 archived", kinCountLabel(listOf("inactive", "archived")))
+    }
+
+    @Test
     fun kinCareStatusLabelNamesOnlyKinOutOfCare() {
         assertEquals("Inactive", kinCareStatusLabel(" Inactive "))
         assertEquals("Archived", kinCareStatusLabel("archived"))

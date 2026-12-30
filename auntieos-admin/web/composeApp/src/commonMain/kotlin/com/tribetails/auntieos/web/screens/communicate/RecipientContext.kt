@@ -49,6 +49,22 @@ fun kinCareStatusLabel(status: String): String? = when (status.trim().lowercase(
 }
 
 /**
+ * #2903: the count beside "Kin" on a household profile. With every Kin in care
+ * it is the plain count; otherwise it says how many are active, because the
+ * list under it holds the others too.
+ */
+fun kinCountLabel(statuses: List<String>): String {
+    val inactive = statuses.count { kinCareStatusLabel(it) == "Inactive" }
+    val archived = statuses.count { kinCareStatusLabel(it) == "Archived" }
+    if (inactive + archived == 0) return "${statuses.size} Kin"
+    return listOfNotNull(
+        "${statuses.size - inactive - archived} active",
+        "$inactive inactive".takeIf { inactive > 0 },
+        "$archived archived".takeIf { archived > 0 },
+    ).joinToString(", ")
+}
+
+/**
  * Whether a dossier / 411 context field should render. Mirrors the Android
  * ContextField guard: a blank value or the reconcile placeholder "Not yet
  * documented." is hidden rather than drawn as an empty / filler row.
