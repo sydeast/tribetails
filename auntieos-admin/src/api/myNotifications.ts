@@ -1,6 +1,7 @@
 import { call } from '../lib/fns';
 import { arr, str } from '../lib/coerce';
 import { currentSessionSeat } from '../lib/sessionSeat';
+import { decodeStaffReach, type StaffReach } from '../lib/staffReach';
 
 /**
  * The operator's OWN notification settings ("My Notifications", account
@@ -254,6 +255,7 @@ interface RawPrefsDto {
     marketingOptIn?: Record<string, boolean>;
   };
   updatedAtMs?: number | null;
+  reach?: unknown;
 }
 
 const ALL_STREAMS: readonly NotifStream[] = [STREAM_BUSINESS, STREAM_STAFF, STREAM_KINFOLK];
@@ -443,9 +445,15 @@ export async function getNotificationMatrix(): Promise<NotificationMatrix> {
 export async function getMyNotificationPrefs(): Promise<{
   prefs: AdminNotificationPrefs;
   updatedAtMs: number | null;
+  /** #2910: whether a text or a push can reach the caller. Null when unknown. */
+  reach: StaffReach | null;
 }> {
   const raw = await call<Record<string, never>, RawPrefsDto>('getMyAdminNotificationPrefs', {});
-  return { prefs: decodePrefs(raw.prefs), updatedAtMs: raw.updatedAtMs ?? null };
+  return {
+    prefs: decodePrefs(raw.prefs),
+    updatedAtMs: raw.updatedAtMs ?? null,
+    reach: decodeStaffReach(raw.reach),
+  };
 }
 
 /**

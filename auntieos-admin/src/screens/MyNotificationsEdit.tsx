@@ -30,6 +30,7 @@ import {
   setUserChannelChoice,
   type BulkToggleScope,
 } from '../lib/myNotificationsEdit';
+import { myReachNotices, type StaffReach } from '../lib/staffReach';
 import { type Async } from '../lib/async';
 import { currentSessionSeat } from '../lib/sessionSeat';
 import { AsyncRegion } from '../components/AsyncRegion';
@@ -45,6 +46,8 @@ interface MyNotificationsData {
   matrix: NotificationMatrix;
   /** The last-saved prefs, the Discard target and the dirty-check baseline. */
   savedPrefs: AdminNotificationPrefs;
+  /** #2910: whether a text or a push can reach this person. Null when unknown. */
+  reach: StaffReach | null;
 }
 
 /**
@@ -107,7 +110,7 @@ export function MyNotificationsEdit() {
     Promise.all([getMyNotificationMatrix(), getMyNotificationPrefs()])
       .then(([matrix, prefsResult]) => {
         if (!live) return;
-        setState({ status: 'ready', data: { matrix, savedPrefs: prefsResult.prefs } });
+        setState({ status: 'ready', data: { matrix, savedPrefs: prefsResult.prefs, reach: prefsResult.reach } });
         setDraft(prefsResult.prefs);
       })
       .catch((err: unknown) => {
@@ -238,9 +241,15 @@ export function MyNotificationsEdit() {
           </DenPanel>
         }
       >
-        {({ matrix }) =>
+        {({ matrix, reach }) =>
           draft === null ? null : (
             <>
+              {/* #2910: a channel switched on here that cannot reach this person. */}
+              {myReachNotices(reach, channelsInUse(matrix, draft)).map((notice) => (
+                <Banner key={notice} tone="warning">
+                  {notice}
+                </Banner>
+              ))}
               {/* The page-level pair (#390): the only control that actually means
                   "every editable channel on this page", across both hats. Its own
                   bar and its solid Primary "All on" keep it visually distinct from
@@ -281,6 +290,21 @@ export function MyNotificationsEdit() {
       </AsyncRegion>
     </div>
   );
+}
+
+/** #2910: whether any notification below would go out by text or by push, as the switches stand. */
+function channelsInUse(matrix: NotificationMatrix, prefs: AdminNotificationPrefs): { sms: boolean; push: boolean } {
+  const used = (channel: NotificationChannel) =>
+    ([STREAM_BUSINESS, STREAM_STAFF] as const).some((stream) =>
+      adminVisibleNotifications(matrix, stream).some(
+        (entry) =>
+          adminGateEnabledChannels(matrix, entry, stream).includes(channel) &&
+          (adminChannelForced(matrix, entry, stream, channel)
+            ? adminChannelResolved(matrix, entry, stream, channel)
+            : userChannelChoice(prefs, entry.key, entry.category, channel)),
+      ),
+    );
+  return { sms: used('sms'), push: used('push') };
 }
 
 interface NotifHatSectionProps {

@@ -320,6 +320,7 @@ export function DeliveryEvidencePanel({ notificationKey }: { notificationKey: st
                         attempt.status,
                         attempt.skipReason,
                         attempt.errorMessage,
+                        attempt.failReason,
                       );
                       return (
                         <li key={attempt.channel} className={`notifgate__attempt notifgate__attempt--${phrase.tone}`}>

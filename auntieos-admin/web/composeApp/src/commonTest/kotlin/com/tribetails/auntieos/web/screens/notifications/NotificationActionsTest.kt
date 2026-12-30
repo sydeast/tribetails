@@ -48,34 +48,22 @@ class NotificationActionsTest {
         assertTrue(NotificationAction.Archive in applicableActions(NotificationEntry()))
     }
 
-    /**
-     * #1592: the stat strip counts rows waiting on a decision, the same rows
-     * [applicableActions] offers Approve/Deny on, instead of "Dispatched".
-     */
+    private fun series(batchId: String, kinfolkId: String = "kf1") = com.tribetails.auntieos.web.screens.booking.BookingSeries(
+        batchId = batchId, kinfolkId = kinfolkId, kinfolkName = "The Wrens", serviceType = "", visits = emptyList(),
+    )
+
+    /** #2910: "Needs a decision" is the queue; these are the ones its list draws with no notice to draw. */
     @Test
-    fun needsDecisionCountsOnlyTheRowsOfferedApproveAndDeny() {
-        val household = kotlinx.serialization.json.buildJsonObject {
-            put("kinfolkId", kotlinx.serialization.json.JsonPrimitive("kf1"))
-        }
-        val waiting = NotificationEntry(_id = "w", key = "kincare.requested", targetType = "booking", targetId = "bk1", data = household)
-        val confirmation = NotificationEntry(_id = "c", key = "kincare.booking.confirm", targetType = "booking", targetId = "bk2", data = household)
-        val dispatched = NotificationEntry(_id = "d", key = "invoice.new", status = "dispatched")
-        assertEquals(1, needsDecisionCount(listOf(waiting, confirmation, dispatched), setOf("kf1/bk1")))
-        assertEquals(0, needsDecisionCount(emptyList(), setOf("kf1/bk1")))
-        // #2069: while the queue is unknown, nothing is counted as waiting.
-        assertEquals(0, needsDecisionCount(listOf(waiting), null))
-    }
-    @Test
-    fun twoNoticesAboutOneWaitingRequestAreOneDecision() {
-        // #2627: web counts one per waiting request; desktop now matches.
-        val household = kotlinx.serialization.json.buildJsonObject {
-            put("kinfolkId", kotlinx.serialization.json.JsonPrimitive("kf1"))
-        }
-        val first = NotificationEntry(_id = "a", key = "kincare.requested", targetType = "booking", targetId = "bk1", data = household)
-        val second = NotificationEntry(_id = "b", key = "kincare.requested", targetType = "booking", targetId = "bk1", data = household)
-        val other = NotificationEntry(_id = "c", key = "kincare.requested", targetType = "booking", targetId = "bk2", data = household)
-        assertEquals(1, needsDecisionCount(listOf(first, second), setOf("kf1/bk1", "kf1/bk2")))
-        assertEquals(2, needsDecisionCount(listOf(first, second, other), setOf("kf1/bk1", "kf1/bk2")))
+    fun everyWaitingRequestWithNoNoticeIsListedFromTheQueue() {
+        val queue = listOf(series("bk1"), series("bk2"), series("bk1", kinfolkId = "kf2"))
+        val keys = pendingRequestKeys(queue)
+        assertEquals(queue, requestsWithoutNotice(emptyList(), queue, keys))
+        // Two notices about one request still leave the other two.
+        val told = listOf(requestAsEntry(series("bk1")).copy(_id = "a"), requestAsEntry(series("bk1")).copy(_id = "b"))
+        assertEquals(queue.drop(1), requestsWithoutNotice(told, queue, keys))
+        // One answered here has left the queue's keys, so it is not drawn again.
+        assertEquals(listOf(queue[1]), requestsWithoutNotice(told, queue, keys - "kf2/bk1"))
+        assertEquals(emptyList(), requestsWithoutNotice(emptyList(), queue, null))
     }
     @Test
     fun bookingTargetOffersApproveDenyAndOpen() {

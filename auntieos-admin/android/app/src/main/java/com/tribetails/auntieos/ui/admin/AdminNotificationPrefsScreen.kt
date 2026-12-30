@@ -63,6 +63,8 @@ import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.components.LoadingHint
 import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.data.model.channelInUse
+import com.tribetails.auntieos.data.model.myReachNotices
 import kotlinx.coroutines.launch
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
@@ -217,6 +219,18 @@ fun AdminNotificationPrefsScreen(onBack: () -> Unit) {
                                 "Admin Settings, under Per-notification settings.",
                         )
                     } else {
+                        // #2910: a channel switched on here that cannot reach this person.
+                        val streams = RECEIVE_SECTIONS.map { it.stream }
+                        myReachNotices(
+                            p.reach,
+                            sms = channelInUse(m, p, streams, "sms"),
+                            push = channelInUse(m, p, streams, "push"),
+                        ).forEach { notice ->
+                            AuntieBanner(tone = AuntieBannerTone.Warning, icon = Lucide.TriangleAlert) {
+                                Text(notice, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        }
                         // The page-level pair (#390): the only control that means every
                         // editable channel on the page, across both hats. Its own bordered
                         // bar and solid PrimaryButton keep it visually distinct from any

@@ -67,7 +67,7 @@ const EMPTY_PREFS = { byKey: {}, byCategory: {}, marketingOptIn: {} };
 
 beforeEach(() => {
   getNotificationMatrix.mockReset();
-  getMyNotificationPrefs.mockReset().mockResolvedValue({ prefs: EMPTY_PREFS, updatedAtMs: null });
+  getMyNotificationPrefs.mockReset().mockResolvedValue({ prefs: EMPTY_PREFS, updatedAtMs: null, reach: null });
   saveMyAdminNotificationPrefs.mockReset().mockResolvedValue(undefined);
 });
 
@@ -420,5 +420,44 @@ describe('MyNotificationsEdit screen', () => {
     getNotificationMatrix.mockResolvedValue(matrix({ catalog: [] }));
     render(<MyNotificationsEdit />);
     expect(await screen.findByText(/nothing to set just yet/i)).toBeInTheDocument();
+  });
+});
+
+describe('MyNotificationsEdit: a channel that cannot reach this person (#2910)', () => {
+  const NO_TEXT = 'Text messages cannot be sent to you until your Account page has a mobile number.';
+  const withReach = (reach: unknown) =>
+    getMyNotificationPrefs.mockResolvedValue({ prefs: EMPTY_PREFS, updatedAtMs: null, reach });
+  it('says a text cannot be sent until there is a number, and a push until there is a device', async () => {
+    getNotificationMatrix.mockResolvedValue(matrix({ catalog: [entry({ required: { sms: true, push: true } })] }));
+    withReach({ text: 'no_number', pushDevices: 0 });
+    render(<MyNotificationsEdit />);
+    expect(await screen.findByText(NO_TEXT)).toBeInTheDocument();
+    expect(screen.getByText(/Push notifications cannot be sent to you until you sign in/)).toBeInTheDocument();
+  });
+
+  it('says a number that is not valid is not valid', async () => {
+    getNotificationMatrix.mockResolvedValue(matrix({ catalog: [entry({ required: { sms: true } })] }));
+    withReach({ text: 'invalid_number', pushDevices: 1 });
+    render(<MyNotificationsEdit />);
+    expect(await screen.findByText(/the phone on your Account page is not a valid number/)).toBeInTheDocument();
+  });
+
+  it('says nothing when both reach her, when it is unknown, or when no text would be sent', async () => {
+    getNotificationMatrix.mockResolvedValue(matrix({ catalog: [entry({ required: { sms: true } })] }));
+    withReach({ text: 'ready', pushDevices: 1 });
+    const first = render(<MyNotificationsEdit />);
+    await screen.findByText('Email');
+    expect(screen.queryByText(/cannot be sent to you/)).toBeNull();
+    first.unmount();
+    withReach(null);
+    const second = render(<MyNotificationsEdit />);
+    await screen.findByText('Email');
+    expect(screen.queryByText(/cannot be sent to you/)).toBeNull();
+    second.unmount();
+    getNotificationMatrix.mockResolvedValue(matrix({ catalog: [entry({ allowedChannels: ['email'] })] }));
+    withReach({ text: 'no_number', pushDevices: 0 });
+    render(<MyNotificationsEdit />);
+    await screen.findByText('Email');
+    expect(screen.queryByText(/cannot be sent to you/)).toBeNull();
   });
 });

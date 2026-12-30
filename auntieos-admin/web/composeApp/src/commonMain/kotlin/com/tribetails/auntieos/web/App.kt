@@ -582,6 +582,7 @@ private fun SignedInApp(
             )
             Destination.TrainingDocs -> TrainingDocumentsScreen()
             Destination.Notifications -> NotificationsScreen(
+                ownUid = user.uid,
                 onOpenTarget = { targetType, targetId ->
                     // Stage 2 Step 4: "open linked item" routes a notification to the
                     // booking/invoice/kintale/kinfolk it concerns. Reset all detail

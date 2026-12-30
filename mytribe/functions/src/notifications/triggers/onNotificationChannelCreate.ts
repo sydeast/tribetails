@@ -2,6 +2,7 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { wrapTrigger } from '../../lib/wrapTrigger';
 import { logEvent } from '../../lib/logger';
+import { failReasonOf } from '../../lib/pushFailure';
 import { getNotificationDef } from '../catalog';
 import { enrichTemplateData } from '../enrichTemplateData';
 
@@ -240,9 +241,12 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
         // wrapTrigger Sentry hook records audit-write exceptions separately.
       });
     } catch (err) {
+      // #2910: which refusal it was, so the log line says more than "failed".
+      const failReason = failReasonOf(err);
       await snap.ref.set(
         {
           status: 'failed',
+          ...(failReason !== '' ? { failReason } : {}),
           errorMessage: (err as Error)?.message ?? String(err),
           failedAt: FieldValue.serverTimestamp(),
           attempts: FieldValue.increment(1),
@@ -258,6 +262,7 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
         recipientUid: parent.recipientUid,
         stream: noticeStream(parent.stream),
         channels: [channel],
+        ...(failReason !== '' ? { failReason } : {}),
         data: parent.data ?? {},
         notificationId,
         docId: noticeLineId('failed', notificationId, channel),

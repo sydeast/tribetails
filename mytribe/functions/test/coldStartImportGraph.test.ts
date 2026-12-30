@@ -410,8 +410,15 @@ const ALLOWED_EAGER_PACKAGES = [
  * 481 since #2904: `admin/getInvoiceTotals.ts`, the Invoices tiles and Home's
  * Outstanding over every matching invoice. Every module it imports was already
  * here, so the entry is the only module it adds.
+ *
+ * 483 since #2910: `lib/pushFailure.ts`, which names why a push did not go, and
+ * `lib/staffReach.ts`, whether a text or a push can reach a staff account. The
+ * push and text senders use them on every notice. The first imports nothing
+ * and the second only `lib/firestoreAdmin.ts`, `lib/logger.ts` and
+ * `lib/phoneNormalize.ts`, all already here, so they add two modules and no
+ * package.
  */
-const MAX_OWN_EAGER_MODULES = 481;
+const MAX_OWN_EAGER_MODULES = 483;
 
 interface Edge {
   spec: string;

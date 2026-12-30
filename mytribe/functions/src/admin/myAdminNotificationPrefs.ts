@@ -7,6 +7,7 @@ import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { prefsSetOptions, SaveArgs } from '../notifications/prefsSchema';
 import { withAliasedChoicesResolved } from '../notifications/prefs';
+import { staffReach, type StaffReach } from '../lib/staffReach';
 import type { UserNotificationPrefs } from '../notifications/types';
 
 /**
@@ -25,6 +26,11 @@ import type { UserNotificationPrefs } from '../notifications/types';
 interface PrefsDto {
   prefs: UserNotificationPrefs;
   updatedAtMs: number | null;
+  /**
+   * #2910: whether a text or a push can reach the caller at all, so the screen
+   * can say a switched-on channel has nowhere to go. Null when unreadable.
+   */
+  reach: StaffReach | null;
 }
 
 export async function getMyAdminNotificationPrefsHandler(
@@ -34,7 +40,10 @@ export async function getMyAdminNotificationPrefsHandler(
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
 
-  const snap = await db().collection('staff').doc(uid).get();
+  const [snap, reach] = await Promise.all([
+    db().collection('staff').doc(uid).get(),
+    staffReach(uid, 'getMyAdminNotificationPrefs'),
+  ]);
   const data = snap.data() ?? {};
   // #501: aliases resolved here, not in each client. A choice stored under a
   // retired key is honored by `resolveChannels` and invisible to every screen
@@ -49,7 +58,7 @@ export async function getMyAdminNotificationPrefsHandler(
       ? (ts as { toMillis(): number }).toMillis()
       : null;
 
-  return { prefs, updatedAtMs };
+  return { prefs, updatedAtMs, reach };
 }
 
 export async function saveMyAdminNotificationPrefsHandler(

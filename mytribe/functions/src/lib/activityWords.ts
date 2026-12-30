@@ -197,6 +197,9 @@ export function notificationNoAccountWords(name: string, household: string): str
 const CHANNEL_SKIP_WORDS: Record<string, string> = {
   recipient_no_email: 'no email address on file',
   recipient_no_phone: 'no mobile number on file',
+  recipient_phone_invalid: 'the mobile number on file is not a valid phone number',
+  recipient_no_push_device: 'no device is set up to receive them',
+  recipient_push_expired: 'the device it was set up on stopped accepting them, so its registration was removed',
   recipient_hard_bounced: 'an earlier email to this address bounced',
   business_email_unset: 'no business email is set in Settings',
   template_text_empty: 'this notification has no text message wording',
@@ -208,9 +211,18 @@ export function notificationChannelSkippedWords(name: string, to: string, channe
   const why = CHANNEL_SKIP_WORDS[skipReason.trim()] ?? 'it could not go out this way';
   return `Could not send ${quotedName(name)}${toWhom(to)} by ${channelWords(channel)}: ${why}`;
 }
+
+/** #2910: why a push was refused, by the reason its sender gave (`lib/pushFailure.ts`). */
+const CHANNEL_FAIL_WORDS: Record<string, string> = {
+  push_credentials_refused: 'Google did not accept our push notification setup',
+  push_service_unavailable: "Google's push notification service was not available",
+  push_refused: 'Google refused the push notification',
+};
+
 /** The provider refused it or the send threw. */
-export function notificationChannelFailedWords(name: string, to: string, channel: string): string {
-  return `Could not send ${quotedName(name)}${toWhom(to)} by ${channelWords(channel)}: the send failed`;
+export function notificationChannelFailedWords(name: string, to: string, channel: string, failReason = ''): string {
+  const why = CHANNEL_FAIL_WORDS[failReason.trim()] ?? 'the send failed';
+  return `Could not send ${quotedName(name)}${toWhom(to)} by ${channelWords(channel)}: ${why}`;
 }
 /** Who a Tribal Intel note is about, by name, as its save resolved them (#2075). */
 export interface TribalIntelNoteTarget {
