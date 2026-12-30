@@ -73,6 +73,9 @@ export interface GeneratedDraftRow {
   kinfolkId?: string | undefined;
   /** snake_case household name, generate.js. */
   kinfolk_name?: string | undefined;
+  /** #2912: the notes it was written from. generate.js's spelling, then the older docs'. */
+  raw_notes?: string | undefined;
+  rawNotes?: string | undefined;
   /** snake_case type, generate.js. */
   communication_type?: string | undefined;
   /** snake_case body, generate.js. */

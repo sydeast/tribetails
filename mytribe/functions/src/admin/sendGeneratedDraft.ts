@@ -12,6 +12,9 @@ import {
 } from '../lib/generatedDraftType';
 import { DRAFT_HAS_OFFICE_NOTES, officeNotesRefusal } from '../lib/officeNotes';
 import { SMTP2GO_NO_VERDICT_MESSAGE } from '../lib/providerFailure';
+import { draftVoiceFields } from '../lib/draftVoice';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
+import { TrainsVoicesArg } from '../lib/voiceTraining';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { loadBusinessName } from '../lib/businessName';
 import { getNotificationDef } from '../notifications/catalog';
@@ -145,6 +148,8 @@ export const Args = z.object({
   body: z.string().min(1).max(5000),
   /** The Email's subject. Not read for a Text. */
   subject: z.string().max(500).optional(),
+  /** #2913: the writing voices the owner's own words in this message teach. Left out, Auntie. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 export interface SendGeneratedDraftResult {
@@ -252,6 +257,8 @@ type Claim =
       claimedAt: string;
       /** The status to put back if the provider refuses. Undefined when the draft had none. */
       priorStatus: string | undefined;
+      /** #2913: the draft as it stood before this send's words were written to it. */
+      draft: Record<string, unknown>;
     };
 
 export async function sendGeneratedDraftHandler(req: CallableRequest<unknown>): Promise<SendGeneratedDraftResult> {
@@ -353,6 +360,15 @@ export async function sendGeneratedDraftHandler(req: CallableRequest<unknown>): 
     sentChannel: claim.channel,
     sentTo: sent1.recipientRedacted,
     sentProviderMessageId: sent1.providerMessageId,
+    // #2913: only once it went out. A message nobody was sent teaches nothing.
+    ...draftVoiceFields({
+      draft: claim.draft,
+      sent: body,
+      requested: args.trainsVoices,
+      callerIsOwner: isOwner(uid, isOwnerClaim(req.auth?.token), 'sendGeneratedDraft'),
+      uid,
+      atMs: Date.parse(sentAt),
+    }),
   });
   try {
     await recordExternalSend(
@@ -583,6 +599,7 @@ async function claimDraft(
       send: parsed.data,
       claimedAt,
       priorStatus: typeof draft['status'] === 'string' ? draft['status'] : undefined,
+      draft: { ...draft },
     };
   });
 }
@@ -666,7 +683,7 @@ async function markUnconfirmed(
 async function stampSent(
   draftRef: FirebaseFirestore.DocumentReference,
   uid: string,
-  stamp: { sentAt: string; sentChannel: DraftMessageChannel; sentTo: string; sentProviderMessageId: string },
+  stamp: { sentAt: string; sentChannel: DraftMessageChannel; sentTo: string; sentProviderMessageId: string } & Record<string, unknown>,
 ): Promise<void> {
   try {
     await db().runTransaction(async (tx) => {

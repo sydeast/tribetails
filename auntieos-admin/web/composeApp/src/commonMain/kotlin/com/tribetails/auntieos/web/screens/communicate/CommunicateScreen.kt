@@ -24,8 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -266,7 +264,10 @@ fun CommunicateScreen(
     var saving by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<GenerateResponse?>(null) }
     var editedCopy by remember { mutableStateOf("") }
-
+    // #2913: which writing voice learns from the owner's edits to this draft.
+    var draftTrains by remember { mutableStateOf(DEFAULT_TRAINS_CHOICE) }
+    // #2912: each draft written or opened is brought into view and kept there.
+    val draftReveal = remember { DraftReveal() }
     var toastMsg by remember { mutableStateOf<Pair<String, ToastKind>?>(null) }
     // #1625: the "send this to the household?" confirm before a Text or Email approve.
     var approveConfirmOpen by remember { mutableStateOf(false) }
@@ -315,6 +316,10 @@ fun CommunicateScreen(
             kinfolk_id = d.householdId().ifBlank { null },
             draft_id = d._id,
         )
+        // #2912: the notes it was written from come back with it.
+        notes = d.notes()
+        draftTrains = DEFAULT_TRAINS_CHOICE
+        draftReveal.show()
         sentReportId = d.publishedReportId.ifBlank { null }
         sentBefore = d.isPublished
         // #2293: a held Push draft opens where it was left: approved, with the
@@ -400,6 +405,8 @@ fun CommunicateScreen(
                     pushNotice = null
                     sentNotice = null
                     result = resp
+                    draftTrains = DEFAULT_TRAINS_CHOICE
+                    draftReveal.show()
                     showToast("Draft ready for your review.", ToastKind.Success)
                 }
             } catch (c: CancellationException) {
@@ -439,7 +446,7 @@ fun CommunicateScreen(
         saving = true
         scope.launch {
             try {
-                when (val w = firestore.publishGeneratedDraft(draftId, editedCopy, subject)) {
+                when (val w = firestore.publishGeneratedDraft(draftId, editedCopy, subject, draftTrains.voices)) {
                     is WriteResult.Ok -> {
                         sentReportId = w.value
                         sentBefore = false
@@ -491,7 +498,7 @@ fun CommunicateScreen(
     suspend fun sendPushNow(kinfolkId: String, draftId: String, copy: String, householdName: String?): HouseholdPushNotice {
         val who = householdName?.ifBlank { null } ?: "the household"
         return try {
-            when (val w = firestore.sendHouseholdPush(kinfolkId, draftId, copy)) {
+            when (val w = firestore.sendHouseholdPush(kinfolkId, draftId, copy, draftTrains.voices)) {
                 is WriteResult.Ok -> householdPushNotice(decodeHouseholdPushResult(w.value), who)
                 is WriteResult.Err -> householdPushCallFailed(w.code, w.message)
             }
@@ -555,12 +562,15 @@ fun CommunicateScreen(
         // had gone, so it could be approved and sent again.
         if (channel != null) {
             val sendTo = pushTo.orEmpty()
+            val voices = draftTrains.voices
             scope.launch {
                 try {
                     val outcome = runDraftSend(
                         channel = channel,
                         household = recipient?.displayName?.ifBlank { null } ?: r.kinfolk_name,
-                        send = { firestore.sendGeneratedDraft(draftId, sendTo, copy, subj.takeIf { channel == ExternalChannel.Email }) },
+                        send = {
+                            firestore.sendGeneratedDraft(draftId, sendTo, copy, subj.takeIf { channel == ExternalChannel.Email }, voices)
+                        },
                         audit = {
                             val actorUid = auth.authStateStream().first()?.uid ?: ""
                             AuditLog.fire(
@@ -687,7 +697,7 @@ fun CommunicateScreen(
         showToast("Pulled \"${t.name.ifBlank { "template" }}\" into the draft.", ToastKind.Success)
     }
 
-    ScreenScaffold {
+    ScreenScaffold { Column(Modifier.fillMaxWidth().draftPage(draftReveal)) {
         DenScreenHeading(
             kicker = navKicker(Destination.Communicate),
             title = "Talk to your",
@@ -841,6 +851,8 @@ fun CommunicateScreen(
                             sentNotice = sentNotice,
                             retryingPush = retryingPush,
                             onRetryPush = ::retryPush,
+                            draftReveal = draftReveal,
+                            trains = draftTrains, onTrains = { draftTrains = it },
                         )
                     }
                     Column(
@@ -906,6 +918,8 @@ fun CommunicateScreen(
                         sentNotice = sentNotice,
                         retryingPush = retryingPush,
                         onRetryPush = ::retryPush,
+                        draftReveal = draftReveal,
+                        trains = draftTrains, onTrains = { draftTrains = it },
                     )
                     RecipientContextPanel(
                         recipient = selectedKinfolk,
@@ -940,7 +954,7 @@ fun CommunicateScreen(
                 onPick = ::applyTemplate,
             )
         }
-    }
+    } }
 
     AuntieDialog(
         visible = confirmSend,
@@ -1056,6 +1070,9 @@ private fun ComposePanel(
     sentNotice: SentDraftNotice? = null,
     retryingPush: Boolean = false,
     onRetryPush: () -> Unit = {},
+    draftReveal: DraftReveal,
+    trains: TrainsChoice,
+    onTrains: (TrainsChoice) -> Unit,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -1198,11 +1215,8 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ──────────────────────────────
             result?.let { r ->
-                // #2062: a new draft lands below Recipient context, out of view,
-                // so the screen scrolls to it once it is written.
-                val draftInView = remember { BringIntoViewRequester() }
-                LaunchedEffect(r) { draftInView.bringIntoView() }
-                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                if (!loading) DraftBelowLine(onShow = draftReveal::show)
+                Box(Modifier.shownBy(draftReveal)) {
                     DraftCallout(
                         subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
                         // #2428: a draft that was approved or sent no longer says it needs approval.
@@ -1214,6 +1228,18 @@ private fun ComposePanel(
                     onValueChange = onEditedCopy,
                     label = "Edit before approving",
                     minLines = 8,
+                )
+                // #2913: every send to a household has the choice. A push that did
+                // not go out keeps it, because Try again sends it.
+                val sendable = messageType == MessageType.Visit || messageType == MessageType.Push ||
+                    approveDeliveryChannel(messageType) != null
+                VoiceChoice(
+                    value = trains,
+                    onChange = onTrains,
+                    visible = !LocalIsAuntie.current && r.draft_id != null && sendable &&
+                        (mayApprove(sent, pushNotice, sentNotice) || pushNotice?.retryable == true),
+                    enabled = !loading && !saving && !deleting && !retryingPush,
+                    legend = VOICE_LEARNS_FROM_EDITS,
                 )
             }
 

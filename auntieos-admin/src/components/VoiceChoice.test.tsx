@@ -24,7 +24,9 @@ describe('VoiceChoice', () => {
     expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'LAINA' })).not.toBeChecked();
     expect(screen.getByRole('radio', { name: 'Both' })).not.toBeChecked();
-    expect(screen.getByText('Teaches')).toBeInTheDocument();
+    // #2913: "Teaches" said nothing about what learns from what.
+    expect(screen.getByRole('radiogroup', { name: 'Which voice learns from this message' })).toBeInTheDocument();
+    expect(screen.queryByText('Teaches')).not.toBeInTheDocument();
   });
 
   it('offers no None on a household send', () => {

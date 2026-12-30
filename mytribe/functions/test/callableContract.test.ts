@@ -585,7 +585,7 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
   // `AuntieRepository.sendHouseholdPush` hand-mirror this request.
   sendHouseholdPush: {
     schema: SendHouseholdPushArgs,
-    signature: ['body', 'draftId', 'kinfolkId', 'title'],
+    signature: ['body', 'draftId', 'kinfolkId', 'title', 'trainsVoices[]'],
   },
   // #2428: web admin `api/draftSend.ts`, Android
   // `AuntieRepository.sendGeneratedDraft` and the desktop console's
@@ -593,7 +593,7 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
   // address in it on purpose: the server reads the household's own.
   sendGeneratedDraft: {
     schema: SendGeneratedDraftArgs,
-    signature: ['body', 'draftId', 'kinfolkId', 'subject'],
+    signature: ['body', 'draftId', 'kinfolkId', 'subject', 'trainsVoices[]'],
   },
 };
 

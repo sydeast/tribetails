@@ -129,8 +129,13 @@ class FirestoreClient {
      * doc the portal lists and marks the draft sent in one transaction, and
      * answers a repeat with the first report. Returns that report id.
      */
-    suspend fun publishGeneratedDraft(draftId: String, bodyCopy: String, title: String): WriteResult<String> {
-        val payload = publishGeneratedDraftPayloadOf(draftId, bodyCopy, title)
+    suspend fun publishGeneratedDraft(
+        draftId: String,
+        bodyCopy: String,
+        title: String,
+        trainsVoices: List<String> = emptyList(),
+    ): WriteResult<String> {
+        val payload = publishGeneratedDraftPayloadOf(draftId, bodyCopy, title, trainsVoices)
         return when (val r = platformInvokeCallable("publishGeneratedDraft", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message, r.code)
             is WriteResult.Ok -> decodePublishedReportId(r.value)
@@ -145,11 +150,17 @@ class FirestoreClient {
      * what happened. Returns the callable's raw answer; decode it with
      * `decodeHouseholdPushResult`.
      */
-    suspend fun sendHouseholdPush(kinfolkId: String, draftId: String, body: String): WriteResult<String> {
+    suspend fun sendHouseholdPush(
+        kinfolkId: String,
+        draftId: String,
+        body: String,
+        trainsVoices: List<String> = emptyList(),
+    ): WriteResult<String> {
         val payload = buildJsonObject {
             put("kinfolkId", JsonPrimitive(kinfolkId.trim()))
             put("draftId", JsonPrimitive(draftId.trim()))
             put("body", JsonPrimitive(body.trim()))
+            putDraftVoices(trainsVoices)
         }
         return platformInvokeCallable("sendHouseholdPush", callableJson.encodeToString(JsonObject.serializer(), payload))
     }
@@ -161,15 +172,28 @@ class FirestoreClient {
      * draft that went out answers `already_sent` and sends nothing. Returns the
      * callable's raw answer; decode it with `decodeDraftSendResult`.
      */
-    suspend fun sendGeneratedDraft(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> =
-        sendGeneratedDraftCall(draftId, kinfolkId, body, subject).also { if (it is WriteResult.Ok) RecentSendsSignal.announce() }
+    suspend fun sendGeneratedDraft(
+        draftId: String,
+        kinfolkId: String,
+        body: String,
+        subject: String?,
+        trainsVoices: List<String> = emptyList(),
+    ): WriteResult<String> =
+        sendGeneratedDraftCall(draftId, kinfolkId, body, subject, trainsVoices).also { if (it is WriteResult.Ok) RecentSendsSignal.announce() }
 
-    private suspend fun sendGeneratedDraftCall(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> {
+    private suspend fun sendGeneratedDraftCall(
+        draftId: String,
+        kinfolkId: String,
+        body: String,
+        subject: String?,
+        trainsVoices: List<String>,
+    ): WriteResult<String> {
         val payload = buildJsonObject {
             put("draftId", JsonPrimitive(draftId.trim()))
             put("kinfolkId", JsonPrimitive(kinfolkId.trim()))
             put("body", JsonPrimitive(body.trim()))
             if (!subject.isNullOrBlank()) put("subject", JsonPrimitive(subject.trim()))
+            putDraftVoices(trainsVoices)
         }
         return platformInvokeCallable("sendGeneratedDraft", callableJson.encodeToString(JsonObject.serializer(), payload))
     }
@@ -4555,7 +4579,12 @@ data class GeneratedDraft(
      */
     val sendClaimedAt: String = "",
     val sendUnconfirmedAt: String = "",
+    /** #2912: the notes it was written from, in either writer's spelling. Read through [notes]. */
+    val raw_notes: String = "",
+    val rawNotes: String = "",
 ) {
+    fun notes(): String = raw_notes.trim().ifBlank { rawNotes.trim() }
+
     /**
      * #2428: a Push the household was sent: on their notifications list, and
      * on their phone when the answer is `sent`. It opens as sent, with no
@@ -6242,12 +6271,28 @@ data class UserProfile(
 }
 
 /** #1563: the `publishGeneratedDraft` request body. A blank title is left out (the draft's own is used). Pure; tested. */
-internal fun publishGeneratedDraftPayloadOf(draftId: String, bodyCopy: String, title: String): JsonObject =
+internal fun publishGeneratedDraftPayloadOf(
+    draftId: String,
+    bodyCopy: String,
+    title: String,
+    trainsVoices: List<String> = emptyList(),
+): JsonObject =
     buildJsonObject {
         put("draftId", JsonPrimitive(draftId.trim()))
         put("bodyCopy", JsonPrimitive(bodyCopy))
         if (title.isNotBlank()) put("title", JsonPrimitive(title.trim()))
+        putDraftVoices(trainsVoices)
     }
+/**
+ * #2913: the voices the owner's edits to an AI draft teach, on the three draft
+ * sends. Never an empty list: the server refuses one, and a household send
+ * always teaches a voice.
+ */
+internal fun kotlinx.serialization.json.JsonObjectBuilder.putDraftVoices(trainsVoices: List<String>) {
+    if (trainsVoices.isNotEmpty()) {
+        put("trainsVoices", kotlinx.serialization.json.JsonArray(trainsVoices.distinct().map(::JsonPrimitive)))
+    }
+}
 /**
  * #2205: what the screen says when `changeBusinessTags` answered without its
  * lists. The change may well have saved, so the sentence sends the owner to

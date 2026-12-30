@@ -109,7 +109,7 @@ fun voiceDraftLabel(voice: WritingVoice): String = "${voice.label}'s draft"
 
 /**
  * #2725: is this sign-in the owner? Null until the claim is read, false on any
- * failure, so LAINA and the Teaches choice stay hidden from an Auntie and from
+ * failure, so LAINA and the voice choice stay hidden from an Auntie and from
  * a sign-in whose role could not be read.
  */
 @Composable
@@ -122,8 +122,14 @@ fun rememberIsOwner(): Boolean {
 
 internal const val VOICE_CHOICE_TAG = "voice-choice"
 
+/** #2913: what the choice does. "Teaches" named no voice and no message. */
+const val VOICE_LEARNS_FROM_MESSAGE = "Which voice learns from this message"
+
+/** #2913: on an AI draft only the owner's edits teach, so the label says edits. */
+const val VOICE_LEARNS_FROM_EDITS = "Which voice learns from your edits"
+
 /**
- * #2725: the "Teaches" choice on a send the owner wrote: Auntie, LAINA or Both,
+ * #2725: which writing voice learns from what the owner wrote: Auntie, LAINA or Both,
  * and None too when [withNone] (a send outside the tribe). The caller holds the
  * starting value. Drawn only for the owner ([visible]).
  */
@@ -134,6 +140,7 @@ fun VoiceChoice(
     visible: Boolean,
     enabled: Boolean = true,
     withNone: Boolean = false,
+    legend: String = VOICE_LEARNS_FROM_MESSAGE,
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -141,7 +148,7 @@ fun VoiceChoice(
         modifier = modifier.testTag(VOICE_CHOICE_TAG),
         verticalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2),
     ) {
-        AuntieFieldLabel(text = "Teaches")
+        AuntieFieldLabel(text = legend)
         AuntieChipGroup(
             options = trainsChoices(withNone),
             selected = setOf(value),

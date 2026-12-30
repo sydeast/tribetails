@@ -70,20 +70,20 @@ class CommunicateApproveSendTest {
     }
 
     @Test fun `an Email approve asks first, then the server sends it and the activity entry follows`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.success(DraftSendResult("sent", "r***@example.com"))
         val vm = draftFor("email")
 
         vm.requestApprove()
         assertTrue(vm.uiState.value.approveConfirmOpen)
-        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) }
 
         vm.approveDraft()
         advanceUntilIdle()
 
         // The draft, the household and the words. No address: the server reads the household's own.
         coVerifyOrder {
-            repo.sendGeneratedDraft("d1", "kf1", "Hi Rosa, Biscuit did great today.", "Visit update")
+            repo.sendGeneratedDraft("d1", "kf1", "Hi Rosa, Biscuit did great today.", "Visit update", listOf("auntie"))
             repo.logActivity(match { it.actionType == "DRAFT_APPROVED" && it.targetId == "d1" })
         }
         // #2428: no approve write of its own, and never the external send, which knows nothing of the draft.
@@ -99,7 +99,7 @@ class CommunicateApproveSendTest {
     }
 
     @Test fun `a Text approve sends through the server with no subject`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.success(DraftSendResult("sent", "+1******0001"))
         val vm = draftFor("sms", subject = "ignored for text")
 
@@ -107,12 +107,12 @@ class CommunicateApproveSendTest {
         vm.approveDraft()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repo.sendGeneratedDraft("d1", "kf1", any(), null) }
+        coVerify(exactly = 1) { repo.sendGeneratedDraft("d1", "kf1", any(), null, listOf("auntie")) }
         assertTrue(vm.uiState.value.successMessage!!.contains("Sent by text"))
     }
 
     @Test fun `a refused send leaves the draft unapproved, says why and logs nothing`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("recipient_hard_bounced"))
         val vm = draftFor("email")
 
@@ -131,7 +131,7 @@ class CommunicateApproveSendTest {
     }
 
     @Test fun `a sent message whose activity entry failed says both`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.success(DraftSendResult("sent", "r***@example.com"))
         coEvery { repo.logActivity(any()) } returns Result.failure(RuntimeException("audit chain busy"))
         val vm = draftFor("email")
@@ -147,7 +147,7 @@ class CommunicateApproveSendTest {
     }
 
     @Test fun `a KinTale approve takes the #1563 portal path, never an email or text`() = runTest(testDispatcher) {
-        coEvery { repo.publishGeneratedDraft(any(), any(), any()) } returns Result.success("r1")
+        coEvery { repo.publishGeneratedDraft(any(), any(), any(), any()) } returns Result.success("r1")
         val vm = draftFor("visit_report")
 
         vm.requestApprove()
@@ -155,8 +155,8 @@ class CommunicateApproveSendTest {
 
         assertFalse(vm.uiState.value.approveConfirmOpen)
         assertEquals("r1", vm.uiState.value.publishedReportId)
-        coVerify(exactly = 1) { repo.publishGeneratedDraft("d1", any(), any()) }
-        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { repo.publishGeneratedDraft("d1", any(), any(), listOf("auntie")) }
+        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `an Email approve with no subject is refused before anything is written`() = runTest(testDispatcher) {
@@ -167,7 +167,7 @@ class CommunicateApproveSendTest {
 
         assertEquals("Email needs a subject.", vm.uiState.value.error)
         assertFalse(vm.uiState.value.approveConfirmOpen)
-        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `cancelling the confirm writes and sends nothing`() = runTest(testDispatcher) {
@@ -176,7 +176,7 @@ class CommunicateApproveSendTest {
         vm.cancelApproveConfirm()
         advanceUntilIdle()
         assertFalse(vm.uiState.value.approveConfirmOpen)
-        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) }
     }
 
     // ── the pure rules ─────────────────────────────────────────────────────
