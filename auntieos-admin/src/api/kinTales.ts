@@ -1,5 +1,5 @@
-import { type CollectionSpec } from '../lib/firestore';
-import type { PagedCollectionSpec } from '../lib/usePagedCollection';
+import { type CollectionSpec } from "../lib/firestore";
+import type { PagedCollectionSpec } from "../lib/usePagedCollection";
 
 /**
  * One `kin_care_reports` row, a KinTale, the recap that goes home to a
@@ -225,8 +225,8 @@ export interface KinTaleEntry {
  * the ingest instant, and `createdAtSource` says which is which.
  */
 export const KINTALES_QUERY: CollectionSpec = {
-  path: 'kin_care_reports',
-  order: ['createdAt', 'desc'],
+  path: "kin_care_reports",
+  order: ["createdAt", "desc"],
   max: 200,
 };
 /**
@@ -239,10 +239,10 @@ export const KINTALES_QUERY: CollectionSpec = {
  */
 export function visitKinTalesQuery(sessionId: string): CollectionSpec {
   return {
-    path: 'kin_care_reports',
-    order: ['createdAt', 'desc'],
+    path: "kin_care_reports",
+    order: ["createdAt", "desc"],
     max: 50,
-    filters: [['sessionId', '==', sessionId]],
+    filters: [["sessionId", "==", sessionId]],
     unordered: true,
     serverAnswer: true,
   };
@@ -265,10 +265,10 @@ export const KINTALES_PROFILE_MAX = 200;
  */
 export function kinTalesForKinfolkQuery(kinfolkId: string): CollectionSpec {
   return {
-    path: 'kin_care_reports',
-    order: ['createdAt', 'desc'],
+    path: "kin_care_reports",
+    order: ["createdAt", "desc"],
     max: KINTALES_PROFILE_MAX,
-    filters: [['kinfolkId', '==', kinfolkId]],
+    filters: [["kinfolkId", "==", kinfolkId]],
   };
 }
 
@@ -316,19 +316,23 @@ export interface KinTalesPageOptions {
  * path stamps it (create AND update), so that is a legacy-row risk, not a
  * routine one.
  */
-export function kinTalesPageQuery({ startIso, kinfolkId }: KinTalesPageOptions): PagedCollectionSpec {
-  const filters: CollectionSpec['filters'] = [];
-  if (kinfolkId !== undefined && kinfolkId !== '') filters.push(['kinfolkId', '==', kinfolkId]);
-  if (startIso !== null) filters.push(['createdAt', '>=', startIso]);
+export function kinTalesPageQuery({
+  startIso,
+  kinfolkId,
+}: KinTalesPageOptions): PagedCollectionSpec {
+  const filters: CollectionSpec["filters"] = [];
+  if (kinfolkId !== undefined && kinfolkId !== "")
+    filters.push(["kinfolkId", "==", kinfolkId]);
+  if (startIso !== null) filters.push(["createdAt", ">=", startIso]);
   // #1599: the pager reads ISO rows only. A free-text `createdAt` ("September
   // 3, 2025 2:02pm") starts with a letter, so as a STRING it is greater than
   // every ISO value: it would head the descending order, alphabetical by month
   // name, and pass every `>=` window including "last 7 days". Those rows come
   // from `kinTalesLegacyQuery` and are placed by their parsed date.
-  filters.push(['createdAt', '<', LEGACY_CREATED_AT_FLOOR]);
+  filters.push(["createdAt", "<", LEGACY_CREATED_AT_FLOOR]);
   return {
-    path: 'kin_care_reports',
-    order: ['createdAt', 'desc'],
+    path: "kin_care_reports",
+    order: ["createdAt", "desc"],
     pageSize: KINTALES_PAGE_SIZE,
     filters,
   };
@@ -338,7 +342,7 @@ export function kinTalesPageQuery({ startIso, kinfolkId }: KinTalesPageOptions):
  * digit; "A" is above every digit and below every letter, so `createdAt <` this
  * is the ISO rows and `createdAt >=` this is the free-text ones.
  */
-export const LEGACY_CREATED_AT_FLOOR = 'A';
+export const LEGACY_CREATED_AT_FLOOR = "A";
 /**
  * The most migrated rows the legacy read returns. The May 2026 migration wrote
  * 83; this leaves room for a re-run and for the rows the operator has not yet
@@ -356,12 +360,13 @@ export const KINTALES_LEGACY_MAX = 500;
  * equality covered by `kin_care_reports (kinfolkId ASC, createdAt DESC)`.
  */
 export function kinTalesLegacyQuery(kinfolkId?: string): CollectionSpec {
-  const filters: CollectionSpec['filters'] = [];
-  if (kinfolkId !== undefined && kinfolkId !== '') filters.push(['kinfolkId', '==', kinfolkId]);
-  filters.push(['createdAt', '>=', LEGACY_CREATED_AT_FLOOR]);
+  const filters: CollectionSpec["filters"] = [];
+  if (kinfolkId !== undefined && kinfolkId !== "")
+    filters.push(["kinfolkId", "==", kinfolkId]);
+  filters.push(["createdAt", ">=", LEGACY_CREATED_AT_FLOOR]);
   return {
-    path: 'kin_care_reports',
-    order: ['createdAt', 'desc'],
+    path: "kin_care_reports",
+    order: ["createdAt", "desc"],
     max: KINTALES_LEGACY_MAX,
     filters,
   };
@@ -382,12 +387,30 @@ export function kinTalesLegacyQuery(kinfolkId?: string): CollectionSpec {
  * operator cannot explain from what is on screen.
  */
 export function kinTaleMatchesSearch(
-  entry: Pick<KinTaleEntry, 'kinfolkName' | 'title'>,
+  entry: Pick<KinTaleEntry, "kinfolkName" | "title">,
   search: string,
 ): boolean {
   const needle = search.trim().toLowerCase();
-  if (needle === '') return true;
-  return [entry.kinfolkName ?? '', entry.title ?? ''].some((field) =>
+  if (needle === "") return true;
+  return [entry.kinfolkName ?? "", entry.title ?? ""].some((field) =>
     field.toLowerCase().includes(needle),
   );
 }
+/**
+ * #2915: every `kin_care_reports` KinTale still in DRAFT, whatever its date.
+ *
+ * The list's pager is a date window; a KinTale started from a visit and never
+ * sent falls out of "Last 7 days" the week after, and the operator could not
+ * reach it without widening the window. Status is stored in capitals by every
+ * writer and read case-insensitively by `kinTaleState`, so the three spellings
+ * a hand-edit could leave are all asked for. No `orderBy`, so no composite
+ * index; the caller sorts.
+ */
+export const KINTALE_DRAFT_REPORTS_MAX = 300;
+export const KINTALE_DRAFT_REPORTS_QUERY: CollectionSpec = {
+  path: "kin_care_reports",
+  order: ["createdAt", "desc"],
+  unordered: true,
+  max: KINTALE_DRAFT_REPORTS_MAX,
+  filters: [["status", "in", ["DRAFT", "draft", "Draft"]]],
+};

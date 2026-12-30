@@ -1,21 +1,21 @@
-import { useKinfolkRoster } from '../lib/useKinfolkRoster';
-import { useBookingCatalog } from '../lib/useBookingCatalog';
-import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
-import { useMemo, useState } from 'react';
-import { Link } from '@tanstack/react-router';
+import { useKinfolkRoster } from "../lib/useKinfolkRoster";
+import { useBookingCatalog } from "../lib/useBookingCatalog";
+import { bookingServiceName, type BookingCatalog } from "../lib/bookingFormat";
+import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   KINTALES_LEGACY_MAX,
   kinTaleMatchesSearch,
   kinTalesLegacyQuery,
   kinTalesPageQuery,
   type KinTaleEntry,
-} from '../api/kinTales';
+} from "../api/kinTales";
 import {
   GENERATED_DRAFTS_QUERY,
   GENERATED_DRAFTS_MAX,
   type GeneratedDraftRow,
-} from '../api/drafts';
-import { kinfolkDisplayName } from '../api/directory';
+} from "../api/drafts";
+import { kinfolkDisplayName } from "../api/directory";
 import {
   kinTaleHousehold,
   kinTaleState,
@@ -23,13 +23,14 @@ import {
   kinTaleWhen,
   sentViaLabel,
   type KinTaleState,
-} from '../lib/kinTaleFormat';
-import { kinTaleListRows, type KinTaleListRow } from '../lib/kinTaleList';
-import { type Async } from '../lib/async';
-import { createdAtProvenanceNote } from '../lib/createdAtProvenance';
-import { useCollection } from '../lib/firestore';
-import { useAdminAccess } from '../lib/access';
-import { usePagedCollection } from '../lib/usePagedCollection';
+} from "../lib/kinTaleFormat";
+import { kinTaleListRows, type KinTaleListRow } from "../lib/kinTaleList";
+import { useWaitingKinTales } from "../lib/useWaitingKinTales";
+import { type Async } from "../lib/async";
+import { createdAtProvenanceNote } from "../lib/createdAtProvenance";
+import { useCollection } from "../lib/firestore";
+import { useAdminAccess } from "../lib/access";
+import { usePagedCollection } from "../lib/usePagedCollection";
 import {
   DenScreenHeading,
   DenPanel,
@@ -37,42 +38,51 @@ import {
   EmptyHint,
   InfoTip,
   type DenTone,
-} from '../components/DenScreenKit';
-import { IconTile } from '../components/IconTile';
-import { LoadingRow } from '../components/LoadingRow';
+} from "../components/DenScreenKit";
+import { IconTile } from "../components/IconTile";
+import { LoadingRow } from "../components/LoadingRow";
 import {
   ListToolbar,
   DATE_RANGE_PRESETS,
   DEFAULT_DATE_RANGE,
   rangeStartIso,
   type DateRangeKey,
-} from '../components/ListToolbar';
-import { AsyncRegion } from '../components/AsyncRegion';
-import { GhostButton } from '../components/Buttons';
-import { NoMatchesHint } from '../components/NoMatchesHint';
-import { NeedsTriageSection } from '../components/NeedsTriageSection';
-import './KinTales.css';
-import { navKicker } from '../lib/nav';
+} from "../components/ListToolbar";
+import { AsyncRegion } from "../components/AsyncRegion";
+import { GhostButton } from "../components/Buttons";
+import { NoMatchesHint } from "../components/NoMatchesHint";
+import { NeedsTriageSection } from "../components/NeedsTriageSection";
+import "./KinTales.css";
+import { navKicker } from "../lib/nav";
 
 // The logs mock (`ui-ideas/auntieos-kintale-logs-2026-05-27.html`) puts a
 // Lucide line icon on the heading tile, on every row's status tile and on every
 // meta pip. No icon package is installed here (the Inbox.tsx / NavGlyphs.tsx
 // precedent), so the paths are inline: 24-unit viewBox, `currentColor` stroke,
 // `aria-hidden`. Keyed by the Lucide name the mock's comments use.
-type GlyphKey = 'clipboardList' | 'settings' | 'mailCheck' | 'triangleAlert' | 'fileText' | 'image' | 'send';
+type GlyphKey =
+  | "clipboardList"
+  | "settings"
+  | "mailCheck"
+  | "triangleAlert"
+  | "fileText"
+  | "image"
+  | "send";
 
 const GLYPH_PATHS: Record<GlyphKey, string> = {
   clipboardList:
-    'M8 2h8v4H8zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01',
+    "M8 2h8v4H8zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01",
   settings:
-    'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+    "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
   mailCheck:
-    'M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8M22 7l-10 5L2 7M16 19l2 2 4-4',
+    "M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8M22 7l-10 5L2 7M16 19l2 2 4-4",
   triangleAlert:
-    'm10.29 3.86-8.18 14A2 2 0 0 0 3.84 21h16.32a2 2 0 0 0 1.73-3.14l-8.18-14a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
-  fileText: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8',
-  image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm6 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm10 6-5-5L5 21',
-  send: 'm22 2-7 20-4-9-9-4ZM22 2 11 13',
+    "m10.29 3.86-8.18 14A2 2 0 0 0 3.84 21h16.32a2 2 0 0 0 1.73-3.14l-8.18-14a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01",
+  fileText:
+    "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8",
+  image:
+    "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm6 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm10 6-5-5L5 21",
+  send: "m22 2-7 20-4-9-9-4ZM22 2 11 13",
 };
 
 function Glyph({ name, size = 14 }: { name: GlyphKey; size?: number }) {
@@ -106,7 +116,7 @@ function Glyph({ name, size = 14 }: { name: GlyphKey; size?: number }) {
  * status tile and the pill from one swatch per state, and this is the one place
  * that swatch is named.
  */
-type BucketKey = 'failed' | 'draft' | 'sent' | 'approved' | 'unknown';
+type BucketKey = "failed" | "draft" | "sent" | "approved" | "unknown";
 
 interface BucketDef {
   key: BucketKey;
@@ -120,18 +130,42 @@ const BUCKETS: readonly BucketDef[] = [
   // #2452: an Email or Text whose send got no answer is filed here, with its
   // own pill. It is not Sent, and it is not a draft that can be sent.
   {
-    key: 'failed',
-    label: 'Needs another look',
-    test: (s) => s === 'failed' || s === 'unconfirmed',
-    tone: 'error',
-    glyph: 'triangleAlert',
+    key: "failed",
+    label: "Needs another look",
+    test: (s) => s === "failed" || s === "unconfirmed",
+    tone: "error",
+    glyph: "triangleAlert",
   },
   // A send still running is a draft for the two minutes it takes to be answered.
-  { key: 'draft', label: 'Drafts', test: (s) => s === 'draft' || s === 'sending', tone: 'neutral', glyph: 'fileText' },
-  { key: 'sent', label: 'Sent', test: (s) => s === 'sent', tone: 'success', glyph: 'mailCheck' },
+  {
+    key: "draft",
+    label: "Drafts",
+    test: (s) => s === "draft" || s === "sending",
+    tone: "neutral",
+    glyph: "fileText",
+  },
+  {
+    key: "sent",
+    label: "Sent",
+    test: (s) => s === "sent",
+    tone: "success",
+    glyph: "mailCheck",
+  },
   // #2457: an approved Social post, Blog post or General draft: saved, sent to nobody.
-  { key: 'approved', label: 'Approved', test: (s) => s === 'approved', tone: 'teal', glyph: 'fileText' },
-  { key: 'unknown', label: 'Unknown status', test: (s) => s === 'unknown', tone: 'warning', glyph: 'fileText' },
+  {
+    key: "approved",
+    label: "Approved",
+    test: (s) => s === "approved",
+    tone: "teal",
+    glyph: "fileText",
+  },
+  {
+    key: "unknown",
+    label: "Unknown status",
+    test: (s) => s === "unknown",
+    tone: "warning",
+    glyph: "fileText",
+  },
 ];
 
 /**
@@ -141,7 +175,7 @@ const BUCKETS: readonly BucketDef[] = [
  */
 function rangeLabel(range: DateRangeKey): string {
   const preset = DATE_RANGE_PRESETS.find((p) => p.key === range);
-  if (preset === undefined || preset.days === null) return 'the archive';
+  if (preset === undefined || preset.days === null) return "the archive";
   return `the ${preset.label.toLowerCase()}`;
 }
 
@@ -237,21 +271,33 @@ interface KinTalesProps {
  * list's date-windowed, 25-per-page query is the wrong source for them (see
  * `NeedsTriageSection.tsx`'s own header for why).
  */
-export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeChange }: KinTalesProps) {
+export function KinTales({
+  onSelect,
+  initialRange = DEFAULT_DATE_RANGE,
+  onRangeChange,
+}: KinTalesProps) {
   // #1707: template writes are owner-only in the rules, so "Edit templates"
   // is the owner's control. Anyone else reaches the read-only list from the rail.
   const access = useAdminAccess();
-  const canEditTemplates = access?.status === 'admin';
-  const [search, setSearch] = useState('');
+  const canEditTemplates = access?.status === "admin";
+  const [search, setSearch] = useState("");
   const [range, setRange] = useState<DateRangeKey>(initialRange);
-  const [kinfolkId, setKinfolkId] = useState('');
+  const [kinfolkId, setKinfolkId] = useState("");
 
   // Computed once per window choice, never per render: a boundary recreated
   // every render would churn the page and reset the cursor (see CollectionSpec's
   // "filter values must be stable" note, which the paged hook inherits).
   const startIso = useMemo(() => rangeStartIso(range, new Date()), [range]);
-  const spec = useMemo(() => kinTalesPageQuery({ startIso, kinfolkId }), [startIso, kinfolkId]);
-  const { state: reports, hasMore, more, loadMore } = usePagedCollection<KinTaleEntry>(spec);
+  const spec = useMemo(
+    () => kinTalesPageQuery({ startIso, kinfolkId }),
+    [startIso, kinfolkId],
+  );
+  const {
+    state: reports,
+    hasMore,
+    more,
+    loadMore,
+  } = usePagedCollection<KinTaleEntry>(spec);
 
   // The DRAFT half of the same entity. Deliberately the identical spec object
   // Home's widget uses, so the two surfaces share one Watch target and can
@@ -268,18 +314,22 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
   // is unknown. A drafts failure does NOT blank a readable report list; it is
   // reported beside the toolbar and in the counts note instead, the same
   // "a failed facet is not a failed list" split the household select already uses.
+  // #2915: every KinTale draft waiting to be sent, whatever the window.
+  const waiting = useWaitingKinTales();
   const rows: Async<KinTaleListRow[]> = useMemo(() => {
-    if (reports.status !== 'ready') return reports;
+    if (reports.status !== "ready") return reports;
     return {
-      status: 'ready',
+      status: "ready",
       data: kinTaleListRows(
         reports.data,
-        drafts.status === 'ready' ? drafts.data : [],
+        drafts.status === "ready" ? drafts.data : [],
         { startIso, kinfolkId },
-        { rows: legacy.status === 'ready' ? legacy.data : [], hasMore },
+        { rows: legacy.status === "ready" ? legacy.data : [], hasMore },
+        Date.now(),
+        waiting.status === "ready" ? waiting.data : undefined,
       ),
     };
-  }, [reports, drafts, legacy, hasMore, startIso, kinfolkId]);
+  }, [reports, drafts, legacy, waiting, hasMore, startIso, kinfolkId]);
 
   // The facet's options come from the household DIRECTORY, not from the loaded
   // KinTales. Deriving them from the page would offer only households that are
@@ -289,8 +339,11 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
   const catalog = useBookingCatalog();
   const householdOptions = useMemo(
     () =>
-      households.status === 'ready'
-        ? households.data.map((kf) => ({ value: kf._id, label: kinfolkDisplayName(kf) }))
+      households.status === "ready"
+        ? households.data.map((kf) => ({
+            value: kf._id,
+            label: kinfolkDisplayName(kf),
+          }))
         : [],
     [households],
   );
@@ -300,15 +353,18 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
   // the buckets below have to be two views of one number. Null, never zero,
   // while the first page is in flight or has failed.
   const visible = useMemo(
-    () => (rows.status === 'ready' ? rows.data.filter((e) => kinTaleMatchesSearch(e, search)) : null),
+    () =>
+      rows.status === "ready"
+        ? rows.data.filter((e) => kinTaleMatchesSearch(e, search))
+        : null,
     [rows, search],
   );
 
   const windowLabel = rangeLabel(range);
-  const loaded = rows.status === 'ready' ? rows.data.length : null;
-  const plural = loaded === 1 ? '' : 's';
+  const loaded = rows.status === "ready" ? rows.data.length : null;
+  const plural = loaded === 1 ? "" : "s";
   // "all 1 KinTale" is not a sentence anyone writes.
-  const everyOne = loaded === 1 ? 'the 1' : `all ${String(loaded)}`;
+  const everyOne = loaded === 1 ? "the 1" : `all ${String(loaded)}`;
 
   // THE HONESTY LINE. Two forms, because before the first page lands there is no
   // count to state and inventing one is the whole failure class this app refuses.
@@ -319,13 +375,13 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
     loaded === null || loaded === 0
       ? null
       : hasMore
-        ? `These counts cover the ${String(loaded)} KinTale${plural} loaded so far, not all of ${windowLabel}.`
-        : `These counts cover ${everyOne} KinTale${plural} in ${windowLabel}.`;
+        ? `These counts cover the ${String(loaded)} KinTale${plural} loaded so far, not all of ${windowLabel}. Drafts waiting to send show in every window.`
+        : `These counts cover ${everyOne} KinTale${plural} in ${windowLabel}. Drafts waiting to send show in every window.`;
   const scopeNote =
     loaded === null
       ? `Search covers household and headline, within ${windowLabel}.`
       : `Searching the ${String(loaded)} KinTale${plural} loaded from ${windowLabel}, by household and headline.` +
-        (hasMore ? ' Load more to reach further back.' : '');
+        (hasMore ? " Load more to reach further back." : "");
 
   // THE RESULT-COUNT CHIP (the mock's third SUGGESTION, approved 2026-08-09).
   //
@@ -348,7 +404,8 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
       ? null
       : (visible.length === loaded
           ? `${String(loaded)} KinTale${plural}`
-          : `${String(visible.length)} of ${String(loaded)} KinTales`) + (hasMore ? ' so far' : '');
+          : `${String(visible.length)} of ${String(loaded)} KinTales`) +
+        (hasMore ? " so far" : "");
 
   // WHAT THE DRAFT HALF OF EVERY NUMBER ABOVE IS WORTH. The drafts stream is a
   // capped listener rather than a pager, so three different things can be true
@@ -359,25 +416,36 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
   // Its own line rather than a clause on the one above, because that one only
   // renders once the first page has landed and a failed drafts read has to be
   // visible before then too.
+  // One alert when both reads fail the same way (the 50-row read is the same collection).
+  const waitingNote =
+    waiting.status === "error" && drafts.status === "error"
+      ? ""
+      : waiting.status === "loading"
+        ? "Drafts waiting to send are still loading, so the Drafts count is not final yet."
+        : waiting.status === "error"
+          ? `Drafts waiting to send could not be loaded (${waiting.message}), so older drafts may be missing from the Drafts count.`
+          : waiting.data.truncated
+            ? "More drafts are waiting than can be listed here, so the Drafts count is a minimum."
+            : "";
   const draftsNote =
-    drafts.status === 'loading'
-      ? 'Drafts are still loading, so the Drafts count is not final yet.'
-      : drafts.status === 'error'
+    drafts.status === "loading"
+      ? "Drafts are still loading, so the Drafts count is not final yet."
+      : drafts.status === "error"
         ? `Drafts could not be loaded (${drafts.message}), so the Drafts count is missing them.`
         : drafts.data.length === GENERATED_DRAFTS_MAX
           ? `Drafts are the newest ${String(GENERATED_DRAFTS_MAX)} only; older drafts are not counted.`
-          : '';
+          : "";
 
   // The imported half, said out loud for the same reason the drafts half is:
   // an unread or full set is a partial list, not an empty one.
   const legacyNote =
-    legacy.status === 'loading'
-      ? 'Imported KinTales are still loading, so older rows may be missing for now.'
-      : legacy.status === 'error'
+    legacy.status === "loading"
+      ? "Imported KinTales are still loading, so older rows may be missing for now."
+      : legacy.status === "error"
         ? `Imported KinTales could not be loaded (${legacy.message}), so they are missing from this list.`
         : legacy.data.length >= KINTALES_LEGACY_MAX
           ? `Imported KinTales are capped at ${String(KINTALES_LEGACY_MAX)}, so some are not shown.`
-          : '';
+          : "";
   return (
     <div className="screen kintales">
       {/* d1 / d2 / d3: the Den entrance stagger (styles/base.css). Three blocks
@@ -385,12 +453,18 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           the search row, then the triage queue and the buckets. */}
       <div className="d1">
         <DenScreenHeading
-          kicker={navKicker('kintales')}
+          kicker={navKicker("kintales")}
           title="KinTales"
           subtitle="Every recap that goes home to a Kinfolk after care, and every draft still waiting to go. Newest first."
           // The mock's `.head .ico`: the ClipboardList tile in the orange wash,
           // 42px, before the title block.
-          leading={<IconTile icon={<Glyph name="clipboardList" size={20} />} size={42} tone="orange" />}
+          leading={
+            <IconTile
+              icon={<Glyph name="clipboardList" size={20} />}
+              size={42}
+              tone="orange"
+            />
+          }
           // The mock's one head control. There is no "New KinTale" here: a
           // KinTale is only ever started from a Kin Care (operator ruling
           // 2026-09-10, #676: "KinTales can only be created from KinCares"),
@@ -398,7 +472,10 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           // drew one either.
           trailing={
             canEditTemplates ? (
-              <Link to="/kintale-templates" className="auntie-btn auntie-btn--ghost">
+              <Link
+                to="/kintale-templates"
+                className="auntie-btn auntie-btn--ghost"
+              >
                 <span className="auntie-btn__leading" aria-hidden="true">
                   <Glyph name="settings" />
                 </span>
@@ -426,8 +503,8 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           }}
           facets={[
             {
-              id: 'household',
-              label: 'Household',
+              id: "household",
+              label: "Household",
               value: kinfolkId,
               onChange: setKinfolkId,
               options: householdOptions,
@@ -443,13 +520,17 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
               {/* #1827: what the search reaches and what the counts cover is
                   guidance, an info tip beside the count chip rather than a line
                   under the title. */}
-              <InfoTip text={statsNote === null ? scopeNote : `${scopeNote} ${statsNote}`} />
+              <InfoTip
+                text={
+                  statsNote === null ? scopeNote : `${scopeNote} ${statsNote}`
+                }
+              />
               {/* A facet whose options failed to load is a control that silently
                   offers nothing. Say so beside it rather than rendering an
                   empty dropdown that looks like an empty directory. */}
-              {households.status === 'error' && (
+              {households.status === "error" && (
                 <span className="kintales__facet-error">
-                  {' '}
+                  {" "}
                   Household list unavailable: {households.message}
                 </span>
               )}
@@ -457,14 +538,27 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           }
         />
 
-
-        {draftsNote !== '' && (
-          <p className="kintales__stats-note" {...(drafts.status === 'error' ? { role: 'alert' } : {})}>
+        {waitingNote !== "" && (
+          <p
+            className="kintales__stats-note"
+            {...(waiting.status === "error" ? { role: "alert" } : {})}
+          >
+            {waitingNote}
+          </p>
+        )}
+        {draftsNote !== "" && (
+          <p
+            className="kintales__stats-note"
+            {...(drafts.status === "error" ? { role: "alert" } : {})}
+          >
             {draftsNote}
           </p>
         )}
-        {legacyNote !== '' && (
-          <p className="kintales__stats-note" {...(legacy.status === 'error' ? { role: 'alert' } : {})}>
+        {legacyNote !== "" && (
+          <p
+            className="kintales__stats-note"
+            {...(legacy.status === "error" ? { role: "alert" } : {})}
+          >
             {legacyNote}
           </p>
         )}
@@ -478,14 +572,16 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
             cannot address. */}
         <NeedsTriageSection
           kinfolk={households}
-          candidateReports={reports.status === 'ready' ? reports.data : []}
+          candidateReports={reports.status === "ready" ? reports.data : []}
         />
 
         <AsyncRegion
           state={rows}
           what="KinTales"
           isEmpty={(data) => data.length === 0}
-          loading={<LoadingRow label="Loading KinTales…" className="kintales__hint" />}
+          loading={
+            <LoadingRow label="Loading KinTales…" className="kintales__hint" />
+          }
           empty={<EmptyHint>{`No KinTales in ${windowLabel}.`}</EmptyHint>}
         >
           {(data) => {
@@ -504,14 +600,16 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
                     query={search}
                     windowLabel={windowLabel}
                     onSearchAllDates={
-                      range === 'all'
+                      range === "all"
                         ? null
                         : () => {
-                            setRange('all');
-                            onRangeChange?.('all');
+                            setRange("all");
+                            onRangeChange?.("all");
                           }
                     }
-                    onClearSearch={search.trim() === '' ? null : () => setSearch('')}
+                    onClearSearch={
+                      search.trim() === "" ? null : () => setSearch("")
+                    }
                   />
                 ) : (
                   // The mock's three bucket groups, in its order, each a panel
@@ -520,7 +618,9 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
                   // empty "Needs another look" panel would read as a warning
                   // about nothing.
                   BUCKETS.map((bucket) => {
-                    const members = shown.filter((e) => bucket.test(kinTaleState(e.status ?? '')));
+                    const members = shown.filter((e) =>
+                      bucket.test(kinTaleState(e.status ?? "")),
+                    );
                     if (members.length === 0) return null;
                     return (
                       <DenPanel
@@ -529,9 +629,18 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
                         meta={String(members.length)}
                         className="kintales__bucket"
                       >
-                        <ul className="kintales__list" aria-label={bucket.label}>
+                        <ul
+                          className="kintales__list"
+                          aria-label={bucket.label}
+                        >
                           {members.map((entry) => (
-                            <KinTaleRow key={entry._id} entry={entry} bucket={bucket} catalog={catalog} onSelect={onSelect} />
+                            <KinTaleRow
+                              key={entry._id}
+                              entry={entry}
+                              bucket={bucket}
+                              catalog={catalog}
+                              onSelect={onSelect}
+                            />
                           ))}
                         </ul>
                       </DenPanel>
@@ -547,16 +656,24 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
                 {hasMore && (
                   <div className="kintales__more">
                     <GhostButton
-                      label={more.status === 'loading' ? 'Loading more…' : 'Load more'}
+                      label={
+                        more.status === "loading"
+                          ? "Loading more…"
+                          : "Load more"
+                      }
                       onClick={loadMore}
-                      disabled={more.status === 'loading'}
+                      disabled={more.status === "loading"}
                     />
-                    {more.status === 'error' && (
+                    {more.status === "error" && (
                       <p className="kintales__more-error" role="alert">
-                        Couldn&rsquo;t load more KinTales. {more.message} The{' '}
+                        Couldn&rsquo;t load more KinTales. {more.message} The{" "}
                         {String(data.length)} already listed are unaffected.
                         {more.retry && (
-                          <button type="button" className="async-retry" onClick={more.retry}>
+                          <button
+                            type="button"
+                            className="async-retry"
+                            onClick={more.retry}
+                          >
                             Retry
                           </button>
                         )}
@@ -593,15 +710,15 @@ interface KinTaleRowProps {
  * as its tooltip. A tale with no headline draws no line at all.
  */
 function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
-  const state = kinTaleState(entry.status ?? '');
+  const state = kinTaleState(entry.status ?? "");
   const info = kinTaleStateInfo(state);
-  const rawName = (entry.kinfolkName ?? '').trim();
+  const rawName = (entry.kinfolkName ?? "").trim();
   const household = kinTaleHousehold(rawName);
   const when = kinTaleWhen({
-    visitDate: entry.visitDate ?? '',
-    arrivedAt: entry.arrivedAt ?? '',
-    sentAt: entry.sentAt ?? '',
-    createdAt: entry.createdAt ?? '',
+    visitDate: entry.visitDate ?? "",
+    arrivedAt: entry.arrivedAt ?? "",
+    sentAt: entry.sentAt ?? "",
+    createdAt: entry.createdAt ?? "",
   });
   // Every read below is defaulted. KinTaleEntry is a CAST over raw Firestore
   // data, not a validation of it: a real kin_care_reports doc can be missing any
@@ -609,19 +726,20 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
   // error boundary (2026-07-20).
   const mediaCount = (entry.mediaFileIds ?? []).length;
   const kinCount = (entry.kinIds ?? []).length;
-  const sentVia = entry.sentVia ?? '';
+  const sentVia = entry.sentVia ?? "";
   // Blank stays blank (no "Visit" stand-in on a row that names no service).
-  const storedService = (entry.serviceType ?? '').trim();
-  const serviceType = storedService === '' ? '' : bookingServiceName(storedService, catalog);
-  const authorDisplayName = (entry.authorDisplayName ?? '').trim();
+  const storedService = (entry.serviceType ?? "").trim();
+  const serviceType =
+    storedService === "" ? "" : bookingServiceName(storedService, catalog);
+  const authorDisplayName = (entry.authorDisplayName ?? "").trim();
   // Only a SENT (or otherwise dispatched) row carries a real channel; a
   // draft's blank sentVia would otherwise read as the misleading "imported"
   // sentViaLabel default (see lib/kinTaleFormat.ts#sentViaLabel's doc comment).
-  const channel = sentVia.trim() !== '' ? sentViaLabel(sentVia) : null;
+  const channel = sentVia.trim() !== "" ? sentViaLabel(sentVia) : null;
   // `generated_drafts` only. That collection holds drafts of every generator
   // output, not just visit recaps, so the row names which kind it is rather
   // than letting an sms draft read as a visit recap. Blank for a report row.
-  const draftType = entry.draftType ?? '';
+  const draftType = entry.draftType ?? "";
   // WHY THIS ROW IS WHERE IT IS. The list is ordered `createdAt desc`, and on a
   // handful of imported rows that date is the day they were IMPORTED rather
   // than the day they were written, because nothing recoverable said otherwise
@@ -631,19 +749,30 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
   // taken at face value.
   const provenanceNote = createdAtProvenanceNote(entry.createdAtSource);
   // #2059: blank or whitespace-only is "no headline", and draws no line.
-  const headline = (entry.title ?? '').trim();
+  const headline = (entry.title ?? "").trim();
 
   const body = (
     <>
-      <IconTile icon={<Glyph name={bucket.glyph} size={16} />} size={36} tone={bucket.tone} className="kintales__tile" />
+      <IconTile
+        icon={<Glyph name={bucket.glyph} size={16} />}
+        size={36}
+        tone={bucket.tone}
+        className="kintales__tile"
+      />
       <span className="kintales__row-text">
         {/* The mock's `.nm.unnamed`: the fallback reads italic and dim, so a
             blank household never passes for a household called that. */}
-        <span className={rawName === '' ? 'kintales__row-name kintales__row-name--unnamed' : 'kintales__row-name'}>
+        <span
+          className={
+            rawName === ""
+              ? "kintales__row-name kintales__row-name--unnamed"
+              : "kintales__row-name"
+          }
+        >
           {household}
         </span>
         <span className="kintales__row-submeta">
-          {serviceType !== '' && (
+          {serviceType !== "" && (
             <>
               <span>{serviceType}</span>
               <span className="kintales__dot" aria-hidden="true">
@@ -654,10 +783,13 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
           <span className="kintales__row-when">{when}</span>
         </span>
         <span className="kintales__row-pips">
-          {kinCount > 0 ? <span className="kintales__row-pip">{kinCount} Kin</span> : null}
+          {kinCount > 0 ? (
+            <span className="kintales__row-pip">{kinCount} Kin</span>
+          ) : null}
           {mediaCount > 0 ? (
             <span className="kintales__row-pip">
-              <Glyph name="image" size={11} /> {mediaCount} photo{mediaCount === 1 ? '' : 's'}
+              <Glyph name="image" size={11} /> {mediaCount} photo
+              {mediaCount === 1 ? "" : "s"}
             </span>
           ) : null}
           {channel ? (
@@ -665,13 +797,19 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
               <Glyph name="send" size={11} /> {channel}
             </span>
           ) : null}
-          {authorDisplayName !== '' ? <span className="kintales__row-pip">by {authorDisplayName}</span> : null}
-          {draftType !== '' ? <span className="kintales__row-pip">{draftType}</span> : null}
-          {provenanceNote !== '' ? (
-            <span className="kintales__row-pip kintales__row-pip--provenance">{provenanceNote}</span>
+          {authorDisplayName !== "" ? (
+            <span className="kintales__row-pip">by {authorDisplayName}</span>
+          ) : null}
+          {draftType !== "" ? (
+            <span className="kintales__row-pip">{draftType}</span>
+          ) : null}
+          {provenanceNote !== "" ? (
+            <span className="kintales__row-pip kintales__row-pip--provenance">
+              {provenanceNote}
+            </span>
           ) : null}
         </span>
-        {headline !== '' ? (
+        {headline !== "" ? (
           <span className="kintales__row-headline" title={headline}>
             {headline}
           </span>
@@ -687,11 +825,17 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
   return (
     <li className="kintales__row">
       {onSelect ? (
-        <button type="button" className="kintales__row-main lift" onClick={() => onSelect(entry._id)}>
+        <button
+          type="button"
+          className="kintales__row-main lift"
+          onClick={() => onSelect(entry._id)}
+        >
           {body}
         </button>
       ) : (
-        <div className="kintales__row-main kintales__row-main--static">{body}</div>
+        <div className="kintales__row-main kintales__row-main--static">
+          {body}
+        </div>
       )}
     </li>
   );

@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { useNavigate, useRouteContext } from '@tanstack/react-router';
-import { DenPanel, DenScreenHeading } from '../components/DenScreenKit';
-import { GhostButton } from '../components/Buttons';
-import { WidgetEditBar } from '../components/WidgetEditBar';
-import { useAuth } from '../lib/auth';
-import { isAuntieAccess } from '../lib/access';
-import { getDashboardLayout, saveDashboardLayout } from '../api/dashboardLayout';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
+import { useNavigate, useRouteContext } from "@tanstack/react-router";
+import { DenPanel, DenScreenHeading } from "../components/DenScreenKit";
+import { GhostButton } from "../components/Buttons";
+import { WidgetEditBar } from "../components/WidgetEditBar";
+import { useAuth } from "../lib/auth";
+import { isAuntieAccess } from "../lib/access";
+import {
+  getDashboardLayout,
+  saveDashboardLayout,
+} from "../api/dashboardLayout";
 import {
   DEFAULT_DASHBOARD,
   dashboardForViewer,
@@ -19,26 +28,29 @@ import {
   type DashKey,
   type DashSize,
   type DashWidget,
-} from '../lib/dashboardLayout';
-import { UnreadMessagesWidget } from './widgets/UnreadMessagesWidget';
-import { SafeboxWidget } from './widgets/SafeboxWidget';
-import { CareFlagsWidget } from './widgets/CareFlagsWidget';
-import { ExpirationCountdownWidget } from './widgets/ExpirationCountdownWidget';
-import { RouteOptimizerWidget } from './widgets/RouteOptimizerWidget';
-import { ExpenseQuickLogWidget } from './widgets/ExpenseQuickLogWidget';
-import { SuppliesTrackerWidget } from './widgets/SuppliesTrackerWidget';
-import { StatsWidget } from './widgets/StatsWidget';
-import { TodaysPackWidget } from './widgets/TodaysPackWidget';
-import { KinTalesPendingWidget } from './widgets/KinTalesPendingWidget';
-import { CashFlowWidget } from './widgets/CashFlowWidget';
-import { GatekeeperWidget } from './widgets/GatekeeperWidget';
-import { HeatIndexWidget, WeatherWatchdogWidget } from './widgets/WeatherWidgets';
-import { WeeklyCapacityWidget } from './widgets/WeeklyCapacityWidget';
-import { OverdueVisitsWidget } from './widgets/OverdueVisitsWidget';
-import { PetBreakdownWidget } from './widgets/PetBreakdownWidget';
-import { FrequentFlyersWidget } from './widgets/FrequentFlyersWidget';
-import { HolidayRunwayWidget } from './widgets/HolidayRunwayWidget';
-import './Home.css';
+} from "../lib/dashboardLayout";
+import { UnreadMessagesWidget } from "./widgets/UnreadMessagesWidget";
+import { SafeboxWidget } from "./widgets/SafeboxWidget";
+import { CareFlagsWidget } from "./widgets/CareFlagsWidget";
+import { ExpirationCountdownWidget } from "./widgets/ExpirationCountdownWidget";
+import { RouteOptimizerWidget } from "./widgets/RouteOptimizerWidget";
+import { ExpenseQuickLogWidget } from "./widgets/ExpenseQuickLogWidget";
+import { SuppliesTrackerWidget } from "./widgets/SuppliesTrackerWidget";
+import { StatsWidget } from "./widgets/StatsWidget";
+import { TodaysPackWidget } from "./widgets/TodaysPackWidget";
+import { KinTalesPendingWidget } from "./widgets/KinTalesPendingWidget";
+import { CashFlowWidget } from "./widgets/CashFlowWidget";
+import { GatekeeperWidget } from "./widgets/GatekeeperWidget";
+import {
+  HeatIndexWidget,
+  WeatherWatchdogWidget,
+} from "./widgets/WeatherWidgets";
+import { WeeklyCapacityWidget } from "./widgets/WeeklyCapacityWidget";
+import { OverdueVisitsWidget } from "./widgets/OverdueVisitsWidget";
+import { PetBreakdownWidget } from "./widgets/PetBreakdownWidget";
+import { FrequentFlyersWidget } from "./widgets/FrequentFlyersWidget";
+import { HolidayRunwayWidget } from "./widgets/HolidayRunwayWidget";
+import "./Home.css";
 
 /**
  * Home dashboard. The nav rail + topbar live in AppShell (the layout route), so
@@ -78,25 +90,25 @@ import './Home.css';
  * gain a label in both.
  */
 export const DASH_LABELS: Readonly<Record<DashKey, string>> = {
-  stats: 'Stats',
+  stats: "Stats",
   todaysPack: "Today's Pack",
-  kintales: 'KinTales',
-  cashFlow: 'Cash Flow',
-  gatekeeper: 'Gatekeeper',
-  weatherWatchdog: 'Weather Watchdog',
-  heatIndex: 'Heat Stroke Index',
-  weeklyCapacity: 'Weekly capacity',
-  overdueTracker: 'Overdue visits',
-  petBreakdown: 'Kin by type',
-  frequentFlyers: 'Frequent flyers',
-  holidayRunway: 'Holiday runway',
-  unreadMessages: 'Unread messages',
-  safebox: 'Key & code safebox',
-  careFlags: 'Care flags',
-  expirations: 'Expiration countdown',
-  routeOptimizer: 'Route optimizer',
-  expenseLog: 'Expense quick-log',
-  supplies: 'Supplies tracker',
+  kintales: "KinTales",
+  cashFlow: "Cash Flow",
+  gatekeeper: "Gatekeeper",
+  weatherWatchdog: "Weather Watchdog",
+  heatIndex: "Heat Stroke Index",
+  weeklyCapacity: "Weekly capacity",
+  overdueTracker: "Overdue visits",
+  petBreakdown: "Kin by type",
+  frequentFlyers: "Frequent flyers",
+  holidayRunway: "Holiday runway",
+  unreadMessages: "Unread messages",
+  safebox: "Key & code safebox",
+  careFlags: "Care flags",
+  expirations: "Expiration countdown",
+  routeOptimizer: "Route optimizer",
+  expenseLog: "Expense quick-log",
+  supplies: "Supplies tracker",
 };
 
 interface WidgetProps {
@@ -106,6 +118,8 @@ interface WidgetProps {
   onOpenCommunicate: (draftId: string | null) => void;
   /** KinTales, widened to the whole archive so every draft the Home count includes is listed. */
   onOpenKinTales: () => void;
+  /** #2915: one visit KinTale still in draft, in KinTales. */
+  onOpenKinTale: (reportId: string) => void;
   /** Directory's Kin tab, filtered to the pets "Kin in care" counts. */
   onOpenKinInCare: () => void;
   /** Null for an Auntie (#2200 / #2201): Invoices sends her Home. */
@@ -128,8 +142,15 @@ interface WidgetProps {
  * cannot be shipped without a component here, so the two lists cannot drift and
  * the placeholder has nothing left to catch.
  */
-const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement>> = {
-  stats: ({ onOpenSessions, onOpenKinTales, onOpenKinInCare, onOpenInvoices }) => (
+const WEB_WIDGETS: Readonly<
+  Record<DashKey, (props: WidgetProps) => ReactElement>
+> = {
+  stats: ({
+    onOpenSessions,
+    onOpenKinTales,
+    onOpenKinInCare,
+    onOpenInvoices,
+  }) => (
     <StatsWidget
       onOpenSessions={onOpenSessions}
       onOpenKinTales={onOpenKinTales}
@@ -138,13 +159,23 @@ const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement
     />
   ),
   todaysPack: ({ onOpenSessions, onOpenVisit }) => (
-    <TodaysPackWidget onOpenSessions={onOpenSessions} onOpenVisit={onOpenVisit} />
+    <TodaysPackWidget
+      onOpenSessions={onOpenSessions}
+      onOpenVisit={onOpenVisit}
+    />
   ),
-  kintales: ({ onOpenCommunicate }) => (
-    <KinTalesPendingWidget onReviewTales={onOpenCommunicate} />
+  kintales: ({ onOpenCommunicate, onOpenKinTale }) => (
+    <KinTalesPendingWidget
+      onReviewTales={onOpenCommunicate}
+      onOpenKinTale={onOpenKinTale}
+    />
   ),
-  cashFlow: ({ onOpenInvoices }) => <CashFlowWidget onOpenInvoices={onOpenInvoices} />,
-  gatekeeper: ({ onOpenHousehold }) => <GatekeeperWidget onOpenHousehold={onOpenHousehold} />,
+  cashFlow: ({ onOpenInvoices }) => (
+    <CashFlowWidget onOpenInvoices={onOpenInvoices} />
+  ),
+  gatekeeper: ({ onOpenHousehold }) => (
+    <GatekeeperWidget onOpenHousehold={onOpenHousehold} />
+  ),
   weatherWatchdog: () => <WeatherWatchdogWidget />,
   heatIndex: () => <HeatIndexWidget />,
   weeklyCapacity: () => <WeeklyCapacityWidget />,
@@ -152,7 +183,9 @@ const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement
   petBreakdown: () => <PetBreakdownWidget />,
   frequentFlyers: () => <FrequentFlyersWidget />,
   holidayRunway: () => <HolidayRunwayWidget />,
-  unreadMessages: ({ onOpenInbox }) => <UnreadMessagesWidget onOpenInbox={onOpenInbox} />,
+  unreadMessages: ({ onOpenInbox }) => (
+    <UnreadMessagesWidget onOpenInbox={onOpenInbox} />
+  ),
   safebox: () => <SafeboxWidget />,
   careFlags: () => <CareFlagsWidget />,
   expirations: () => <ExpirationCountdownWidget />,
@@ -185,7 +218,10 @@ const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement
  * one this function used to make; it stays as the single, named place a future
  * default would have to go, so that guarantee is checked rather than assumed.
  */
-function webResolved(list: readonly DashWidget[], isStored: boolean): DashWidget[] {
+function webResolved(
+  list: readonly DashWidget[],
+  isStored: boolean,
+): DashWidget[] {
   const source = isStored ? list : DEFAULT_DASHBOARD;
   return source.map((w) => ({ ...w }));
 }
@@ -193,13 +229,13 @@ function webResolved(list: readonly DashWidget[], isStored: boolean): DashWidget
 export function Home() {
   const navigate = useNavigate();
   const auth = useAuth();
-  const uid = auth.status === 'signedIn' ? auth.user.uid : '';
+  const uid = auth.status === "signedIn" ? auth.user.uid : "";
   // #2200 / #2201: an Auntie never sees money, and Invoices sends her Home, so
   // the stat row gets no way into it (and draws no revenue tile) for her; #2208
   // keeps the owner's cards off her board below. Read
   // off the access the admin layout already resolved, so it is known on the
   // first paint and the invoices read is never opened.
-  const { access } = useRouteContext({ from: '/admin' });
+  const { access } = useRouteContext({ from: "/admin" });
   const isAuntie = isAuntieAccess(access);
 
   // `null` = the stored layout is not known yet. NOTHING is drawn on the board
@@ -213,7 +249,7 @@ export function Home() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncement] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
 
   // The last layout the SERVER confirmed. A failed save reverts to this, not to
@@ -234,7 +270,7 @@ export function Home() {
   const abandonThroughRef = useRef(0);
 
   useEffect(() => {
-    if (uid === '') return;
+    if (uid === "") return;
     let live = true;
     setLoadError(null);
     void getDashboardLayout(uid)
@@ -246,7 +282,7 @@ export function Home() {
       })
       .catch((err: unknown) => {
         if (!live) return;
-        setLoadError(err instanceof Error ? err.message : 'Load failed');
+        setLoadError(err instanceof Error ? err.message : "Load failed");
       });
     return () => {
       live = false;
@@ -272,9 +308,9 @@ export function Home() {
         abandonThroughRef.current = seqRef.current;
         setLayout(confirmedRef.current.map((w) => ({ ...w })));
         setSaveError(
-          `Couldn't save your dashboard: ${err instanceof Error ? err.message : 'Save failed'}. Your board is back the way it was.`,
+          `Couldn't save your dashboard: ${err instanceof Error ? err.message : "Save failed"}. Your board is back the way it was.`,
         );
-        setAnnouncement('');
+        setAnnouncement("");
       }
     });
   }, []);
@@ -289,14 +325,20 @@ export function Home() {
   // so the default board, a save's reconcile and a failed save's revert all
   // pass through it. The owner, the test admin and the #812 offline session
   // (access null) are not the Auntie and see every card.
-  const shown = dashboardForViewer(layout ?? webResolved(DEFAULT_DASHBOARD, false), isAuntie);
+  const shown = dashboardForViewer(
+    layout ?? webResolved(DEFAULT_DASHBOARD, false),
+    isAuntie,
+  );
   const canCustomize = layout !== null;
   const hidden = hiddenKeys(shown).filter((k) => dashKeyVisibleTo(k, isAuntie));
 
-  const move = (index: number, direction: 'up' | 'down'): void => {
+  const move = (index: number, direction: "up" | "down"): void => {
     const widget = shown[index];
     if (widget === undefined) return;
-    const next = direction === 'up' ? moveWidgetUp(shown, index) : moveWidgetDown(shown, index);
+    const next =
+      direction === "up"
+        ? moveWidgetUp(shown, index)
+        : moveWidgetDown(shown, index);
     const at = next.findIndex((w) => w.key === widget.key);
     if (at === index) return;
     commit(
@@ -308,7 +350,7 @@ export function Home() {
   const resize = (key: DashKey, size: DashSize): void => {
     commit(
       setWidgetSize(shown, key, size),
-      `${DASH_LABELS[key]} is now ${size === 'wide' ? 'full width' : 'half width'}.`,
+      `${DASH_LABELS[key]} is now ${size === "wide" ? "full width" : "half width"}.`,
     );
   };
 
@@ -340,7 +382,7 @@ export function Home() {
           trailing={
             canCustomize ? (
               <GhostButton
-                label={editing ? 'Done' : 'Customize'}
+                label={editing ? "Done" : "Customize"}
                 onClick={() => setEditing((e) => !e)}
               />
             ) : undefined
@@ -357,10 +399,14 @@ export function Home() {
       {loadError !== null && (
         <div className="home-dash__banner" role="alert">
           <p className="home-dash__banner-text">
-            Couldn&apos;t load your dashboard layout: {loadError}. This is the standard board, not
-            the one you saved. Customizing stays off until yours loads.
+            Couldn&apos;t load your dashboard layout: {loadError}. This is the
+            standard board, not the one you saved. Customizing stays off until
+            yours loads.
           </p>
-          <GhostButton label="Retry" onClick={() => setReloadNonce((n) => n + 1)} />
+          <GhostButton
+            label="Retry"
+            onClick={() => setReloadNonce((n) => n + 1)}
+          />
         </div>
       )}
 
@@ -391,30 +437,49 @@ export function Home() {
                   size={w.size}
                   canMoveUp={i > 0}
                   canMoveDown={i < shown.length - 1}
-                  canResize={w.key !== 'stats'}
-                  onMoveUp={() => move(i, 'up')}
-                  onMoveDown={() => move(i, 'down')}
+                  canResize={w.key !== "stats"}
+                  onMoveUp={() => move(i, "up")}
+                  onMoveDown={() => move(i, "down")}
                   onResize={(size) => resize(w.key, size)}
                   onRemove={() => remove(w.key)}
                 />
               )}
               <WidgetBody
                 widgetKey={w.key}
-                onOpenInbox={() => void navigate({ to: '/inbox' })}
-                onOpenSessions={() => void navigate({ to: '/sessions' })}
+                onOpenInbox={() => void navigate({ to: "/inbox" })}
+                onOpenSessions={() => void navigate({ to: "/sessions" })}
                 onOpenCommunicate={(draftId) =>
-                  void navigate({ to: '/communicate', search: draftId !== null ? { draftId } : {} })
+                  void navigate({
+                    to: "/communicate",
+                    search: draftId !== null ? { draftId } : {},
+                  })
                 }
-                onOpenKinTales={() => void navigate({ to: '/kintales', search: { range: 'all' } })}
+                onOpenKinTales={() =>
+                  void navigate({ to: "/kintales", search: { range: "all" } })
+                }
+                onOpenKinTale={(kinTaleId) =>
+                  void navigate({ to: "/kintales", search: { kinTaleId } })
+                }
                 onOpenKinInCare={() =>
-                  void navigate({ to: '/directory', search: { tab: 'kin', inCare: '1' } })
+                  void navigate({
+                    to: "/directory",
+                    search: { tab: "kin", inCare: "1" },
+                  })
                 }
-                onOpenInvoices={isAuntie ? null : () => void navigate({ to: '/invoices' })}
+                onOpenInvoices={
+                  isAuntie ? null : () => void navigate({ to: "/invoices" })
+                }
                 onOpenVisit={(sessionId) =>
-                  void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+                  void navigate({
+                    to: "/sessions/$sessionId",
+                    params: { sessionId },
+                  })
                 }
                 onOpenHousehold={(kinfolkId) =>
-                  void navigate({ to: '/directory/$kinfolkId', params: { kinfolkId } })
+                  void navigate({
+                    to: "/directory/$kinfolkId",
+                    params: { kinfolkId },
+                  })
                 }
               />
             </div>
@@ -424,7 +489,10 @@ export function Home() {
 
       {editing && hidden.length > 0 && (
         <div className="home-dash__hidden">
-          <DenPanel title="Hidden cards" subtitle="Pick the widgets you want to see on Home.">
+          <DenPanel
+            title="Hidden cards"
+            subtitle="Pick the widgets you want to see on Home."
+          >
             <ul className="home-hidden__pills">
               {hidden.map((k) => (
                 <li key={k}>

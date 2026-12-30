@@ -1,7 +1,9 @@
 package com.tribetails.auntieos.web.screens.home
 
 import com.tribetails.auntieos.web.data.GeneratedDraft
+import com.tribetails.auntieos.web.data.KinCareReport
 import com.tribetails.auntieos.web.data.draftsAwaitingReview
+import com.tribetails.auntieos.web.data.kinTaleDraftReportCount
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -33,5 +35,15 @@ class HomeDraftCountsTest {
             GeneratedDraft(_id = "shell", status = "pending"),
         )
         assertEquals(setOf("real", "snake"), draftsAwaitingReview(drafts).map { it._id }.toSet())
+    }
+    // #2915: Home's number is the KinTales Drafts bucket's number: generated drafts and visit KinTales in draft.
+    @Test
+    fun aVisitKinTaleStillInDraftCountsWhateverItsDate() {
+        val reports = listOf(
+            KinCareReport(_id = "old", status = "DRAFT", createdAt = "2025-03-01T10:00:00.000Z"),
+            KinCareReport(_id = "lower", status = "draft"),
+            KinCareReport(_id = "sent", status = "SENT"),
+        )
+        assertEquals(2, kinTaleDraftReportCount(reports))
     }
 }

@@ -4680,6 +4680,14 @@ fun draftsAwaitingReview(drafts: List<GeneratedDraft>): List<GeneratedDraft> =
     // #1999: KinTale drafts only; Email, Text and Push drafts are Communicate's.
     drafts.filter { it.isKinTaleDraft && it.isUnsent && it.body().isNotBlank() }.sortedByDescending { it.created() }
 
+/**
+ * #2915: how many visit KinTales are still in DRAFT. They are KinTale drafts waiting to be sent,
+ * listed under the KinTales Drafts bucket, so Home's "KinTales to review" counts them with the
+ * generated drafts and the two numbers agree. The console lists whole collections, so this is a
+ * count over every row, not a page. Pure; tested.
+ */
+fun kinTaleDraftReportCount(reports: List<KinCareReport>): Int =
+    reports.count { it.status.trim().equals("DRAFT", ignoreCase = true) }
 /** #1999: the Communicate composer's copy formats; every other draft type is a KinTale. */
 val COMMUNICATE_DRAFT_TYPES: Set<String> = setOf("email", "sms", "push", "social_post", "blog_post", "general")
 
