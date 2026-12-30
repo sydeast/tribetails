@@ -3494,7 +3494,10 @@ these two; none of them writes the send itself.
 - Refusals: `not-found` (no draft), `failed-precondition` (no household on the
   draft, or the household doc is gone), `invalid-argument` (blank body).
 - Delete refuses a published draft (`failed-precondition`). Both write an
-  audit entry: `KINTALE_DRAFT_PUBLISHED`, `KINTALE_DRAFT_DELETED`.
+  audit entry: `KINTALE_DRAFT_PUBLISHED`, and for a delete
+  `KINTALE_DRAFT_DELETED` (a KinTale, or a draft with no type) or
+  `MESSAGE_DRAFT_DELETED` (every other type, #2921). The delete's sentence
+  names the kind ("Deleted an email draft").
 - #2428: delete also refuses every other draft a household was sent
   (`failed-precondition`, `details.code: 'draft_already_sent'`): an Email or
   Text that is approved or stamped `sentAt`, and a Push whose `pushOutcome` is

@@ -237,6 +237,7 @@ describe('#1818, #1881: lines that had no sentence, and brand words', () => {
     expect(w.humanizeKey('kincare.booking.confirm')).toBe('KinCare booking confirm');
     expect(e.auditEventWords('CREATE_KINCARE_SESSION')).toBe('Create KinCare session');
     expect(e.auditEventWords('KINTALE_DRAFT_DELETED')).toBe('KinTale draft deleted');
+    expect(e.auditEventWords('MESSAGE_DRAFT_DELETED')).toBe('Message draft deleted');
     expect(e.auditEventWords('AI_TALE_TITLES_APPLIED')).toBe('AI tale titles applied');
     expect(e.auditEventWords('UPDATE_KINFOLK')).toBe('Kinfolk updated');
     expect(e.auditEventWords('CONTENT_KINTALE_SENT')).toBe('KinTale sent');

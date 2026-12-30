@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
 
 // WARNING-27: `onFamilyKinWrite` used to fire `pets.updated` to the kinfolk on
@@ -196,5 +196,56 @@ describe('#1408: the office archiving a Kin at the household request', () => {
     expect(isRemovalArchiveWrite({ status: 'active' }, { status: 'archived', removalRequestId: 'r1' })).toBe(true);
     expect(isRemovalArchiveWrite({ removalRequestId: 'r1' }, { removalRequestId: 'r1' })).toBe(false);
     expect(isRemovalArchiveWrite(undefined, { status: 'archived' })).toBe(false);
+  });
+});
+/**
+ * #2918: a Kin added in MyTribe whose mirror failed once had no admin record,
+ * for good: the failure was swallowed at `warn` and nothing ran again.
+ */
+describe('#2918: a mirror that fails is tried again, and reported when it never works', () => {
+  const PATH = `families/${KINFOLK}/kin/${KIN_ID}`;
+  const added = { name: 'Pip', species: 'Cat', status: 'active' };
+  /** The mirror's own reads fail `times` times; every other read works. */
+  function flaky(times: number) {
+    const docs: Record<string, Record<string, unknown>> = { [PATH]: { ...added } };
+    const ctx = buildDbMock({ writeThrough: true, docs });
+    const collection = ctx.db.collection.bind(ctx.db);
+    let left = times;
+    const db = Object.assign(Object.create(ctx.db), {
+      collection: (name: string) => {
+        if (name === 'kin' && left > 0) {
+          left -= 1;
+          throw new Error('UNAVAILABLE');
+        }
+        return collection(name);
+      },
+    });
+    mocks.dbFn.mockReturnValue(db);
+    return docs;
+  }
+  const records = (docs: Record<string, Record<string, unknown>>) =>
+    Object.entries(docs).filter(([p]) => p.startsWith('kin/'));
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  async function fire() {
+    const { onFamilyKinWrite } = await import('../src/triggers/onFamilyKinWrite');
+    const done = (onFamilyKinWrite as any).run(makeEvent(undefined, added));
+    await vi.runAllTimersAsync();
+    await done;
+  }
+  it('one failure: the Kin still gets exactly one admin record', async () => {
+    const docs = flaky(1);
+    await fire();
+    expect(records(docs)).toHaveLength(1);
+    expect(records(docs)[0]![1]).toMatchObject({ name: 'Pip', kinfolkId: KINFOLK, status: 'active' });
+  });
+  it('every try fails: it goes to Sentry, and the household is still told about its own change', async () => {
+    const { captureFunctionError } = await import('../src/lib/sentry');
+    vi.mocked(captureFunctionError).mockClear();
+    const docs = flaky(99);
+    await fire();
+    expect(records(docs)).toHaveLength(0);
+    expect(captureFunctionError).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({ kind: 'mirror', kinId: KIN_ID }));
+    expect(mocks.enqueue.mock.calls.some((c) => c[0]?.key === 'pets.updated')).toBe(true);
   });
 });

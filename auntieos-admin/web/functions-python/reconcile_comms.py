@@ -407,9 +407,11 @@ def claude_recap(entries: list[dict]) -> str:
 
     lines = "\n".join(f"[{e['channel']} | {e['timestamp']}] {e['text']}" for e in entries)
     system = (
-        "You write a 1-2 sentence factual recap of where a pet-care client's recent "
+        "You write a 1-2 sentence factual recap of where a TribeTails household's recent "
         "communications last left off, for an admin about to message them. No greeting, "
-        "no preamble, no invented facts — only what the messages state. Plain language."
+        "no preamble, no invented facts — only what the messages state. Plain language. "
+        "Its people are Kinfolk, its animals are Kin and the person who visits is the "
+        "Auntie; never write pet, client or sitter."
     )
     user = f"Recent communications (newest first):\n\n{lines}\n\nWrite the 1-2 sentence recap."
     client = Anthropic(api_key=api_key)
@@ -551,17 +553,56 @@ def clear_dossier_household_notes_doc(db, kinfolk_id: str) -> bool:
     return True
 
 
-def claude_merge_411(kin_name: str, kin_species: str, existing_summary: str, channel: str, log_id: str, log: dict, ts: str) -> tuple[str, dict, str]:
-    """LLM merge for per-kin 411. Same fail-loud semantics as claude_merge.
+def claude_merge_411(
+    kin_name: str,
+    kin_species: str,
+    existing_summary: str,
+    channel: str,
+    log_id: str,
+    log: dict,
+    ts: str,
+    other_kin: "list[str] | tuple[str, ...]" = (),
+    about_this_kin: bool = False,
+    filed_on_kin: bool = False,
+) -> "tuple[str, dict, str] | None":
+    """LLM merge of one log into one Kin's 411. See merge_411_entries."""
+    return merge_411_entries(
+        kin_name, kin_species, existing_summary, [log_entry(channel, log_id, log, ts)],
+        other_kin=other_kin, about_this_kin=about_this_kin, filed_on_kin=filed_on_kin,
+    )
 
-    Calls build_411_prompt (kin name + species context) instead of build_dossier_prompt.
-    Fail-loud: any Claude error raises (caller decides retry/skip).
+
+def log_entry(channel: str, log_id: str, log: dict, ts: str) -> dict:
+    """A log doc in the shape the prompt builders take."""
+    return {
+        "channel":   channel,
+        "timestamp": log.get("timestamp") or log.get("visitDate") or log.get("sentAt") or ts,
+        "id":        log_id,
+        "body":      extract_log_body(log),
+    }
+
+
+def merge_411_entries(
+    kin_name: str,
+    kin_species: str,
+    existing_summary: str,
+    entries: list[dict],
+    other_kin: "list[str] | tuple[str, ...]" = (),
+    about_this_kin: bool = False,
+    filed_on_kin: bool = False,
+) -> "tuple[str, dict, str] | None":
+    """LLM merge of some log entries into one Kin's 411.
+
+    Fail-loud: any Claude error raises (caller decides retry/skip), and so does
+    an answer that is not in the asked-for shape.
 
     Returns:
-        (summary, fields, tldr) where fields is a dict of structured Kin411
-        fields that Claude confidently extracted (empty dict if none extracted)
-        and tldr is a fresh <=2-sentence plain-language recap, regenerated each
-        run (NOT byte-frozen like rawSummary); empty string if Claude emitted none.
+        None when the entries say nothing new about this Kin. That is a normal
+        answer (#2902): a KinTale about one Kin is offered to every Kin it lists,
+        and a model that had to write something wrote about the wrong animal.
+        Otherwise (summary, fields, tldr): the existing summary with the new
+        bullets after it, the structured Kin411 fields, and a fresh recap of at
+        most 2 sentences, or "" when there is none.
 
     API key priority: os.environ["ANTHROPIC_API_KEY"] (Secret Manager binding in
     Cloud Function) > .env file on disk (local CLI runs).
@@ -569,7 +610,7 @@ def claude_merge_411(kin_name: str, kin_species: str, existing_summary: str, cha
     import os
     from anthropic import Anthropic
     from dotenv import dotenv_values
-    from reconcile_prompts import build_411_prompt, extract_summary, extract_fields, extract_tldr
+    from reconcile_prompts import build_411_prompt, parse_411_response
 
     env_file = Path(__file__).resolve().parent / ".env"
     # Guard: dotenv_values raises on missing file in some versions.
@@ -581,14 +622,10 @@ def claude_merge_411(kin_name: str, kin_species: str, existing_summary: str, cha
         raise RuntimeError("ANTHROPIC_API_KEY missing from env / Secret Manager (fail-loud)")
     model = env.get("ANTHROPIC_MODEL", ANTHROPIC_MODEL_DEFAULT)
 
-    body = extract_log_body(log)
-    new_entry = {
-        "channel":   channel,
-        "timestamp": log.get("timestamp") or log.get("visitDate") or log.get("sentAt") or ts,
-        "id":        log_id,
-        "body":      body,
-    }
-    system_prompt, user_prompt = build_411_prompt(kin_name, kin_species, existing_summary, [new_entry])
+    system_prompt, user_prompt = build_411_prompt(
+        kin_name, kin_species, existing_summary, entries,
+        other_kin=other_kin, about_this_kin=about_this_kin,
+    )
     client = Anthropic(api_key=api_key)
     resp = client.messages.create(
         model=model,
@@ -598,12 +635,19 @@ def claude_merge_411(kin_name: str, kin_species: str, existing_summary: str, cha
         messages=[{"role": "user", "content": user_prompt}],
     )
     text = resp.content[0].text if resp.content else ""
-    summary = extract_summary(text).strip()
-    if not summary:
-        raise RuntimeError(f"Claude returned empty 411 summary for {channel}/{log_id}")
-    fields = extract_fields(text, doc_type="kin411")
-    tldr = extract_tldr(text)
-    return summary, fields, tldr
+    return parse_411_response(text, existing_summary, kin_name, other_kin, require_name=not filed_on_kin)
+
+
+def other_kin_names(db, kinfolk_id: str, kin_id: str) -> list[str]:
+    """The names of the household's Kin other than this one, in any status."""
+    out: list[str] = []
+    for snap in db.collection("kin").where("kinfolkId", "==", kinfolk_id).stream():
+        if snap.id == kin_id:
+            continue
+        name = (snap.to_dict() or {}).get("name")
+        if isinstance(name, str) and name.strip():
+            out.append(name.strip())
+    return sorted(set(out))
 
 
 def upsert_kin411(db, kin_id: str, new_summary: str, ts: str, source_id: str, needs_more_samples: bool = False, new_fields: dict | None = None, tldr: str = "") -> str:
@@ -1143,7 +1187,13 @@ def reconcile_pass(
                     new_411_tldr = ""
                 else:
                     try:
-                        new_411, new_411_fields, new_411_tldr = claude_merge_411(kin_name, kin_species, prev_411, channel, log_id, log, ts)
+                        others = other_kin_names(db, kinfolk_id, kin_id)
+                        merged = claude_merge_411(
+                            kin_name, kin_species, prev_411, channel, log_id, log, ts,
+                            other_kin=others,
+                            about_this_kin=target == TARGET_KIN or not others,
+                            filed_on_kin=target == TARGET_KIN,
+                        )
                     except Exception as e:
                         print(f"[{ts}] {source_id} → KIN411_CLAUDE_ERROR kin/{kin_id}: {e}")
                         # Fail-loud: record the failure and continue to other kin in
@@ -1152,6 +1202,13 @@ def reconcile_pass(
                         touched_411_ids.append(f"ERROR(kin/{kin_id})")
                         kin411_had_error = True
                         continue
+                    if merged is None:
+                        # Read, and nothing in it is about this Kin. The log's own
+                        # note says so, and the 411 stays as it was.
+                        touched_411_ids.append(f"nothing new for kin/{kin_id}")
+                        print(f"[{ts}] {source_id} → kin/{kin_id} ({kin_name}): nothing new for the 411")
+                        continue
+                    new_411, new_411_fields, new_411_tldr = merged
 
                 if dry_run:
                     print(f"  [DRY-RUN] kin/{kin_id} ({kin_name}, {kin_species}) 411 fan-out:")

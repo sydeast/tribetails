@@ -56,6 +56,28 @@ export const MIRROR_ORIGIN_FLAT = 'flat';
 
 type Data = Record<string, unknown>;
 
+/** How long a mirror waits before each further try. */
+export const MIRROR_RETRY_DELAYS_MS: readonly number[] = [500, 2_000];
+/**
+ * #2918. Runs a mirror, and runs it again when it fails. The triggers are not
+ * redelivered, so a copy lost to one failed Firestore call stayed lost until
+ * somebody saved that Kin again: a Kin added in MyTribe then had no admin
+ * record at all. Both mirrors read before they write and find what an earlier
+ * try left behind, so a second run finishes the first one's work.
+ */
+export async function withMirrorRetry<T>(
+  run: () => Promise<T>,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => { setTimeout(done, ms); }),
+): Promise<T> {
+  for (const wait of MIRROR_RETRY_DELAYS_MS) {
+    try {
+      return await run();
+    } catch {
+      await sleep(wait);
+    }
+  }
+  return run();
+}
 /**
  * The stamp every mirror write carries. `_mirrorWriteId` is new on each one,
  * which is what tells its echo apart from a later client write (see above).

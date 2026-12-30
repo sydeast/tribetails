@@ -45,6 +45,8 @@ export function vetClinicDtoFromDoc(id: string, data: Record<string, unknown>): 
 /** Reads the approved catalog. Throws whatever Firestore throws; the caller decides the fallback. */
 export async function readVetClinicsDirect(): Promise<GetVetClinicsResult> {
   const snap = await getDocs(collection(firestore, 'vet_clinics'));
+  // An empty cache is not an empty catalog (lib/kinDirectRead.ts, #2900).
+  if (snap.empty && snap.metadata.fromCache) throw new Error('vet clinics: the server was not reached');
   const clinics: VetClinicDto[] = [];
   for (const d of snap.docs) {
     const dto = vetClinicDtoFromDoc(d.id, d.data() as Record<string, unknown>);

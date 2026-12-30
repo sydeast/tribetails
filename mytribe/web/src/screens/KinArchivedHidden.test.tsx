@@ -17,7 +17,7 @@ const fs = vi.hoisted(() => ({
 }));
 vi.mock('firebase/firestore', () => ({
   collection: () => ({ path: 'families/fam1/kin' }),
-  getDocs: async () => ({ docs: fs.docs.map((d) => ({ id: d.id, data: () => d.data })) }),
+  getDocs: async () => ({ empty: fs.docs.length === 0, metadata: { fromCache: false }, docs: fs.docs.map((d) => ({ id: d.id, data: () => d.data })) }),
 }));
 vi.mock('../lib/firebase', () => ({ firestore: { name: 'test-firestore' } }));
 vi.mock('../lib/activeTribe', () => ({ getActiveKinfolkId: () => 'fam1' }));
