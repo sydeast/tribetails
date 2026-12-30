@@ -1202,6 +1202,24 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'unpriceable[].sessionId',
     ],
   },
+  // #2904: the Invoices tiles and Home's Outstanding, over every matching invoice.
+  getInvoiceTotals: {
+    load: () => import('../src/admin/getInvoiceTotals'),
+    signature: [
+      'archiveExcludedCount',
+      'billedCents',
+      'invoiceCount',
+      'ok',
+      'outstandingCents',
+      'outstandingCount',
+      'overdueCount',
+      'unbilledCount',
+      'undatedCount',
+      'unreadableDueCount',
+      'worstOverdue.daysPastDue',
+      'worstOverdue.household',
+    ],
+  },
   // A1: the read half of the invoice money surface. Two payment lists with two
   // different jobs and one visit list, so the walker's per-array paths are what
   // stops the authority and the display ledger being quietly merged.

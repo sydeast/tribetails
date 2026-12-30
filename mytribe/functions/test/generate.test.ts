@@ -37,9 +37,9 @@ function req(data: unknown, uid: string | null = 'u1'): CallableRequest<unknown>
   } as unknown as CallableRequest<unknown>;
 }
 
-/** Anthropic Messages-API-shaped success response containing one text block. */
-function aiText(text: string) {
-  return { content: [{ type: 'text', text }], stop_reason: 'end_turn' };
+/** Anthropic Messages-API-shaped success response, in the shape generateCopy asks for (#2911). */
+function aiText(message: string, office_notes = '') {
+  return { content: [{ type: 'text', text: JSON.stringify({ office_notes, message }) }], stop_reason: 'end_turn' };
 }
 
 /**
@@ -90,6 +90,29 @@ describe('generate (O-8) — polish mode', () => {
     expect(mocks.enforceRateLimitFn).toHaveBeenCalledWith('aiGenerateKinfolk', 'f1', 60, 3600);
   });
 
+  it('#2911 HAPPY: what the model says about the task never reaches the composer', async () => {
+    mocks.dbFn.mockReturnValue(memberDb().db);
+    mocks.createFn.mockResolvedValue(aiText('<p>Could you come at 3?</p>', 'I fixed the spelling.'));
+    const res = await generateHandler(req({ mode: 'polish', body: 'cn u come 3' }));
+    expect(res.html).toBe('<p>Could you come at 3?</p>');
+    expect(mocks.createFn.mock.calls[0][0].output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
+  });
+  it.each([
+    ['plain text instead of the fields', { content: [{ type: 'text', text: 'Could you come at 3?' }], stop_reason: 'end_turn' }],
+    ['an answer cut short', { ...aiText('Could you'), stop_reason: 'max_tokens' }],
+    ['a refusal', { ...aiText('I cannot help'), stop_reason: 'refusal' }],
+    ['words about the task in the message', aiText("<p>Could you come at 3?</p><p>Let me know if you'd like a different version.</p>")],
+  ])('#2911 ERROR: %s is not handed over', async (_name, answer) => {
+    mocks.dbFn.mockReturnValue(memberDb().db);
+    mocks.createFn.mockResolvedValue(answer);
+    await expect(generateHandler(req({ mode: 'polish', body: 'cn u come 3' }))).rejects.toMatchObject({ code: 'unavailable' });
+  });
+  it('#2911 HAPPY: words of the writer that read like a note stay', async () => {
+    mocks.dbFn.mockReturnValue(memberDb().db);
+    mocks.createFn.mockResolvedValue(aiText('<p>Please check it before you send it.</p>'));
+    const res = await generateHandler(req({ mode: 'polish', body: 'pls chek before you send it' }));
+    expect(res.text).toContain('before you send it');
+  });
   it('ERROR: household rate limit exceeded blocks even a fresh uid', async () => {
     mocks.dbFn.mockReturnValue(memberDb().db);
     const { HttpsError } = await import('firebase-functions/v2/https');

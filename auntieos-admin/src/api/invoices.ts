@@ -834,6 +834,12 @@ export interface InvoicesPageOptions {
   startDay: string | null;
   /** The household facet. Blank/undefined means every household. */
   kinfolkId?: string | undefined;
+  /**
+   * #2899: the status tab, as stored states. Undefined means every state. Asked
+   * of the server so an open invoice older than the first page is on the first
+   * page of the Open tab.
+   */
+  states?: readonly InvoiceState[] | undefined;
 }
 
 /**
@@ -868,7 +874,8 @@ export interface InvoicesPageOptions {
  *
  * INDEXES. Range and order share `date`, so the plain window needs no composite
  * index. With the household facet, or a sandbox admin's automatic `kinfolkId ==`
- * scope, `invoices (kinfolkId ASC, date DESC)` covers it.
+ * scope, `invoices (kinfolkId ASC, date DESC)` covers it. A status tab adds
+ * `invoices (status ASC, date DESC)` and `(kinfolkId ASC, status ASC, date DESC)`.
  *
  * THIS PREDICATE IS NOT SELF-SUFFICIENT, and pretending otherwise is what made
  * "Last 30 days" list invoices half a year old. Firestore compares this bound as
@@ -881,9 +888,12 @@ export interface InvoicesPageOptions {
  * backfill is run, so every row this query returns is re-tested against
  * `invoiceWithinWindow` below before it is shown.
  */
-export function invoicesPageQuery({ startDay, kinfolkId }: InvoicesPageOptions): PagedCollectionSpec {
+export function invoicesPageQuery({ startDay, kinfolkId, states }: InvoicesPageOptions): PagedCollectionSpec {
   const filters: CollectionSpec['filters'] = [];
   if (kinfolkId !== undefined && kinfolkId !== '') filters.push(['kinfolkId', '==', kinfolkId]);
+  if (states !== undefined && states.length > 0) {
+    filters.push(states.length === 1 ? ['status', '==', states[0]] : ['status', 'in', [...states]]);
+  }
   if (startDay !== null) filters.push(['date', '>=', startDay]);
 
   return {

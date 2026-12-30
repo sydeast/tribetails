@@ -134,8 +134,14 @@ vi.mock('../api/invoicesWrite', async (orig) => ({
   updateInvoice,
 }));
 vi.mock('../api/invoiceServerRead', () => ({ readInvoiceFromServer }));
+// #2904: the tiles read one server answer. What it counts is tested with the
+// callable (functions/test/getInvoiceTotals.test.ts); here, that the screen asks
+// for the right set and shows what came back.
+const { getInvoiceTotals } = vi.hoisted(() => ({ getInvoiceTotals: vi.fn() }));
+vi.mock('../api/invoiceTotals', () => ({ getInvoiceTotals }));
 
 import { Invoices, fresherInvoice } from './Invoices';
+import type { GetInvoiceTotalsArgs, GetInvoiceTotalsResult } from '../contracts/invoiceContracts.generated';
 
 function fakeStamp(ms: number): Timestamp {
   return { toMillis: () => ms } as unknown as Timestamp;
@@ -216,6 +222,34 @@ function entry(over: Partial<InvoiceEntry>): InvoiceEntry {
   };
 }
 
+/** The server's answer for the tiles: nothing at all, unless a test says otherwise. */
+function totals(over: Partial<GetInvoiceTotalsResult> = {}): GetInvoiceTotalsResult {
+  return {
+    ok: true,
+    invoiceCount: 0,
+    outstandingCents: 0,
+    outstandingCount: 0,
+    billedCents: 0,
+    unbilledCount: 0,
+    overdueCount: 0,
+    worstOverdue: null,
+    unreadableDueCount: 0,
+    undatedCount: 0,
+    archiveExcludedCount: 0,
+    ...over,
+  };
+}
+
+/** One stat card, by its label. */
+function tile(label: string): HTMLElement {
+  return screen.getByText(label, { selector: '.den-stat-label' }).closest('.den-stat') as HTMLElement;
+}
+
+/** What the screen most recently asked the totals for. */
+function lastTotalsArgs(): GetInvoiceTotalsArgs {
+  return getInvoiceTotals.mock.calls.at(-1)![0] as GetInvoiceTotalsArgs;
+}
+
 const loadMore = vi.fn();
 const reload = vi.fn();
 
@@ -244,6 +278,7 @@ function lastSpec(): { pageSize: number; order: [string, string]; filters?: [str
 }
 
 beforeEach(() => {
+  getInvoiceTotals.mockReset().mockResolvedValue(totals());
   loadMore.mockReset();
   reload.mockReset();
   usePagedCollection.mockReset().mockReturnValue(paged([]));
@@ -315,8 +350,6 @@ describe('Invoices screen', () => {
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
     expect(within(row).getByText('#1042')).toBeInTheDocument();
     expect(within(row).getByText('The Whitfields')).toBeInTheDocument();
-    // The Outstanding stat card also reads $40.00 here (this is the only open
-    // invoice), so the amount is asserted scoped to the row, not page-wide.
     expect(within(row).getByText('$40.00')).toBeInTheDocument();
     expect(within(row).getByText('OPEN')).toBeInTheDocument();
   });
@@ -389,9 +422,9 @@ describe('Invoices screen', () => {
     render(<Invoices />);
     expect(screen.getByText('PAST DUE')).toBeInTheDocument();
     expect(screen.getByText('Due Jul 14, 2020, now past due')).toBeInTheDocument();
-    expect(screen.getByText(/^Loretta, \d+ days past$/)).toBeInTheDocument();
   });
-  it('#1570 a due date that names no day is flagged on the row and counted on the Overdue card', () => {
+  it('#1570 a due date that names no day is flagged on the row and counted on the Overdue card', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ unreadableDueCount: 2 }));
     usePagedCollection.mockReturnValue(
       paged([
         entry({ _id: 'a', invoiceNumber: '1018', dueDate: '07/14/2026' }),
@@ -401,7 +434,7 @@ describe('Invoices screen', () => {
     render(<Invoices />);
     expect(screen.getByText('due date cannot be read: "07/14/2026"')).toBeInTheDocument();
     expect(screen.getByText('due date cannot be read: "Net 14"')).toBeInTheDocument();
-    expect(screen.getByText('2 open invoices have due dates that cannot be read')).toBeInTheDocument();
+    expect(await screen.findByText('2 open invoices have due dates that cannot be read')).toBeInTheDocument();
     expect(screen.queryByText('all clear')).toBeNull();
   });
   it('a doc with no recognizable stamp gets the neutral chip, and matches only the All tab', async () => {
@@ -532,18 +565,18 @@ describe('Invoices screen', () => {
         id === doc._id ? { status: 'ready', data: doc } : { status: 'ready', data: null },
       );
     }
-    function billedTotal(): HTMLElement {
-      return screen.getByText('Billed total').closest('.den-stat, button.den-stat--button') as HTMLElement;
-    }
     it('an edit in the open sheet moves the row and the Billed total, and closing re-reads the page', async () => {
+      getInvoiceTotals
+        .mockResolvedValueOnce(totals({ billedCents: 4300 }))
+        .mockResolvedValue(totals({ billedCents: 7850 }));
       usePagedCollection.mockReturnValue(paged([entry({ total: 43, amountDue: 43 })]));
       liveDoc(entry({ total: 78.5, amountDue: 78.5 }));
       render(<Invoices />);
-      expect(within(billedTotal()).getByText('$43.00')).toBeInTheDocument();
+      expect(await within(tile('Billed total')).findByText('$43.00')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: /1042/i }));
       await screen.findByRole('dialog');
       // The walk: $43.00 edited to $78.50. The total behind the sheet moves now.
-      expect(within(billedTotal()).getByText('$78.50')).toBeInTheDocument();
+      expect(await within(tile('Billed total')).findByText('$78.50')).toBeInTheDocument();
       expect(reload).not.toHaveBeenCalled();
       await userEvent.click(screen.getByRole('button', { name: /close/i }));
       expect(reload).toHaveBeenCalledTimes(1);
@@ -551,6 +584,9 @@ describe('Invoices screen', () => {
     it('#1871: after Save changes the sheet and the row show the saved figures with no listener update', async () => {
       // The walk: Qty 1 at $25.00 edited to Qty 41. The listener never delivers
       // the edit here, which is what 15 to 25 seconds of lag looks like to a test.
+      getInvoiceTotals
+        .mockResolvedValueOnce(totals({ billedCents: 2500 }))
+        .mockResolvedValue(totals({ billedCents: 102500 }));
       const before = entry({ total: 25, amountDue: 25, updatedAt: fakeStamp(1000) } as Partial<InvoiceEntry>);
       usePagedCollection.mockReturnValue(paged([before]));
       liveDoc(before);
@@ -575,7 +611,7 @@ describe('Invoices screen', () => {
         entry({ total: 1025, amountDue: 1025, address: '12 Elm St', updatedAt: fakeStamp(2000) } as Partial<InvoiceEntry>),
       );
       expect(await within(sheet).findByText('Invoice updated.')).toBeInTheDocument();
-      expect(within(billedTotal()).getByText('$1,025.00')).toBeInTheDocument();
+      expect(await within(tile('Billed total')).findByText('$1,025.00')).toBeInTheDocument();
     });
     it('#1871: a failed re-read says the save landed without calling the old figures updated', async () => {
       usePagedCollection.mockReturnValue(paged([entry({ total: 25, amountDue: 25 })]));
@@ -608,6 +644,7 @@ describe('Invoices screen', () => {
       await screen.findByRole('dialog');
       await userEvent.click(screen.getByRole('button', { name: /close/i }));
       expect(reload).not.toHaveBeenCalled();
+      expect(getInvoiceTotals).toHaveBeenCalledTimes(1);
     });
     it('a created invoice re-reads the page at once, so it joins the list and its totals', async () => {
       createInvoice.mockResolvedValue({ invoiceId: 'inv-new' });
@@ -629,6 +666,7 @@ describe('Invoices screen', () => {
       await userEvent.click(screen.getByRole('button', { name: /create invoice for 1 visit/i }));
       await screen.findByRole('dialog');
       expect(reload).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(getInvoiceTotals).toHaveBeenCalledTimes(2));
     });
   });
   it('closing InvoiceDetail returns to the list', async () => {
@@ -826,7 +864,7 @@ describe('Invoices screen', () => {
     useDocById.mockReturnValue({ status: 'loading' });
     render(<Invoices initialInvoiceId="inv-slow" />);
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent('Opening the invoice this link points at');
+    expect(screen.getByText(/Opening the invoice this link points at/)).toHaveAttribute('role', 'status');
   });
 
   it('surfaces a failed by-id read as an error with a retry, not as a missing invoice', async () => {
@@ -923,22 +961,24 @@ describe('Invoices screen: the date window', () => {
     expect(screen.queryByText('#LEGACY')).toBeNull();
   });
 
-  it('counts what it dropped, so a short page reads as bad data and not as thin books', () => {
+  it('says how many invoices no window can place, from the server and not from this page', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ undatedCount: 14 }));
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'good' })], { hasMore: true }));
+    render(<Invoices />);
+    expect(await screen.findByText(/14 invoices with no real date were left out of this window/)).toBeInTheDocument();
+    // #1827: and the count stays on screen as the panel's value.
+    expect(screen.getByText('1 loaded so far · 14 with no real date left out')).toBeInTheDocument();
+  });
+
+  it('does not call an imported date outside the window "no real date"', async () => {
+    // The walk's 14: "Feb 12, 2026" names a day, that day is outside the last 7
+    // days, and the screen counted it as an invoice with no date.
     usePagedCollection.mockReturnValue(
       paged([entry({ _id: 'good' }), entry({ _id: 'legacy', date: 'Feb 12, 2026' })]),
     );
     render(<Invoices />);
-    expect(
-      screen.getByText(/1 invoice whose stored date is not a real date was left out/),
-    ).toBeInTheDocument();
-    // #1827: and the count stays on screen as the panel's value.
-    expect(screen.getByText('1 with no real date left out')).toBeInTheDocument();
-  });
-
-  it('says nothing at all when every row really is in the window', () => {
-    usePagedCollection.mockReturnValue(paged([entry({})]));
-    render(<Invoices />);
-    expect(screen.queryByText(/stored date is not a real date/)).toBeNull();
+    await screen.findByText(/No invoices in the last 7 days are counted|These totals cover/);
+    expect(screen.queryByText(/no real date/)).toBeNull();
   });
 
   it('drops nothing under All (archive), where there is no window to fall outside of', async () => {
@@ -1005,27 +1045,26 @@ describe('Invoices screen: archived invoices are excluded by default', () => {
     expect((lastSpec().filters ?? []).map((f) => f[0])).not.toContain('archivedAt');
   });
 
-  it('hides an archived invoice from the list without hiding that it did so', () => {
+  it('hides an archived invoice from the list without hiding that it did so', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ invoiceCount: 1, archiveExcludedCount: 1 }));
     usePagedCollection.mockReturnValue(paged(mixed));
     render(<Invoices />);
     expect(screen.getByText('#LIVE')).toBeInTheDocument();
     expect(screen.queryByText('#GONE')).toBeNull();
-    // The count is scoped to the LOADED page and now says so. A client-side
-    // exclusion cannot see archived invoices it never loaded, so a bare
-    // "1 archived invoice excluded" reads like a fact about the books.
     expect(
-      screen.getByText(
-        inTip('These totals cover the 1 invoice in the last 7 days. 1 archived invoice excluded, counted within the invoices loaded here rather than across the books.'),
+      await screen.findByText(
+        inTip('These totals cover the 1 invoice in the last 7 days. 1 archived invoice excluded.'),
       ),
     ).toBeInTheDocument();
   });
 
-  it('keeps an archived invoice out of the money totals, not just out of the list', () => {
-    usePagedCollection.mockReturnValue(paged(mixed));
+  it('asks for the totals with the same archive choice as the list', async () => {
     render(<Invoices />);
-    const billed = screen.getByText('Billed total').closest('.den-stat, button.den-stat--button');
-    // $40 for the live invoice alone, never $80.
-    expect(within(billed as HTMLElement).getByText('$40.00')).toBeInTheDocument();
+    expect(lastTotalsArgs().archived).toBe('exclude');
+    await userEvent.selectOptions(screen.getByLabelText('Archived'), '');
+    expect(lastTotalsArgs().archived).toBe('include');
+    await userEvent.selectOptions(screen.getByLabelText('Archived'), 'only');
+    expect(lastTotalsArgs().archived).toBe('only');
   });
 
   it('includes them on request', async () => {
@@ -1093,7 +1132,7 @@ describe('Invoices screen: status tabs, search and the window all compose', () =
     render(<Invoices />);
     await userEvent.click(screen.getByRole('tab', { name: 'Draft' }));
     expect(screen.getByText('No draft invoices in the last 7 days.')).toBeInTheDocument();
-    expect(screen.queryByText(/No invoices in the last 7 days/)).toBeNull();
+    expect(screen.queryByText('No invoices in the last 7 days.')).toBeNull();
     // #2008: the next step is offered where the list was.
     await userEvent.click(screen.getByRole('button', { name: 'Search all dates' }));
     expect(screen.getByText('No draft invoices in the full date range.')).toBeInTheDocument();
@@ -1150,52 +1189,109 @@ describe('Invoices screen: the seven status tabs (same fixture and expectations 
     expect(shown).toEqual(members);
   });
 });
+describe('Invoices screen: a status tab asks the server for its own invoices (#2899)', () => {
+  it.each([
+    ['Open', ['status', '==', 'open']],
+    ['Overdue', ['status', '==', 'open']],
+    ['Paid', ['status', '==', 'paid']],
+    ['Draft', ['status', '==', 'draft']],
+    ['Quote', ['status', '==', 'quote']],
+    ['Credit', ['status', 'in', ['credit', 'redeemed']]],
+  ])('%s', async (tab, predicate) => {
+    const onFilterChange = vi.fn();
+    render(<Invoices initialRange="all" onFilterChange={onFilterChange} />);
+    expect(lastSpec().filters).toBeUndefined();
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    expect(lastSpec().filters).toEqual([predicate]);
+    expect(onFilterChange).toHaveBeenLastCalledWith(tab.toLowerCase());
+  });
+
+  it('opens on the tab it is handed, and keeps the tabs while that tab loads', () => {
+    usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
+    render(<Invoices initialRange="all" initialFilter="open" />);
+    expect(lastSpec().filters).toEqual([['status', '==', 'open']]);
+    expect(screen.getByRole('tab', { name: 'Open' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('a tab with nothing in it says so by name, not as an empty window', () => {
+    render(<Invoices initialRange="all" initialFilter="open" />);
+    expect(screen.getByText('No open invoices in the full date range.')).toBeInTheDocument();
+  });
+
+  it('changing tab does not change what the totals are about', async () => {
+    render(<Invoices />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Paid' }));
+    expect(getInvoiceTotals).toHaveBeenCalledTimes(1);
+  });
+});
 describe('Invoices screen: the totals say what they cover', () => {
-  it('totals outstanding amountDue only across open invoices', () => {
-    usePagedCollection.mockReturnValue(
-      paged([
-        entry({ _id: 'a', amountDue: 40, total: 40, status: 'open' }),
-        entry({ _id: 'b', amountDue: 0, total: 20, status: 'paid', editScope: 'none' }),
-      ]),
+  it('#2904 shows the same totals before and after Load more', async () => {
+    // The walk: $6,495.75 billed under All (archive), $12,555.75 after Load more.
+    getInvoiceTotals.mockResolvedValue(
+      totals({ invoiceCount: 60, billedCents: 1255575, outstandingCents: 19600, outstandingCount: 2 }),
     );
-    render(<Invoices />);
-    const outstanding = screen.getByText('Outstanding').closest('.den-stat, button.den-stat--button');
-    expect(outstanding).not.toBeNull();
-    expect(within(outstanding as HTMLElement).getByText('$40.00')).toBeInTheDocument();
+    usePagedCollection.mockReturnValue(paged([entry({ total: 6495.75 })], { hasMore: true }));
+    const { rerender } = render(<Invoices initialRange="all" />);
+    expect(await within(tile('Billed total')).findByText('$12,555.75')).toBeInTheDocument();
+    expect(within(tile('Outstanding')).getByText('$196.00')).toBeInTheDocument();
+    expect(screen.getByText('1 loaded so far')).toBeInTheDocument();
+
+    usePagedCollection.mockReturnValue(paged([entry({ total: 6495.75 }), entry({ _id: 'b', total: 6060 })]));
+    rerender(<Invoices initialRange="all" />);
+    expect(within(tile('Billed total')).getByText('$12,555.75')).toBeInTheDocument();
+    expect(getInvoiceTotals).toHaveBeenCalledTimes(1);
   });
 
-  it('claims the whole window only once the cursor is exhausted', () => {
-    usePagedCollection.mockReturnValue(paged([entry({})]));
+  it('asks for the window and the household on screen, by day', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [{ _id: 'k9', firstName: 'Dana', lastName: 'Ruiz' }] });
     render(<Invoices />);
-    expect(
-      screen.getByText(inTip('These totals cover the 1 invoice in the last 7 days.')),
-    ).toBeInTheDocument();
+    expect(lastTotalsArgs().startDay).toBe(lastSpec().filters?.[0]?.[2]);
+    expect(lastTotalsArgs().today).toBe(todayIso());
+    expect(lastTotalsArgs()).not.toHaveProperty('kinfolkId');
+    await userEvent.selectOptions(screen.getByLabelText('Household'), 'k9');
+    await userEvent.click(screen.getByRole('tab', { name: 'All (archive)' }));
+    expect(lastTotalsArgs()).toMatchObject({ startDay: null, kinfolkId: 'k9' });
   });
 
-  it('refuses to present a partial page as a book figure', () => {
-    // "Billed total" over half a window reads like a business number and is not
-    // one. This is the assertion that stops it becoming one again.
+  it('never shows one window the total of another while the new one loads', async () => {
+    getInvoiceTotals
+      .mockResolvedValueOnce(totals({ billedCents: 4000 }))
+      .mockReturnValue(new Promise(() => undefined));
+    render(<Invoices />);
+    expect(await within(tile('Billed total')).findByText('$40.00')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Last 30 days' }));
+    expect(within(tile('Billed total')).queryByText('$40.00')).toBeNull();
+    expect(within(tile('Billed total')).getByRole('status')).toBeInTheDocument();
+  });
+
+  it('a failed totals read shows no figure, leaves the list alone, and can be retried', async () => {
+    getInvoiceTotals
+      .mockRejectedValueOnce(new Error('deadline-exceeded'))
+      .mockResolvedValue(totals({ outstandingCents: 4000, outstandingCount: 1 }));
+    usePagedCollection.mockReturnValue(paged([entry({ total: 15, amountDue: 15 })]));
+    render(<Invoices />);
+    const retry = await screen.findByRole('button', { name: 'Retry totals' });
+    expect(screen.queryByText('$0.00')).toBeNull();
+    expect(screen.getByText('#1042')).toBeInTheDocument();
+    await userEvent.click(retry);
+    expect(await within(tile('Outstanding')).findByText('$40.00')).toBeInTheDocument();
+  });
+
+  it('says how many invoices the totals cover', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ invoiceCount: 60 }));
     usePagedCollection.mockReturnValue(paged([entry({}), entry({ _id: 'b' })], { hasMore: true }));
     render(<Invoices />);
     expect(
-      screen.getByText(
-        inTip('These totals cover the 2 invoices loaded so far, not all of the last 7 days.'),
-      ),
+      await screen.findByText(inTip('These totals cover all 60 invoices in the last 7 days.')),
     ).toBeInTheDocument();
-    // #1827: the sentence is a tip, so the partial count stays on screen as a value.
-    expect(screen.getByText('2 loaded so far')).toBeInTheDocument();
-  });
-
-  it('makes no claim at all while the first page is in flight', () => {
-    usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
-    render(<Invoices />);
-    expect(screen.queryByText(/These totals cover/)).toBeNull();
   });
   // #1827: the walk read the totals and search sentences as grey paragraphs
   // under the stat cards and the range chips.
-  it('keeps the totals and search sentences out of any paragraph on the page', () => {
+  it('keeps the totals and search sentences out of any paragraph on the page', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ invoiceCount: 1 }));
     usePagedCollection.mockReturnValue(paged([entry({})]));
     render(<Invoices />);
+    await screen.findByText(inTip('These totals cover the 1 invoice'));
     expect(screen.queryByText(/These totals cover|Searching the/, { selector: 'p' })).toBeNull();
     expect(screen.getByText(inTip('Searching the 1 invoice loaded'))).toBeInTheDocument();
   });
@@ -1245,10 +1341,6 @@ describe('Invoices screen: a failed FIRST page is not a failed LATER page', () =
       paged([], { state: { status: 'error', message: 'permission-denied', retry: reload } }),
     );
     render(<Invoices />);
-    // The three summary StatCards ALSO surface this same error honestly (an
-    // Async in 'error' status can't claim any number, per lib/async.ts's
-    // asyncScalar), so this asserts the main list's own error text specifically
-    // rather than an ambiguous page-wide match.
     expect(
       screen.getByText('permission-denied', { selector: '.async-error-detail' }),
     ).toBeInTheDocument();
@@ -1515,94 +1607,43 @@ describe('Invoices row, archived marker', () => {
 });
 /** The Overdue card's subline: who is worst and by how long, matching Android. */
 describe('Invoices Overdue stat subline', () => {
-  function daysAgoIso(days: number): string {
-    const d = new Date();
-    d.setDate(d.getDate() - days);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-  it('names the household furthest past due, and how far', () => {
-    usePagedCollection.mockReturnValue(
-      paged([
-        entry({ _id: 'a', invoiceNumber: 'A', kinfolkName: 'The Seeds', dueDate: daysAgoIso(6) }),
-        entry({ _id: 'b', invoiceNumber: 'B', kinfolkName: 'The Thornes', dueDate: daysAgoIso(21) }),
-      ]),
+  it('names the household furthest past due, and how far', async () => {
+    getInvoiceTotals.mockResolvedValue(
+      totals({ overdueCount: 2, worstOverdue: { household: 'The Thornes', daysPastDue: 21 } }),
     );
     render(<Invoices />);
-    expect(screen.getByText('The Thornes, 21 days past')).toBeInTheDocument();
+    expect(await screen.findByText('The Thornes, 21 days past')).toBeInTheDocument();
+    expect(within(tile('Overdue')).getByText('2')).toBeInTheDocument();
   });
-  it('falls back to the client when the household has no name', () => {
-    usePagedCollection.mockReturnValue(
-      paged([entry({ kinfolkName: '', client: 'Dana Ruiz', dueDate: daysAgoIso(3) })]),
-    );
+  it('says "all clear" rather than nothing when there are no overdue invoices', async () => {
     render(<Invoices />);
-    expect(screen.getByText('Dana Ruiz, 3 days past')).toBeInTheDocument();
+    expect(await screen.findByText('all clear')).toBeInTheDocument();
   });
-  it('says "all clear" rather than nothing when there are no overdue invoices', () => {
-    usePagedCollection.mockReturnValue(paged([entry({ status: 'paid', amountDue: 0 })]));
+  it('#1570 says it cannot read a due date instead of all clear', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ unreadableDueCount: 1 }));
     render(<Invoices />);
-    expect(screen.getByText('all clear')).toBeInTheDocument();
-  });
-  it('counts only the invoices the archive facet has left in scope', async () => {
-    usePagedCollection.mockReturnValue(
-      paged([
-        entry({ _id: 'a', invoiceNumber: 'A', kinfolkName: 'The Seeds', dueDate: daysAgoIso(6) }),
-        entry({
-          _id: 'b',
-          invoiceNumber: 'B',
-          kinfolkName: 'The Thornes',
-          dueDate: daysAgoIso(21),
-          archivedAt: fakeTs('2026-07-16T10:00:00Z'),
-        }),
-      ]),
-    );
-    render(<Invoices />);
-    // The Thornes invoice is archived, so it is out of the totals and out of
-    // this subline; the operator has stopped chasing it.
-    expect(screen.getByText('The Seeds, 6 days past')).toBeInTheDocument();
-  });
-  it('#1570 is not overdue on free text like "Net 14", and the card says it cannot read it instead of all clear', () => {
-    usePagedCollection.mockReturnValue(paged([entry({ dueDate: 'Net 14' })]));
-    render(<Invoices />);
-    expect(screen.getByText('1 open invoice has a due date that cannot be read')).toBeInTheDocument();
+    expect(await screen.findByText('1 open invoice has a due date that cannot be read')).toBeInTheDocument();
     expect(screen.queryByText('all clear')).toBeNull();
-    expect(screen.queryByText(/NaN/)).toBeNull();
   });
-  it('names the household with NO number when the date is shaped right but impossible', () => {
-    // '2025-13-01' passes the ISO-prefix shape test (digits and dashes in the
-    // right places) and sorts BEFORE today, so the row is genuinely overdue by
-    // the same lexicographic compare the chip uses. It then fails to parse, so
-    // the age is unknowable. The subline names who and stops; "NaN days past" is
-    // the failure this branch exists to refuse.
-    usePagedCollection.mockReturnValue(
-      paged([entry({ kinfolkName: 'The Seeds', dueDate: '2025-13-01' })]),
+  it('names the household with NO number when the age cannot be worked out', async () => {
+    getInvoiceTotals.mockResolvedValue(
+      totals({ overdueCount: 1, worstOverdue: { household: 'The Seeds', daysPastDue: null } }),
     );
     render(<Invoices />);
-    const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
-    expect(within(row).getByText('PAST DUE')).toBeInTheDocument();
-    // Scoped to the stat card, since the household name is also on the row.
-    expect(screen.getByText('The Seeds', { selector: '.den-stat-trend' })).toBeInTheDocument();
-    expect(screen.queryByText(/NaN/)).toBeNull();
-    expect(screen.queryByText(/days past/)).toBeNull();
+    expect(await screen.findByText('The Seeds', { selector: '.den-stat-trend' })).toBeInTheDocument();
+    expect(screen.queryByText(/days past|NaN/)).toBeNull();
   });
 });
 /** The Outstanding card's subline now carries the count, like Android's. */
 describe('Invoices Outstanding stat subline', () => {
-  it('says how many open invoices the total is spread across', () => {
-    usePagedCollection.mockReturnValue(
-      paged([entry({ _id: 'a', invoiceNumber: 'A' }), entry({ _id: 'b', invoiceNumber: 'B' })]),
-    );
+  it.each([
+    [2, 'across 2 open invoices'],
+    [1, 'across 1 open invoice'],
+    [0, 'across 0 open invoices'],
+  ])('says how many open invoices the total is spread across: %i', async (outstandingCount, line) => {
+    getInvoiceTotals.mockResolvedValue(totals({ outstandingCount }));
     render(<Invoices />);
-    expect(screen.getByText('across 2 open invoices')).toBeInTheDocument();
-  });
-  it('is singular for one', () => {
-    usePagedCollection.mockReturnValue(paged([entry({})]));
-    render(<Invoices />);
-    expect(screen.getByText('across 1 open invoice')).toBeInTheDocument();
-  });
-  it('says across 0 when nothing is open, rather than dropping the line', () => {
-    usePagedCollection.mockReturnValue(paged([entry({ status: 'paid', amountDue: 0 })]));
-    render(<Invoices />);
-    expect(screen.getByText('across 0 open invoices')).toBeInTheDocument();
+    expect(await screen.findByText(line)).toBeInTheDocument();
   });
 });
 /** Searching by the amount as the row prints it, matching Android. */
@@ -1736,22 +1777,14 @@ describe('#1609 invoices list', () => {
     const numbers = Array.from(document.querySelectorAll('.invoices__row-number')).map((n) => n.textContent);
     expect(numbers).toEqual(['#NEW', '#MID', '#OLD']);
   });
-  it('leaves an unsent draft and a quote out of the Billed total, and says so', () => {
-    usePagedCollection.mockReturnValue(
-      paged([
-        entry({ _id: 'o', invoiceNumber: '1018', total: 40 }),
-        entry({ _id: 'd', invoiceNumber: '1020', status: 'draft', total: 25 }),
-        entry({ _id: 'q', invoiceNumber: '1021', status: 'quote', total: 90 }),
-        // #2088: a withdrawn quote is cancelled: not billed, and not "unsent".
-        entry({ _id: 'w', invoiceNumber: '1022', status: 'cancelled', total: 70 }),
-      ]),
-    );
+  it('says how many unsent drafts and quotes the Billed total leaves out', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ invoiceCount: 4, billedCents: 4000, unbilledCount: 2 }));
     render(<Invoices />);
-    const billed = screen.getByText('Billed total').closest('.den-stat, button.den-stat--button') as HTMLElement;
-    expect(within(billed).getByText('$40.00')).toBeInTheDocument();
+    expect(await within(tile('Billed total')).findByText('$40.00')).toBeInTheDocument();
     expect(screen.getByText(/Billed total leaves out 2 unsent drafts or quotes\./)).toBeInTheDocument();
   });
   it('under Only archived, calls the rows left out not archived, and never "the archive"', async () => {
+    getInvoiceTotals.mockResolvedValue(totals({ invoiceCount: 1, archiveExcludedCount: 1 }));
     usePagedCollection.mockReturnValue(
       paged([
         entry({ _id: 'live', invoiceNumber: 'LIVE' }),
@@ -1760,7 +1793,7 @@ describe('#1609 invoices list', () => {
     );
     render(<Invoices />);
     await userEvent.selectOptions(screen.getByLabelText('Archived'), 'only');
-    expect(screen.getByText(/1 invoice not archived excluded/)).toBeInTheDocument();
+    expect(await screen.findByText(/1 invoice not archived excluded/)).toBeInTheDocument();
     expect(screen.queryByText(/archived invoice excluded/)).toBeNull();
     expect(screen.queryByText(/in the archive/)).toBeNull();
   });

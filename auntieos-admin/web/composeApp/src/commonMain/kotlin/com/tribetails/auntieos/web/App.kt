@@ -204,6 +204,9 @@ private fun SignedInApp(
     // N1: a notification "Create quote" lands on Invoices with the quote composer
     // pre-seeded for this kinfolk; consumed once the composer opens.
     var composeQuoteForKinfolkId by remember { mutableStateOf<String?>(null) }
+    // #2899: Home's Outstanding opens Invoices on its Open tab, until Invoices is left.
+    var invoicesStartOnOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(current) { if (current != Destination.Invoices) invoicesStartOnOpen = false }
     // #2028: the visit request a notification opened Bookings for (household/request id).
     var bookingsFocusRequest by remember { mutableStateOf<String?>(null) }
     // #2121: the Kin removal request a notice opened Bookings for, until Bookings takes it.
@@ -458,6 +461,11 @@ private fun SignedInApp(
                     directoryKinfolkId = kinfolkId
                     current = Destination.Directory
                 },
+                onOpenOutstanding = {
+                    selectedInvoiceId = null
+                    invoicesStartOnOpen = true
+                    current = Destination.Invoices
+                },
             )
             Destination.Communicate -> CommunicateScreen(
                 openDraft = openDraft,
@@ -525,6 +533,7 @@ private fun SignedInApp(
                         onInvoiceClick = { invoiceId -> selectedInvoiceId = invoiceId },
                         composeQuoteForKinfolkId = composeQuoteForKinfolkId,
                         onQuoteComposerConsumed = { composeQuoteForKinfolkId = null },
+                        startOnOpen = invoicesStartOnOpen,
                     )
                 }
             }

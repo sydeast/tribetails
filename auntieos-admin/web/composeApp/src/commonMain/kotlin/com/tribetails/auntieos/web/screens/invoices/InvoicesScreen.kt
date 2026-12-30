@@ -128,6 +128,8 @@ fun InvoicesScreen(
     onInvoiceClick: ((invoiceId: String) -> Unit)? = null,
     composeQuoteForKinfolkId: String? = null,
     onQuoteComposerConsumed: () -> Unit = {},
+    /** #2899: lands on the Open tab, the invoices Home's Outstanding counts. */
+    startOnOpen: Boolean = false,
 ) {
     val client = remember { FirestoreClient() }
     // P0-FLICKER: hoist the Flow via remember so it survives recomposition.
@@ -138,7 +140,7 @@ fun InvoicesScreen(
     // chronological. Computed once per composition from the platform clock.
     val todayIso = remember { businessTodayIso() }
 
-    var filter by remember { mutableStateOf(InvoiceFilter.All) }
+    var filter by remember { mutableStateOf(if (startOnOpen) InvoiceFilter.Open else InvoiceFilter.All) }
     var query  by remember { mutableStateOf("") }
     var household by remember { mutableStateOf(ALL_HOUSEHOLDS) }
 

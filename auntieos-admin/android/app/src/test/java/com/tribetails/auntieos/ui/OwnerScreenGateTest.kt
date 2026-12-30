@@ -36,6 +36,18 @@ class OwnerScreenGateTest {
         assertTrue(routeBlock("Screen.AccountSettings.route").contains("AdminGate("))
     }
 
+    /** #2899: Home's Outstanding opens Invoices on Open, behind the same gate as Invoices. */
+    @Test
+    fun home_outstanding_opens_the_open_invoices() {
+        val block = routeBlock("Screen.AdminInvoicesOpen.route")
+        assertTrue(block.contains("AdminGate("))
+        assertTrue(block.contains("startOnOpen = true"))
+        assertTrue(
+            navigationSource().contains(
+                "onNavigateToOpenInvoices = { navController.navigate(Screen.AdminInvoicesOpen.route) }",
+            ),
+        )
+    }
     @Test
     fun kintale_templates_stays_ungated() {
         assertFalse(

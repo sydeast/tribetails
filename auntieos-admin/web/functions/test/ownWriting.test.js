@@ -6,6 +6,7 @@
 
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert');
+const { modelReply } = require('./fixtures/modelReply');
 const own = require('../ownWriting.js');
 const gen = require('../generate.js');
 const names = require('../sampleNames.js');
@@ -1035,7 +1036,7 @@ function model(replies) {
         calls.push(req);
         const reply = replies[Math.min(i, replies.length - 1)];
         i += 1;
-        return { content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage: {} };
+        return { content: [{ type: 'text', text: modelReply(req, reply) }], stop_reason: 'end_turn', usage: {} };
       },
     },
   };

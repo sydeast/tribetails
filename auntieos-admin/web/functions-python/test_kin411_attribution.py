@@ -83,6 +83,8 @@ def test_a_field_about_a_housemate_is_dropped():
     "Rex: the log entry describes other animals.",
     "This entry may have been logged to the wrong profile for Rex.",
     "Rex is not mentioned in the KinTale.",
+    "Rex: the KinTale mentions Biscuit and Milo.",
+    "The report describes other animals, not Rex.",
     "No information about Rex.",
 ])
 def test_remarks_about_the_data_are_never_stored(remark):
@@ -98,9 +100,20 @@ def test_remarks_about_the_data_are_never_stored(remark):
     "Rex chews logs in the yard.",
     "Rex had a blood test in March.",
     "Rex is scared of a different dog next door.",
+    "Rex's vet report mentions a heart murmur.",
+    "Rex's heartworm test records are with Dr. Lee.",
+    "Rex's vet note names chicken as the trigger.",
+    "Rex has test notes from the allergy clinic.",
 ])
 def test_facts_that_look_a_little_like_remarks_are_kept(fact):
     assert rp.parse_411_response(answer(f"- {fact}"), "", "Rex")[0] == f"- {fact}"
+
+
+def test_a_line_left_out_leaves_a_trace_without_its_text(capsys):
+    rp.parse_411_response(answer("- Milo eats fast.\n- Rex is test data."), "", "Rex")
+    said = capsys.readouterr().out
+    assert "left out 1 line(s) that do not name the Kin and 1 that remark on the data" in said
+    assert "Milo" not in said
 
 
 def test_an_answer_with_no_summary_block_raises_instead_of_being_stored():

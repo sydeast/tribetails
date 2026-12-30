@@ -650,6 +650,18 @@ describe('sendGeneratedDraft: refusals, with nothing sent and the draft untouche
     }
   });
 
+  it('#2911 a stored draft that opens with a note to the office, until that part is gone', async () => {
+    const note = 'The Kin on file are Biscuit and Waffle.';
+    const stored = { ...EMAIL_DRAFT, generated_copy: `${note}\n\nHi there,\nSee you Friday.` };
+    await refused(
+      { 'generated_drafts/d1': stored, ...HOUSEHOLD },
+      { ...emailArgs, body: stored.generated_copy },
+      { code: 'failed-precondition', message: expect.stringContaining(note), details: { code: 'draft_has_office_notes' } },
+    );
+    db({ 'generated_drafts/d1': { ...stored }, ...HOUSEHOLD });
+    const res = await sendGeneratedDraftHandler(owner({ ...emailArgs, body: 'Hi there,\nSee you Friday.' }));
+    expect(res.outcome).toBe('sent');
+  });
   it('an Email with no subject', async () => {
     await refused(
       { 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD },

@@ -127,6 +127,8 @@ export async function publishGeneratedDraftHandler(
   const { buildCareTaskStamp, CARE_TASKS_FIELD } = await import('../lib/careTaskStamp.js');
   const careTasks = buildCareTaskStamp({ templateId: '', template: null, fieldResponses: {}, now, by: 'send' });
 
+  const { DRAFT_HAS_OFFICE_NOTES, officeNotesRefusal } = await import('../lib/officeNotes.js');
+
   const outcome = await db().runTransaction(async (tx) => {
     const draftSnap = await tx.get(draftRef);
     if (!draftSnap.exists) {
@@ -144,6 +146,11 @@ export async function publishGeneratedDraftHandler(
       return { reportId: already, alreadyPublished: true, kinfolkId: either(draft['kinfolk_id'], draft['kinfolkId']) };
     }
 
+    // #2911: a draft stored while the generator still wrote to the office in it.
+    const officeNotes = officeNotesRefusal(draft, body);
+    if (officeNotes !== null) {
+      throw new HttpsError('failed-precondition', officeNotes, { code: DRAFT_HAS_OFFICE_NOTES });
+    }
     const kinfolkId = either(draft['kinfolk_id'], draft['kinfolkId']);
     if (kinfolkId === '') {
       throw new HttpsError(

@@ -336,6 +336,8 @@ fun InvoicesScreen(
     // the way to change a bound line's money is to change the visit.
     onOpenVisit: (sessionId: String) -> Unit = {},
     composeQuoteFor: String? = null,
+    /** #2899: lands on the Open tab, the invoices Home's Outstanding counts. */
+    startOnOpen: Boolean = false,
 ) {
     val invoices by viewModel.invoices.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -351,7 +353,7 @@ fun InvoicesScreen(
 
     val todayIso = remember { nowDateIso() }
 
-    var filter by remember { mutableStateOf(InvoiceFilter.All) }
+    var filter by remember { mutableStateOf(if (startOnOpen) InvoiceFilter.Open else InvoiceFilter.All) }
     var query by remember { mutableStateOf("") }
     var household by remember { mutableStateOf(ALL_HOUSEHOLDS) }
     // Archived invoices are HIDDEN by default, matching the web. Three states:

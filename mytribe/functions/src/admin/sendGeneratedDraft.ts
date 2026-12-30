@@ -10,6 +10,7 @@ import {
   draftSendStanding,
   type DraftMessageChannel,
 } from '../lib/generatedDraftType';
+import { DRAFT_HAS_OFFICE_NOTES, officeNotesRefusal } from '../lib/officeNotes';
 import { SMTP2GO_NO_VERDICT_MESSAGE } from '../lib/providerFailure';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { loadBusinessName } from '../lib/businessName';
@@ -522,6 +523,12 @@ async function claimDraft(
       };
     }
 
+    // #2911: a draft stored while the generator still wrote to the office in the
+    // message. Refused before the claim, so the draft stays open to edit.
+    const officeNotes = officeNotesRefusal(draft, body);
+    if (officeNotes !== null) {
+      throw new HttpsError('failed-precondition', officeNotes, { code: DRAFT_HAS_OFFICE_NOTES });
+    }
     const kinfolkSnap = await tx.get(db().collection('kinfolk').doc(kinfolkId));
     if (!kinfolkSnap.exists) {
       throw new HttpsError('failed-precondition', 'The household this draft is addressed to no longer exists.');

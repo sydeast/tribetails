@@ -118,6 +118,21 @@ describe('publishGeneratedDraft', () => {
     expect(audit.find((a) => a['event'] === 'KINTALE_DRAFT_PUBLISHED')).toBeDefined();
   });
 
+  it('#2911: a stored draft with a note to the office in it is not sent until that part is gone', async () => {
+    const copy = "Here's the KinTale for Biscuit:\nBiscuit had a great walk.";
+    const { ctx, docs } = db({
+      'generated_drafts/d1': { ...MIGRATED_DRAFT, generatedCopy: copy },
+      'kinfolk/kf-robyn': { firstName: 'Robyn', lastName: 'Hale' },
+    });
+    await expect(publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy: copy }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      details: { code: 'draft_has_office_notes' },
+    });
+    expect(reportWrites(ctx)).toHaveLength(0);
+    expect(docs['generated_drafts/d1']).toMatchObject({ status: 'pending' });
+    const res = await publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy: 'Biscuit had a great walk.' }));
+    expect(res.alreadyPublished).toBe(false);
+  });
   it('#1747: the published entry says what happened in words, the ids stay in the payload', async () => {
     db({ 'generated_drafts/d1': { ...MIGRATED_DRAFT }, 'kinfolk/kf-robyn': { firstName: 'Robyn', lastName: 'Hale' } });
     const res = await publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy: 'Biscuit had a great walk.' }));
