@@ -18,6 +18,19 @@ const VIEWPORTS: Array<[string, number, number]> = [
   ['desktop', 1280, 800],
   ['phone', 390, 844],
 ];
+/**
+ * A phone's scrollbar lies over the page. This browser's takes 15px from the
+ * page's width the moment the list makes it scroll, which no phone does, so at
+ * phone width it is hidden. Desktop keeps it: there the page holds the gutter.
+ */
+function phoneScrollbar(width: number) {
+  if (width > 720) return;
+  cy.document().then((doc) => {
+    const style = doc.createElement('style');
+    style.textContent = 'html { scrollbar-width: none; }';
+    doc.head.appendChild(style);
+  });
+}
 type Spot = { label: string; left: number; top: number };
 /**
  * `.den-heading` enters with a translate. Wait for it to finish, then measure
@@ -65,6 +78,7 @@ describe('household header buttons do not move while the portal check runs (#290
       cy.signIn();
       // In-app arrival, as in the walk: from the list, so the router has an entry behind it.
       cy.visit('/directory');
+      phoneScrollbar(width);
       cy.contains('Wanda Thorne', { timeout: 8_000 }).click();
       cy.location('pathname').should('eq', '/directory/e2e-kf-1');
       cy.contains('[role="status"]', 'Checking the portal').should('be.visible');
@@ -85,6 +99,7 @@ describe('household header buttons do not move while the portal check runs (#290
       });
       cy.signIn();
       cy.visit('/household-members/e2e-kf-1');
+      phoneScrollbar(width);
       cy.contains('.hmembers__actions button', 'Swap primary').should('be.disabled');
       cy.contains('[role="status"]', 'Checking the portal').should('be.visible');
       spots('.hmembers__actions').then((before) => {
