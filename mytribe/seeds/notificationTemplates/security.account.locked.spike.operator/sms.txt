@@ -1,1 +1,1 @@
-{{Business}} SECURITY: {{lockedAccounts}} kinfolk accounts locked within {{windowMinutes}} min. Possible password guessing across accounts. Check the Activity Log.
+{{Business}} SECURITY: {{lockedAccounts}} Kinfolk accounts locked within {{windowMinutes}} min. Possible password guessing across accounts. Check the Activity Log.

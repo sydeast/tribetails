@@ -1,7 +1,7 @@
 {
-  "name": "MyTribe — Kinfolk Portal",
+  "name": "MyTribe Kinfolk Portal",
   "short_name": "MyTribe",
-  "description": "Tribe Tails kinfolk portal — schedule, KinTales, Kin profiles, invoices.",
+  "description": "Tribe Tails kinfolk portal: schedule, KinTales, Kin profiles, invoices.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

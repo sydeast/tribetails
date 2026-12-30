@@ -544,11 +544,11 @@ fun estimateBookingTotal(visits: List<BookingVisit>, services: List<Service>): B
 /**
  * The estimate as a household reads it: "$75.00", "from $75.00" when part of
  * the plan can only be bounded below, "Pending" when nothing in it is priced,
- * and an em dash for an empty plan. Never invents a number.
+ * and "Not set" for an empty plan. Never invents a number.
  */
 fun formatEstimate(e: BookingEstimate): String {
     val total = e.exactVisits + e.floorVisits + e.unpricedVisits
-    if (total == 0) return "—"
+    if (total == 0) return "Not set"
     if (e.exactVisits == 0 && e.floorVisits == 0) return "Pending"
     val money = formatUsd(e.totalCents / 100.0)
     return if (e.floorVisits > 0 || e.unpricedVisits > 0) "from $money" else money

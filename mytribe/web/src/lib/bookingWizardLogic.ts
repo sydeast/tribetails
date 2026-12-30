@@ -607,11 +607,11 @@ export function estimateBookingTotal(
 /**
  * The estimate as a household reads it: '$75.00', 'from $75.00' when part of
  * the plan can only be bounded below, 'Pending' when nothing in it is priced,
- * and an em dash for an empty plan. Never invents a number.
+ * and "Not set" for an empty plan. Never invents a number.
  */
 export function formatEstimate(e: BookingEstimate): string {
   const total = e.exactVisits + e.floorVisits + e.unpricedVisits;
-  if (total === 0) return '—';
+  if (total === 0) return 'Not set';
   if (e.exactVisits === 0 && e.floorVisits === 0) return 'Pending';
   const money = formatUsd(e.totalCents / 100);
   return e.floorVisits > 0 || e.unpricedVisits > 0 ? `from ${money}` : money;

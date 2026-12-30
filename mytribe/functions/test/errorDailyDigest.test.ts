@@ -90,6 +90,16 @@ describe('errorDailyDigestCore', () => {
     expect(data.summary).not.toContain('fam3');
     expect(data.summary).not.toContain('fam4');
   });
+  it('#1859: hands the repo copy one line per failure and the count, so the html part keeps its line breaks', async () => {
+    const ctx = buildLogDb(FULL_SET);
+    h.dbFn.mockReturnValue(ctx.db);
+    await errorDailyDigestCore(NOW);
+    const data = h.sendFn.mock.calls[0]![2] as { total: number; lines: string[]; summary: string };
+    expect(data.total).toBe(1);
+    expect(data.lines).toHaveLength(1);
+    expect(data.lines[0]).toContain('AUTH_LOGIN_FAIL');
+    expect(data.summary).toContain(data.lines[0]!);
+  });
 
   it('STATE BOUNDARY: a success with warn severity never counts as a failure', async () => {
     const ctx = buildLogDb([WARN_BUT_SUCCESS]);

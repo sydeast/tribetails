@@ -90,8 +90,8 @@ describe('formatDistance', () => {
 
 describe('formatDuration', () => {
   it.each([
-    [0, '—'],
-    [-5, '—'],
+    [0, '0s'],
+    [-5, '0s'],
     [45, '45s'],
     [125, '2m 5s'],
     [3_725, '1h 2m'],
