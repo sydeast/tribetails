@@ -134,11 +134,15 @@ describe('every seed placeholder fills with a real value, for every emitter (#24
   });
 
   it('the fixture table is exactly the emitter table: one fixture per (key, source)', () => {
-    const expected = Object.entries(NOTIFICATION_EMITTERS)
-      .filter(([key]) => seedByKey.has(key))
-      .flatMap(([key, ems]) => ems.map((e) => fixtureId(key, e.source)))
-      .filter((id) => !NOT_TEMPLATE_RENDERS[id])
-      .sort();
+    // Two triggers can share one source: every notice `sendHouseholdNotice` sends does (#2919).
+    const expected = [
+      ...new Set(
+        Object.entries(NOTIFICATION_EMITTERS)
+          .filter(([key]) => seedByKey.has(key))
+          .flatMap(([key, ems]) => ems.map((e) => fixtureId(key, e.source)))
+          .filter((id) => !NOT_TEMPLATE_RENDERS[id]),
+      ),
+    ].sort();
     const actual = [...new Set(EMITTER_FIXTURES.map((f: EmitterFixture) => fixtureId(f.key, f.source)))].sort();
     expect(actual).toEqual(expected);
   });

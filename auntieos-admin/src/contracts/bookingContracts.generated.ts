@@ -391,6 +391,7 @@ export interface ManageBookingSeriesResult {
   sessionsCreated: number;
   failedVisits: number;
   householdNotified: boolean;
+  notice?: HouseholdNoticeDto;
   newlyConfirmed: number;
 }
 
@@ -547,6 +548,7 @@ export interface ResolveBookingRescheduleRequestResult {
   decision: 'accept' | 'decline';
   startTimeMs: number | null;
   sessionUpdated: boolean;
+  notice?: HouseholdNoticeDto;
 }
 
 // ---------- listRescheduleRequests ----------
@@ -588,6 +590,7 @@ export interface ResolveBookingCancellationRequestResult {
   status: string | null;
   sessionUpdated: boolean;
   rescheduleRequestClosed: boolean;
+  notice?: HouseholdNoticeDto;
 }
 
 // ---------- listCancelRequests ----------
