@@ -417,6 +417,37 @@ describe('deleteGeneratedDraft', () => {
     });
   });
 
+  it.each([
+    ['email', 'Deleted an email draft'],
+    ['sms', 'Deleted a text draft'],
+    ['push', 'Deleted a push draft'],
+    ['social_post', 'Deleted a social post draft'],
+    ['blog_post', 'Deleted a blog post draft'],
+    ['general', 'Deleted a general message draft'],
+    ['something_new', 'Deleted a message draft'],
+  ])('#2921: deleting a %s draft is not logged as a KinTale', async (type, description) => {
+    for (const draft of [{ ...GENERATE_JS_DRAFT, communication_type: type }, { ...MIGRATED_DRAFT, communicationType: type }]) {
+      auditMock.mockClear();
+      db({ 'generated_drafts/d1': draft });
+      await deleteGeneratedDraftHandler(admin({ draftId: 'd1' }));
+      expect(auditMock.mock.calls).toHaveLength(1);
+      expect(auditMock.mock.calls[0]![0]).toMatchObject({ event: 'MESSAGE_DRAFT_DELETED', description, targetUid: 'd1' });
+    }
+  });
+  it('#2921: a KinTale, and a draft with no type, still read as a KinTale draft', async () => {
+    const { communicationType: _type, ...untyped } = MIGRATED_DRAFT;
+    for (const draft of [{ ...GENERATE_JS_DRAFT }, untyped, { ...untyped, communicationType: '' }]) {
+      auditMock.mockClear();
+      db({ 'generated_drafts/d1': draft });
+      await deleteGeneratedDraftHandler(admin({ draftId: 'd1' }));
+      expect(auditMock.mock.calls[0]![0]).toMatchObject({ event: 'KINTALE_DRAFT_DELETED', description: 'Deleted a KinTale draft' });
+    }
+  });
+  it('#2921: two spellings that disagree name no kind', async () => {
+    db({ 'generated_drafts/d1': { ...GENERATE_JS_DRAFT, communication_type: 'email', communicationType: 'visit_report' } });
+    await deleteGeneratedDraftHandler(admin({ draftId: 'd1' }));
+    expect(auditMock.mock.calls[0]![0]).toMatchObject({ event: 'MESSAGE_DRAFT_DELETED', description: 'Deleted a message draft' });
+  });
   it('keeps a draft that has already been sent as a KinTale', async () => {
     const { ctx } = db({ 'generated_drafts/d1': { ...MIGRATED_DRAFT, publishedReportId: 'r9' } });
     await expect(deleteGeneratedDraftHandler(admin({ draftId: 'd1' }))).rejects.toMatchObject({

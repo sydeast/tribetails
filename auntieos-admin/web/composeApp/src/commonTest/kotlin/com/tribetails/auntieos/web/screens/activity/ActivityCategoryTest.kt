@@ -41,6 +41,9 @@ class ActivityCategoryTest {
             "UPDATE_KIN_TAGS", "SECONDARY_KINFOLK_SAVED", "SECONDARY_KINFOLK_REMOVED", "HOUSEHOLD_DATA_SAVED",
             "TEMPLATE_CREATED", "TEMPLATE_SAVED", "TEMPLATE_DELETED", "TEMPLATE_ASSIGNED", "TEMPLATE_UNASSIGNED", "TEMPLATE_CONVERTED",
         )
+        // #2921: an email, text or push draft deleted is a message, not a KinTale.
+        check(ActivityCategory.Notifications, "MESSAGE_DRAFT_DELETED")
+        check(ActivityCategory.KinTales, "KINTALE_DRAFT_DELETED")
         check(ActivityCategory.KinTales, "CONTENT_KINTALE_SENT", "KINTALE_TEMPLATE_CREATED", "KINTALE_TEMPLATE_SAVED", "KINTALE_TEMPLATE_DELETED")
         check(
             ActivityCategory.Bookings,

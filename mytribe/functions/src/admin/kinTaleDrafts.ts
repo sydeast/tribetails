@@ -6,7 +6,7 @@ import { logEvent } from '../lib/logger';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { wrapCallable } from '../lib/wrapCallable';
 import { isOwner, isOwnerClaim, staffBypass } from '../lib/staffGate';
-import { draftMadeBy, draftWentOut, isKinTaleDraft, messageDraftStanding } from '../lib/generatedDraftType';
+import { draftKind, draftMadeBy, draftWentOut, isKinTaleDraft, messageDraftStanding } from '../lib/generatedDraftType';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
@@ -251,7 +251,7 @@ export async function deleteGeneratedDraftHandler(
   const { draftId } = parsed.data;
   const draftRef = db().collection('generated_drafts').doc(draftId);
 
-  const kinfolkId = await db().runTransaction(async (tx) => {
+  const { kinfolkId, kind } = await db().runTransaction(async (tx) => {
     const snap = await tx.get(draftRef);
     if (!snap.exists) {
       throw new HttpsError('not-found', 'This draft no longer exists. It may already have been deleted.');
@@ -290,24 +290,26 @@ export async function deleteGeneratedDraftHandler(
       });
     }
     tx.delete(draftRef);
-    return either(draft['kinfolk_id'], draft['kinfolkId']);
+    return { kinfolkId: either(draft['kinfolk_id'], draft['kinfolkId']), kind: draftKind(draft) };
   });
 
   await writeAuditEntry({
     status: 'SUCCESS',
-    event: AUDIT_EVENTS.KINTALE_DRAFT_DELETED,
+    // #2921: this deletes every kind of Communicate draft, and used to log all
+    // of them as a KinTale.
+    event: kind.kinTale ? AUDIT_EVENTS.KINTALE_DRAFT_DELETED : AUDIT_EVENTS.MESSAGE_DRAFT_DELETED,
     severity: 'warn',
     actorRole: 'AUNTIE',
     actorUid,
     targetUid: draftId,
     targetCollection: 'generated_drafts',
-    description: 'Deleted a KinTale draft',
-    payload: { draftId, kinfolkId: kinfolkId || null },
+    description: `Deleted ${kind.words}`,
+    payload: { draftId, kinfolkId: kinfolkId || null, communicationType: kind.type },
   });
   logEvent({
     severity: 'warn',
     function: 'deleteGeneratedDraft',
-    event: 'kintale.draft.deleted',
+    event: kind.kinTale ? 'kintale.draft.deleted' : 'message.draft.deleted',
     uid: actorUid,
     extra: { draftId },
   });
