@@ -217,6 +217,31 @@ describe('Gallery screen, media stream', () => {
     // role="img" fallback carrying the same caption as its name, never an
     // empty hole where the broken thumbnail used to be.
     expect(within(tile).getByRole('img', { name: 'Broken photo' })).toBeInTheDocument();
+    // #2905: and the tile says so, instead of leaving a bare glyph.
+    expect(within(tile).getByText('Cannot preview')).toBeInTheDocument();
+  });
+  it('#2905: a HEIC tile that cannot draw names its type', () => {
+    mediaAsync = {
+      status: 'ready',
+      data: [
+        media({
+          description: 'Gizmo',
+          originalFileName: 'IMG_4821.heic',
+          thumbnailUrl: '',
+          storageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/IMG_4821.heic',
+        }),
+      ],
+    };
+    render(<Gallery />);
+    const tile = tileFor('Gizmo');
+    fireEvent.error(within(tile).getByRole('img', { hidden: true }));
+    expect(within(tile).getByText('HEIC')).toBeInTheDocument();
+    expect(within(tile).getByText('Cannot preview')).toBeInTheDocument();
+  });
+  it('#2905: a tile with no file behind it says so', () => {
+    mediaAsync = { status: 'ready', data: [media({ description: 'Gizmo', thumbnailUrl: '', storageUrl: '' })] };
+    render(<Gallery />);
+    expect(within(tileFor('Gizmo')).getByText('No file')).toBeInTheDocument();
   });
 });
 

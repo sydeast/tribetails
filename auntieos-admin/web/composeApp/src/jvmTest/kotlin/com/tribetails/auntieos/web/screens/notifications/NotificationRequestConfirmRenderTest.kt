@@ -165,4 +165,35 @@ class NotificationRequestConfirmRenderTest {
         assertEquals("kf1" to "b_booked", opened)
         assertEquals(null, target)
     }
+
+    // #2910: the account the walk used had no notices at all while requests waited.
+    @Test
+    fun withNoNoticesTheWaitingRequestIsStillListedAndAnswered() = runDesktopComposeUiTest {
+        seed()
+        JvmFirestoreFixtures.callableResponses = mapOf(
+            "manageBookingSeries" to """{"ok":true,"action":"APPROVE","batchId":"req_new","affectedVisits":1,"failedVisits":0}""",
+            "listBusinessAdmins" to """{"members":[{"uid":"staff-9","displayName":"Auntie Nora"}],"source":"roster"}""",
+        )
+        setContent {
+            AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient(), ownUid = "staff-1") }
+        }
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Office notices go to Auntie Nora, not to this account.", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        onAllNodesWithText("Needs a decision", ignoreCase = true)[0].performClick()
+        waitForIdle()
+        onNodeWithText("The Wrens", useUnmergedTree = true).assertExists()
+        onNodeWithText("Nothing is waiting on a decision.", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Approve", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithText("Book this request for The Wrens", useUnmergedTree = true).assertExists()
+        onNodeWithText("Book it", useUnmergedTree = true).performClick()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Request approved.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, JvmFirestoreFixtures.callablePayloads.count { it.first == "manageBookingSeries" })
+        // Answered here, so it leaves the list at once.
+        onNodeWithText("Nothing is waiting on a decision.", useUnmergedTree = true).assertExists()
+    }
 }

@@ -202,6 +202,9 @@ describe('sendKinTale', () => {
     await sendKinTale({ reportId: 'r1', sessionId: 's1' });
     expect(call).toHaveBeenCalledTimes(1);
     expect(call).toHaveBeenCalledWith('sendKinTaleReport', { reportId: 'r1', sentVia: 'pending' });
+    // #2932: the voices go only when the caller names them.
+    await sendKinTale({ reportId: 'r1', sessionId: 's1', trainsVoices: ['laina'] });
+    expect(call).toHaveBeenLastCalledWith('sendKinTaleReport', { reportId: 'r1', sentVia: 'pending', trainsVoices: ['laina'] });
     // The client no longer writes the flip, or the visit's totals, itself.
     expect(writeBatch).not.toHaveBeenCalled();
     expect(setDoc).not.toHaveBeenCalled();

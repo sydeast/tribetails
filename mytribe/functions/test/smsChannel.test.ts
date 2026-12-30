@@ -50,6 +50,44 @@ function def(overrides: Partial<NotificationDef> = {}): NotificationDef {
 }
 
 describe('sendSmsChannel', () => {
+  describe('#2910 the number an office text goes to', () => {
+    const run = async (docs: Record<string, Record<string, unknown>>, stream?: 'business' | 'staff' | 'kinfolk') => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text: 'New request' }, ...docs } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.messagesCreate.mockResolvedValue({ sid: 'SM_1' });
+      return sendSmsChannel({ def: def(), recipientUid: 'u1', data: {}, ...(stream ? { stream } : {}) });
+    };
+
+    it.each(['business', 'staff'] as const)('a %s copy reads the Account page number and sends it as E.164', async (stream) => {
+      const res = await run({ 'users/u1': { phone: '(202) 555-0123' } }, stream);
+      expect(res.providerMessageId).toBe('SM_1');
+      expect(mocks.messagesCreate.mock.calls[0]![0]).toMatchObject({ to: '+12025550123' });
+    });
+
+    it('nothing on the Account page is still "no number"', async () => {
+      await expect(run({ 'users/u1': { phone: '  ' } }, 'business')).resolves.toEqual({
+        skipped: true,
+        skipReason: 'recipient_no_phone',
+      });
+      expect(mocks.messagesCreate).not.toHaveBeenCalled();
+    });
+
+    it('text that is not a phone number is a skip of its own, never handed to Twilio', async () => {
+      await expect(run({ 'users/u1': { phone: 'ask me' } }, 'business')).resolves.toEqual({
+        skipped: true,
+        skipReason: 'recipient_phone_invalid',
+      });
+      expect(mocks.messagesCreate).not.toHaveBeenCalled();
+    });
+
+    it("a household's copy never reads the staff Account page", async () => {
+      await expect(run({ 'users/u1': { phone: '(202) 555-0123' } }, 'kinfolk')).resolves.toEqual({
+        skipped: true,
+        skipReason: 'recipient_no_phone',
+      });
+    });
+  });
+
   it('renders + sends via Twilio with rendered body + provider sid', async () => {
     const ctx = buildDbMock({
       docs: {

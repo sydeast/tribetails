@@ -92,11 +92,11 @@ class NotificationWaitingRequestTest {
     }
 
     @Test
-    fun needsADecisionCountsOnlyRequestsTheQueueHolds() {
+    fun needsADecisionListsOnlyRequestsTheQueueHolds() {
         // The walk: 19 on the tile, 5 waiting on Bookings.
         val rows = listOf(row("a", "req_new"), row("b", "req_august"), row("c", "req_july"), row("d", "v9"))
-        assertEquals(1, needsDecisionCount(rows, queue))
-        assertEquals(0, needsDecisionCount(rows, emptySet()))
+        assertEquals(listOf("a"), notificationsForFilter(rows, NOTIF_DECISION_FILTER, queue).map { it._id })
+        assertEquals(emptyList(), notificationsForFilter(rows, NOTIF_DECISION_FILTER, emptySet()))
     }
 
     @Test

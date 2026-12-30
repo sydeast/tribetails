@@ -8,6 +8,7 @@ import type { BusinessAdminRoster } from '../api/businessAdmins';
 import { alwaysEnabledFor, lockedOnFor } from './notificationGateEdit';
 import { displayTitle } from './myNotificationsFormat';
 import { humanizeKey } from './notificationsFeed';
+import { memberReachWords } from './staffReach';
 
 /**
  * Turns a catalog row into the sentences the notification gate shows (#396).
@@ -217,6 +218,8 @@ export function businessAdminLines(roster: BusinessAdminRoster): string[] {
     const parts: string[] = [];
     if (!member.hasStaffRecord) parts.push('no staff record yet');
     if (member.defaultAssignee) parts.push('unassigned visits default to them');
+    // #2910: a channel this person cannot be reached on, said beside the name.
+    parts.push(...memberReachWords(member.reach));
     return parts.length > 0 ? `${name} (${parts.join('; ')})` : name;
   });
 }
@@ -362,6 +365,9 @@ export interface DeliveryPhrase {
 const SKIP_REASON_WORDS: Readonly<Record<string, string>> = {
   recipient_no_email: 'the recipient has no email address on file',
   recipient_no_phone: 'the recipient has no phone number on file',
+  recipient_phone_invalid: 'the phone number on file is not a valid number',
+  recipient_no_push_device: 'the recipient has no device set up for push notifications',
+  recipient_push_expired: 'the device it was set up on stopped accepting them, so its registration was removed',
   recipient_hard_bounced: 'an earlier email to this address bounced, so it is not mailed again',
   template_missing: 'there is no text message template for it',
   template_text_empty: 'its text message template is empty',
@@ -381,9 +387,34 @@ export function deliveryRecipient(row: { recipientName: string | null; recipient
   if (name !== '' && !name.includes('@')) return name;
   return row.recipientUid.trim() !== '' ? 'someone with no name on file' : 'an unknown recipient';
 }
+
+/** #2910: a refused push in words. The provider's own text for a send with no reason on it. */
+const FAIL_REASON_WORDS: Readonly<Record<string, string>> = {
+  push_credentials_refused: 'Google did not accept our push notification setup.',
+  push_service_unavailable: "Google's push notification service was not available.",
+  push_refused: 'Google refused the push notification.',
+};
+
+function failWords(failReason: string | null, errorMessage: string | null): string {
+  const known = failReason === null ? undefined : FAIL_REASON_WORDS[failReason];
+  if (known !== undefined) return known;
+  // Pushes recorded before #2910 had one wording for "no device", with the
+  // account's id in it. Nothing of it is for the screen.
+  if (errorMessage !== null && /no registered fcm tokens/.test(errorMessage)) {
+    return 'The recipient had no device set up for push notifications.';
+  }
+  return errorMessage ? `The send failed: ${errorMessage}` : 'The send failed, with no message recorded.';
+}
+
 /** The email channel's skip reason when `businessEmail` is blank (#1564). */
 export const BUSINESS_EMAIL_UNSET = 'business_email_unset';
-export function deliveryPhrase(status: string, skipReason: string | null, errorMessage: string | null): DeliveryPhrase {
+
+export function deliveryPhrase(
+  status: string,
+  skipReason: string | null,
+  errorMessage: string | null,
+  failReason: string | null = null,
+): DeliveryPhrase {
   switch (status) {
     case 'sent':
       return {
@@ -404,7 +435,7 @@ export function deliveryPhrase(status: string, skipReason: string | null, errorM
     case 'failed':
       return {
         label: 'Failed',
-        detail: errorMessage ? `The send failed: ${errorMessage}` : 'The send failed, with no message recorded.',
+        detail: failWords(failReason, errorMessage),
         tone: 'bad',
       };
     case 'pending':

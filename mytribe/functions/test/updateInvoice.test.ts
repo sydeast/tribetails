@@ -509,6 +509,19 @@ describe('#1609 updateInvoice and the invoice number', () => {
     ).rejects.toMatchObject({ code: 'already-exists' });
     expect(invoiceWrite(ctx)).toBeUndefined();
   });
+  it('#2917 stores a number typed with its "#" without it, and refuses a "#" alone', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { invoiceNumber: ' #1026 ' } }));
+    expect(invoiceWrite(ctx)!.data.invoiceNumber).toBe('1026');
+
+    const blank = seed();
+    mocks.dbFn.mockReturnValue(blank.db);
+    await expect(
+      updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { invoiceNumber: '#' } })),
+    ).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(invoiceWrite(blank)).toBeUndefined();
+  });
   it('lets an invoice keep its own number when another field changes', async () => {
     const ctx = buildDbMock({
       docs: { 'invoices/inv1': OPEN_INVOICE },

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -68,6 +69,13 @@ import com.tribetails.auntieos.web.ui.components.DenPanel
 import com.tribetails.auntieos.web.ui.components.DenScreenHeading
 import com.tribetails.auntieos.web.ui.components.EmptyHint
 import com.tribetails.auntieos.web.ui.components.GhostButton
+import com.tribetails.auntieos.web.ui.components.PrimaryButton
+import com.tribetails.auntieos.web.data.NO_NOTIFICATIONS
+import com.tribetails.auntieos.web.data.readOfficeNoticeLine
+import com.tribetails.auntieos.web.screens.booking.BookingSeries
+import com.tribetails.auntieos.web.screens.booking.householdLabel
+import com.tribetails.auntieos.web.screens.booking.subject
+import com.tribetails.auntieos.web.screens.booking.visitLines
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.StatCard
@@ -123,7 +131,11 @@ fun NotificationsScreen(
     // #1927: a "New message from a kinfolk" row opens that household's conversation.
     onOpenConversation: (kinfolkId: String) -> Unit = {},
     client: FirestoreClient = remember { FirestoreClient() },
+    // #2910: the signed-in account, to say when office notices do not come to it. Blank asks nothing.
+    ownUid: String = "",
 ) {
+    var officeLine by remember(ownUid) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ownUid) { if (ownUid.isNotBlank()) officeLine = readOfficeNoticeLine(ownUid) }
     val openEntry: (NotificationEntry) -> Unit = { entry ->
         when (val r = notificationOpenRoute(entry)) {
             is NotificationOpenRoute.UnappliedPayment -> onOpenUnappliedPayment(r.kinfolkId, r.paymentId)
@@ -271,7 +283,11 @@ fun NotificationsScreen(
                 val unreadCount = all.count { !it.isRead }
                 // #1592 / R5: the strip counts the operator's work, not the
                 // sender's. "Dispatched" was delivery-pipeline health.
-                val decisionCount = needsDecisionCount(all, pending)
+                // #2910: counted from the queue of waiting requests, not from the
+                // notices about them: an account office notices do not go to read
+                // 0 with requests waiting.
+                val decisionCount = pending?.size
+                val unannounced = requestsWithoutNotice(all, waitingSeries, pending)
 
                 Heading(unreadCount = unreadCount)
                 Spacer(Modifier.height(20.dp))
@@ -303,9 +319,9 @@ fun NotificationsScreen(
                     )
                     StatCard(
                         label = "Needs a decision",
-                        value = decisionCount.toString(),
+                        value = decisionCount?.toString() ?: "…",
                         trend = "approve or deny",
-                        tone = if (decisionCount > 0) AuntieStatusTone.Warning else AuntieStatusTone.Neutral,
+                        tone = if ((decisionCount ?: 0) > 0) AuntieStatusTone.Warning else AuntieStatusTone.Neutral,
                         modifier = Modifier.weight(1f),
                         // #1945: the tile opens the rows it counts, through the chip of the same name.
                         onClick = {
@@ -366,8 +382,9 @@ fun NotificationsScreen(
                 }
 
                 DenPanel(title = "Recent notifications") {
-                    if (all.isEmpty()) {
-                        EmptyHint("No notifications yet.")
+                    officeLine?.let { EmptyHint(it) }
+                    if (all.isEmpty() && unannounced.isEmpty() && activeFilter != NOTIF_DECISION_FILTER) {
+                        if (officeLine == null) EmptyHint(NO_NOTIFICATIONS)
                     } else {
                         // Filter chips reflect categories actually present in the
                         // feed, never an invented taxonomy. "All" + each category.
@@ -387,11 +404,28 @@ fun NotificationsScreen(
                         Spacer(Modifier.height(16.dp))
 
                         val visible = notificationsForFilter(all, activeFilter, pending)
+                        val showUnannounced = activeFilter == NOTIF_DECISION_FILTER && unannounced.isNotEmpty()
+                        if (showUnannounced) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                DaySeparator("Waiting requests")
+                                unannounced.forEach { series ->
+                                    WaitingRequestRow(
+                                        series = series,
+                                        zone = zone,
+                                        onApprove = { onBookingAction(requestAsEntry(series), "APPROVE") },
+                                        onDeny = { onBookingAction(requestAsEntry(series), "REJECT") },
+                                        onOpen = { onOpenVisitRequest(series.kinfolkId, series.batchId) },
+                                    )
+                                }
+                            }
+                        }
 
                         if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pending == null) {
                             EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
                         } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
-                            EmptyHint("Nothing is waiting on a decision.")
+                            if (!showUnannounced) EmptyHint("Nothing is waiting on a decision.")
+                        } else if (all.isEmpty()) {
+                            if (officeLine == null) EmptyHint(NO_NOTIFICATIONS)
                         } else if (visible.isEmpty()) {
                             EmptyHint("Nothing in this filter. No notifications match the selected category.")
                         } else {
@@ -609,6 +643,46 @@ private fun DaySeparator(label: String) {
         color = c.textDim.copy(alpha = 0.7f),
         modifier = Modifier.padding(start = 2.dp, top = 6.dp, bottom = 2.dp),
     )
+}
+
+/** #2910: a waiting request with no notice on this list, with the same Approve and Deny a request notice carries. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WaitingRequestRow(
+    series: BookingSeries,
+    zone: kotlinx.datetime.TimeZone,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val c = AuntieTheme.colors
+    val typo = AuntieTheme.typography
+    val lines = series.visitLines(zone)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.surface2)
+            .border(AuntieTheme.dims.borderHairline, SolidColor(c.accent.copy(alpha = 0.4f)), RoundedCornerShape(16.dp))
+            .padding(15.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(series.householdLabel(), style = typo.labelMedium.copy(fontWeight = FontWeight.Bold), color = c.accent)
+        Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = typo.titleMedium, color = c.textPrimary)
+        if (lines.isNotEmpty()) {
+            Text(
+                if (lines.size == 1) lines.first() else "${lines.first()} to ${lines.last()}",
+                style = typo.bodySmall,
+                color = c.textDim,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2)) {
+            PrimaryButton(label = "Approve", onClick = onApprove)
+            GhostButton(label = "Deny", onClick = onDeny)
+            GhostButton(label = "Open", onClick = onOpen)
+        }
+    }
 }
 
 /**

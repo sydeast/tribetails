@@ -55,6 +55,37 @@ describe('signOutAllDevicesHandler', () => {
     expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ actorRole: 'PRIMARY', payload: {} }));
   });
 
+  it.each([
+    ['web', 'MyTribe website'],
+    ['android', 'MyTribe Android app'],
+    ['desktop', 'MyTribe desktop app'],
+  ])('#2909: the log says the sign-out came from %s', async (source, words) => {
+    const { signOutAllDevicesHandler } = await import('../src/auth/signOutAllDevices');
+    await signOutAllDevicesHandler({ auth: { uid: 'op1', token: { admin: true } }, data: { source } } as any);
+    expect(auditMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: `Signed out on every device, from the ${words}.`,
+        payload: { admin: true, staffRole: null, signedOutFrom: words },
+      }),
+    );
+  });
+
+  it.each([[undefined], [null], [{}], [{ source: 'toaster' }], [{ source: 'constructor' }], [{ source: 7 }]])(
+    '#2909: an unknown or missing source (%j) still signs out, and the log says it is not known',
+    async (data) => {
+      const { signOutAllDevicesHandler } = await import('../src/auth/signOutAllDevices');
+      const r = await signOutAllDevicesHandler({ auth: { uid: 'kin1', token: {} }, data } as any);
+      expect(r.ok).toBe(true);
+      expect(revokeMock).toHaveBeenCalledWith('kin1');
+      expect(auditMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: 'Signed out on every device. Which app it was done from was not recorded.',
+          payload: {},
+        }),
+      );
+    },
+  );
+
   // #557: the instance that performs the revoke has this uid cached as "not
   // revoked" from its own inbound check. Without the eviction it would keep
   // serving that answer for the rest of the TTL — the one instance that

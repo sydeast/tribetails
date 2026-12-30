@@ -7,6 +7,10 @@
 .portal-invite__note {
   position: absolute;
   top: calc(100% + 2px);
+  /* Held inside the button's own width. Anchored to its right edge and nowrap,
+     the note ran off the left of the screen when the row wrapped at phone
+     width, where a page that cannot scroll left reads it as clipped. */
+  left: 0;
   right: 0;
-  white-space: nowrap;
+  white-space: normal;
 }

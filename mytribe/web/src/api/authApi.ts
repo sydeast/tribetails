@@ -24,14 +24,16 @@ import { call } from '../lib/fns';
  * `revokeRefreshTokens` is uid-scoped. Signing out on the laptop therefore ends
  * the phone's session too. For a kinfolk portal that is the safer default (the
  * shared-device case is the one sign-out exists for), but it is a real
- * behaviour, not an implementation detail.
+ * behaviour, not an implementation detail. So the kinfolk is told before it
+ * happens (#2909, lib/signOutConfirm.ts), and `source` lets the Activity Log
+ * say which app it was done from.
  *
  * BEST EFFORT, ALWAYS. The caller must never let this block the local
  * sign-out: a kinfolk on a borrowed laptop with no signal still has to be able
  * to get out of their account. See `lib/auth.ts`'s `signOut`.
  */
 export function signOutAllDevices(): Promise<{ ok: true }> {
-  return call<Record<string, never>, { ok: true }>('signOutAllDevices', {});
+  return call<{ source: 'web' }, { ok: true }>('signOutAllDevices', { source: 'web' });
 }
 
 /**

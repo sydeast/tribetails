@@ -1,5 +1,6 @@
 import { call } from '../lib/fns';
 import { arr, str } from '../lib/coerce';
+import { decodeStaffReach, type StaffReach } from '../lib/staffReach';
 
 /**
  * WHO "every business admin" is, by name (issue #450).
@@ -34,6 +35,8 @@ export interface BusinessAdminMember {
   hasStaffRecord: boolean;
   /** True when unassigned visits default to this person. */
   defaultAssignee: boolean;
+  /** #2910: whether a text or a push can reach them. Null when unknown. */
+  reach: StaffReach | null;
 }
 
 /** Which arm of the server's recipient order answered. */
@@ -60,6 +63,7 @@ interface RawMember {
   email?: string | null;
   hasStaffRecord?: boolean;
   defaultAssignee?: boolean;
+  reach?: unknown;
 }
 
 interface RawRoster {
@@ -87,6 +91,7 @@ function decodeMember(raw: RawMember): BusinessAdminMember {
     // rather than claiming a name it was never given.
     hasStaffRecord: raw.hasStaffRecord === true,
     defaultAssignee: raw.defaultAssignee === true,
+    reach: decodeStaffReach(raw.reach),
   };
 }
 

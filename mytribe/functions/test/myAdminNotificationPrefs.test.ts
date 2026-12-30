@@ -54,6 +54,50 @@ describe('getMyAdminNotificationPrefsHandler', () => {
   });
 });
 
+describe('#2910 getMyAdminNotificationPrefs says what can reach the caller', () => {
+  const read = async (over: Parameters<typeof buildDbMock>[0]) => {
+    mocks.dbFn.mockReturnValue(buildDbMock(over).db);
+    const { getMyAdminNotificationPrefsHandler } = await import('../src/admin/myAdminNotificationPrefs');
+    return getMyAdminNotificationPrefsHandler({ data: {}, auth: { uid: 'admin1' } } as any);
+  };
+
+  it('no number and no device', async () => {
+    expect((await read({ docs: { 'staff/admin1': {} } })).reach).toEqual({ text: 'no_number', pushDevices: 0 });
+  });
+
+  it("the Account page's number and the caller's own devices only", async () => {
+    const res = await read({
+      docs: { 'staff/admin1': {}, 'users/admin1': { phone: '202-555-0123' } },
+      queryDocs: {
+        fcm_tokens: [
+          { id: 't1', data: { uid: 'admin1' } },
+          { id: 't2', data: { uid: 'someone-else' } },
+        ],
+      },
+    });
+    expect(res.reach).toEqual({ text: 'ready', pushDevices: 1 });
+    expect(JSON.stringify(res)).not.toContain('555');
+  });
+
+  it('a number that is not one', async () => {
+    expect((await read({ docs: { 'users/admin1': { phone: 'later' } } })).reach?.text).toBe('invalid_number');
+  });
+
+  it('an unreadable device list is unknown, never "missing", and the choices still load', async () => {
+    const { db } = buildDbMock({ docs: { 'staff/admin1': { notificationPrefs: { byKey: { a: { sms: true } } } } } });
+    const collection = db.collection.bind(db);
+    db.collection = ((name: string) => {
+      if (name === 'fcm_tokens') throw new Error('unavailable');
+      return collection(name);
+    }) as typeof db.collection;
+    mocks.dbFn.mockReturnValue(db);
+    const { getMyAdminNotificationPrefsHandler } = await import('../src/admin/myAdminNotificationPrefs');
+    const res = await getMyAdminNotificationPrefsHandler({ data: {}, auth: { uid: 'admin1' } } as any);
+    expect(res.reach).toBeNull();
+    expect(res.prefs.byKey?.['a']?.sms).toBe(true);
+  });
+});
+
 describe('saveMyAdminNotificationPrefsHandler', () => {
   it('rejects unauth', async () => {
     const { saveMyAdminNotificationPrefsHandler } = await import('../src/admin/myAdminNotificationPrefs');

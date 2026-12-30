@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.media
 
+import com.tribetails.auntieos.web.data.viewableImageUrl
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -387,7 +388,7 @@ private fun MediaViewerDialog(
 ) {
     val c = AuntieTheme.colors
     val title = item.description.ifBlank { item.originalFileName }.ifBlank { "Media" }
-    val url = item.storageUrl.ifBlank { item.thumbnailUrl }
+    val url = viewableImageUrl(item.storageUrl.ifBlank { item.thumbnailUrl })
     val isImageOrVideo = url.isNotBlank() &&
         (item.fileType.equals("IMAGE", ignoreCase = true) ||
             item.fileType.equals("VIDEO", ignoreCase = true))
@@ -488,7 +489,7 @@ private class FirestoreClientMediaDataSource(
         client.setMediaProfilePhoto(mediaFileId, entityType, entityId)
     override fun reportForSessionStream(sessionId: String) = client.reportForSessionStream(sessionId)
     override suspend fun saveReport(loaded: KinCareReport, edited: KinCareReport) = client.saveReport(loaded, edited)
-    override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession) = client.sendReport(report, session)
+    override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession, trainsVoices: List<String>?) = client.sendReport(report, session, trainsVoices)
     override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override fun trainingDocsStream() = client.trainingDocsStream()
     override fun bookingNotesStream(kinfolkId: String, bookingId: String) =
@@ -501,6 +502,6 @@ private class FirestoreClientMediaDataSource(
         client.addBookingNote(kinfolkId, bookingId, body, internal = true)
     override fun kinTaleCommentsStream(taleId: String, kinfolkId: String) =
         client.kinTaleCommentsStream(taleId, kinfolkId)
-    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?) =
-        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId)
+    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?) =
+        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId, trainsVoices)
 }

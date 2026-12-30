@@ -875,10 +875,12 @@ class FirestoreClient {
         }
     }
 
-    suspend fun replyToConversation(kinfolkId: String, body: String): WriteResult<String> {
+    /** [trainsVoices] (#2932): the writing voices this reply teaches; null leaves it to the server (Auntie). */
+    suspend fun replyToConversation(kinfolkId: String, body: String, trainsVoices: List<String>? = null): WriteResult<String> {
         val payload = buildJsonObject {
             put("kinfolkId", JsonPrimitive(kinfolkId))
             put("body", JsonPrimitive(body))
+            if (trainsVoices != null) put("trainsVoices", JsonArray(trainsVoices.map { JsonPrimitive(it) }))
         }
         return when (val r = platformInvokeCallable("replyToConversation", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
@@ -1212,6 +1214,8 @@ class FirestoreClient {
         sessionId: String,
         sentVia: String,
         deliveryReceiptId: String,
+        /** #2932: the writing voices this KinTale teaches; null leaves it to the server (Auntie). */
+        trainsVoices: List<String>? = null,
     ): WriteResult<Unit> {
         if (reportId.isBlank()) return WriteResult.Err("Couldn't send: this KinTale has not been saved.")
         if (sessionId.isBlank()) return WriteResult.Err("Couldn't send: this KinTale is not linked to a visit.")
@@ -1219,6 +1223,7 @@ class FirestoreClient {
             put("reportId", reportId)
             put("sentVia", sentVia)
             put("deliveryReceiptId", deliveryReceiptId)
+            if (trainsVoices != null) put("trainsVoices", JsonArray(trainsVoices.map { JsonPrimitive(it) }))
         }
         return when (
             val r = platformInvokeCallable("sendKinTaleReport", callableJson.encodeToString(JsonObject.serializer(), payload))
@@ -1342,6 +1347,7 @@ class FirestoreClient {
     suspend fun sendReport(
         report: KinCareReport,
         session: KinCareSession,
+        trainsVoices: List<String>? = null,
     ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> {
         require(report._id.isNotBlank()) { "sendReport requires a saved report (non-blank id)" }
         val familyId = session.kinfolkId
@@ -1396,6 +1402,7 @@ class FirestoreClient {
                 sessionId = session._id,
                 sentVia = "catalog",
                 deliveryReceiptId = dispatchId,
+                trainsVoices = trainsVoices,
             )
         ) {
             is WriteResult.Ok -> WriteResult.Ok(notice)
@@ -3236,8 +3243,13 @@ class FirestoreClient {
      * authorRole='admin', requires kinfolkId, validates body (non-blank, <=2000), and
      * checks parentCommentId existence when set (1-level reply).
      */
-    suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?): WriteResult<String> =
-        platformAddKinTaleComment(taleId, kinfolkId, body, parentCommentId)
+    suspend fun addKinTaleComment(
+        taleId: String,
+        kinfolkId: String,
+        body: String,
+        parentCommentId: String?,
+        trainsVoices: List<String>? = null,
+    ): WriteResult<String> = platformAddKinTaleComment(taleId, kinfolkId, body, parentCommentId, trainsVoices)
 
     /**
      * Mints a read-only public share link for a SENT KinTale via the deployed
@@ -3684,7 +3696,7 @@ internal expect suspend fun platformAddBookingNote(kinfolkId: String, bookingId:
 // KinTale comment thread. kinfolkId is required by the jvm getKinTaleComments callable read;
 // web/android direct-read ignore it (admin snapshot listener on the comments subcollection).
 internal expect fun platformKinTaleCommentsStream(taleId: String, kinfolkId: String): Flow<FirestoreResult<List<KinTaleComment>>>
-internal expect suspend fun platformAddKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?): WriteResult<String>
+internal expect suspend fun platformAddKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?): WriteResult<String>
 
 /**
  * Generic v2 onCall Firebase Function invoker. `payloadJson` is the request body

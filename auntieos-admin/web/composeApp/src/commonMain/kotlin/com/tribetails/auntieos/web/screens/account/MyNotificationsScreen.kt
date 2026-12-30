@@ -34,6 +34,8 @@ import com.tribetails.auntieos.web.data.adminChannelForced
 import com.tribetails.auntieos.web.data.adminChannelReason
 import com.tribetails.auntieos.web.data.adminGateEnabledChannels
 import com.tribetails.auntieos.web.data.adminVisibleNotifications
+import com.tribetails.auntieos.web.data.channelInUse
+import com.tribetails.auntieos.web.data.myReachNotices
 import com.tribetails.auntieos.web.data.displayTitle
 import com.tribetails.auntieos.web.data.sectionedNotifications
 import com.tribetails.auntieos.web.theme.AuntieTheme
@@ -170,6 +172,18 @@ fun MyNotificationsScreen(
                         )
                     }
                 } else {
+                    // #2910: a channel switched on here that cannot reach this person.
+                    val streams = listOf(STREAM_BUSINESS, STREAM_STAFF)
+                    myReachNotices(
+                        p.reach,
+                        sms = channelInUse(m, p, streams, "sms"),
+                        push = channelInUse(m, p, streams, "push"),
+                    ).forEach { notice ->
+                        AuntieBanner(tone = AuntieBannerTone.Warning) {
+                            Text(notice, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
                     if (ownerRows.isNotEmpty()) {
                         DenPanel(
                             title = "As the owner",

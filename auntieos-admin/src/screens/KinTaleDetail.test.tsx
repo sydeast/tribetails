@@ -501,12 +501,28 @@ describe('KinTaleDetail: comment thread', () => {
     await user.click(screen.getByRole('button', { name: /post comment/i }));
 
     await waitFor(() =>
-      expect(addKinTaleComment).toHaveBeenCalledWith({ taleId: 'tale1', body: 'Glad to hear it!' }),
+      expect(addKinTaleComment).toHaveBeenCalledWith({ taleId: 'tale1', body: 'Glad to hear it!', trainsVoices: ['auntie'] }),
     );
     expect(await screen.findByText(/comment posted/i)).toBeInTheDocument();
     await waitFor(() => expect(getKinTaleComments).toHaveBeenCalledTimes(2));
     // The textarea clears once the post succeeds.
     expect((screen.getByLabelText(/add a comment/i) as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('#2932: posts with the voice the owner picks, then starts the next comment on Auntie', async () => {
+    addKinTaleComment.mockResolvedValue('c2');
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.type(await screen.findByLabelText(/add a comment/i), 'Glad to hear it!');
+    await user.click(screen.getByRole('radio', { name: 'Both' }));
+    await user.click(screen.getByRole('button', { name: /post comment/i }));
+    await waitFor(() =>
+      expect(addKinTaleComment).toHaveBeenCalledWith({
+        taleId: 'tale1',
+        body: 'Glad to hear it!',
+        trainsVoices: ['auntie', 'laina'],
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked());
   });
 
   it('fails loud, naming the reason, when addKinTaleComment rejects, and does not clear the draft', async () => {
@@ -766,6 +782,7 @@ describe('KinTaleDetail: replying to one comment', () => {
         taleId: 'tale1',
         body: 'Any time.',
         parentCommentId: 'c1',
+        trainsVoices: ['auntie'],
       }),
     );
     expect(await screen.findByText(/reply posted/i)).toBeInTheDocument();
@@ -790,7 +807,7 @@ describe('KinTaleDetail: replying to one comment', () => {
     await user.type(await screen.findByLabelText(/add a comment/i), 'Glad to hear it!');
     await user.click(screen.getByRole('button', { name: /post comment/i }));
     await waitFor(() =>
-      expect(addKinTaleComment).toHaveBeenCalledWith({ taleId: 'tale1', body: 'Glad to hear it!' }),
+      expect(addKinTaleComment).toHaveBeenCalledWith({ taleId: 'tale1', body: 'Glad to hear it!', trainsVoices: ['auntie'] }),
     );
   });
 });

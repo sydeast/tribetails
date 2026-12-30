@@ -4,6 +4,8 @@ import { KINFOLK_QUERY, KIN_QUERY, kinfolkDisplayName, type Kinfolk, type Kin } 
 import {
   mediaKindOf,
   mediaKindHasPreview,
+  mediaFileTypeLabel,
+  previewProblem,
   mediaPreviewUrl,
   mediaCaption,
   mediaMetaLine,
@@ -725,6 +727,13 @@ function householdText(kinfolkId: string, householdName: string): string {
 function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: GalleryTileProps) {
   const kind = mediaKindOf(str(media.fileType));
   const previewUrl = mediaPreviewUrl(media);
+  // #2905: a tile whose picture failed to draw says what the file is and that
+  // it cannot be previewed, instead of leaving a bare broken-image glyph.
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
+  const previewFailed = previewUrl !== undefined && failedPreview === previewUrl;
+  const noFile = mediaKindHasPreview(kind) && previewUrl === undefined;
+  const problem = previewProblem(media, previewFailed, 'unknown');
+  const cannotPreview = mediaKindHasPreview(kind) && (previewFailed || noFile);
   const caption = mediaCaption(media);
   const staffNames = useStaffNames();
   const meta = mediaMetaLine(str(media.uploadedAt), str(media.uploadedBy), staffNames);
@@ -769,6 +778,7 @@ function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: Ga
               // kind with a stray thumbnailUrl set would still not get an image
               // preview, matching the wasm's `canShowImage` gate exactly.
               imageUrl={mediaKindHasPreview(kind) ? previewUrl : undefined}
+              onImageError={setFailedPreview}
               glyph={<TypeGlyph kind={kind} />}
               gradientSeed={media._id !== '' ? media._id : accessibleLabel}
               shape="rounded"
@@ -776,6 +786,12 @@ function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: Ga
               size={TILE_GLYPH_SCALE}
               className="gallery__tile-avatar"
             />
+          )}
+          {cannotPreview && (
+            <span className="gallery__tile-cannot" data-problem={problem.kind}>
+              {mediaFileTypeLabel(media) !== '' && <span className="gallery__tile-cannot-type">{mediaFileTypeLabel(media)}</span>}
+              <span className="gallery__tile-cannot-text">{noFile ? 'No file' : 'Cannot preview'}</span>
+            </span>
           )}
           {kind === 'video' && (
             <span className="gallery__tile-play" aria-hidden="true">

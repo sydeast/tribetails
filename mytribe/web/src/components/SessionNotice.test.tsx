@@ -50,7 +50,7 @@ describe('SessionNotice', () => {
   beforeEach(() => {
     useSessionHealth.mockReset();
     signOut.mockReset();
-    useSignOut.mockReturnValue({ signOut, signingOut: false });
+    useSignOut.mockReturnValue({ signOut: vi.fn(), signOutNow: signOut, signingOut: false });
   });
 
   it('renders nothing at all while the session is healthy', () => {
@@ -77,7 +77,7 @@ describe('SessionNotice', () => {
 
   it('does not let a second tap start a second sign-out', () => {
     useSessionHealth.mockReturnValue({ status: 'expired' });
-    useSignOut.mockReturnValue({ signOut, signingOut: true });
+    useSignOut.mockReturnValue({ signOut: vi.fn(), signOutNow: signOut, signingOut: true });
     render(<SessionNotice />);
     expect(screen.getByRole('button', { name: 'Signing out…' })).toBeDisabled();
   });
@@ -88,7 +88,7 @@ describe('SessionNotice', () => {
 
     it('says so inside the notice and leaves the button usable for another try', async () => {
       useSessionHealth.mockReturnValue({ status: 'expired' });
-      useSignOut.mockReturnValue({ signOut, signingOut: false, error: FAILED });
+      useSignOut.mockReturnValue({ signOut: vi.fn(), signOutNow: signOut, signingOut: false, error: FAILED });
       render(<SessionNotice />);
       const notice = screen.getByRole('alert');
       expect(notice).toHaveTextContent('You are still signed in');
@@ -100,14 +100,14 @@ describe('SessionNotice', () => {
 
     it('is announced through the notice itself, not a second alert nested inside it', () => {
       useSessionHealth.mockReturnValue({ status: 'expired' });
-      useSignOut.mockReturnValue({ signOut, signingOut: false, error: FAILED });
+      useSignOut.mockReturnValue({ signOut: vi.fn(), signOutNow: signOut, signingOut: false, error: FAILED });
       render(<SessionNotice />);
       expect(screen.getAllByRole('alert')).toHaveLength(1);
     });
 
     it('says nothing about sign-out while there was no failure', () => {
       useSessionHealth.mockReturnValue({ status: 'expired' });
-      useSignOut.mockReturnValue({ signOut, signingOut: false, error: null });
+      useSignOut.mockReturnValue({ signOut: vi.fn(), signOutNow: signOut, signingOut: false, error: null });
       render(<SessionNotice />);
       expect(screen.getByRole('alert')).not.toHaveTextContent('still signed in');
     });

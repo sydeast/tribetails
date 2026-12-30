@@ -400,8 +400,9 @@ export async function repairInvoicePayments(
  * reviewAndSendDraftInvoice (admin): flips a DRAFT invoice to open and
  * dispatches the `invoice.new` notification to the household. Throws
  * `failed-precondition` if the invoice isn't currently a draft, or if it's
- * missing a total, household, or invoice number (fail loud on an incomplete
- * draft rather than sending it anyway), `not-found` if the id is wrong.
+ * missing a total or household (fail loud on an incomplete draft rather than
+ * sending it anyway), `not-found` if the id is wrong. A draft with no number is
+ * given the next one (#2917).
  *
  * #1511: answers whether the invoice reached the household in the app only
  * (see `SendOutcome`).

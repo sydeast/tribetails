@@ -207,14 +207,14 @@ class BookingViewModelExtTest {
             override suspend fun deleteMedia(mediaId: String, entityId: String) = _fake.deleteMedia(mediaId, entityId)
             override fun reportForSessionStream(sessionId: String) = _fake.reportForSessionStream(sessionId)
             override suspend fun saveReport(loaded: com.tribetails.auntieos.web.data.KinCareReport, edited: com.tribetails.auntieos.web.data.KinCareReport) = _fake.saveReport(loaded, edited)
-            override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession) = _fake.sendReport(report, session)
+            override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession, trainsVoices: List<String>?) = _fake.sendReport(report, session)
             override fun trainingDocsStream() = _fake.trainingDocsStream()
             override fun bookingNotesStream(kinfolkId: String, bookingId: String) = _fake.bookingNotesStream(kinfolkId, bookingId)
             override fun bookingInternalNotesStream(kinfolkId: String, bookingId: String) = _fake.bookingInternalNotesStream(kinfolkId, bookingId)
             override suspend fun addBookingNote(kinfolkId: String, bookingId: String, body: String) = _fake.addBookingNote(kinfolkId, bookingId, body)
             override suspend fun addInternalBookingNote(kinfolkId: String, bookingId: String, body: String) = _fake.addInternalBookingNote(kinfolkId, bookingId, body)
             override fun kinTaleCommentsStream(taleId: String, kinfolkId: String) = _fake.kinTaleCommentsStream(taleId, kinfolkId)
-            override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?) = _fake.addKinTaleComment(taleId, kinfolkId, body, parentCommentId)
+            override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?) = _fake.addKinTaleComment(taleId, kinfolkId, body, parentCommentId)
         }
         val vm = BookingViewModel(ds)
 

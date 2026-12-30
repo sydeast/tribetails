@@ -1,4 +1,5 @@
 import { call } from '../lib/fns';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * The KinTale DETAIL surface's callable client: comments, the love/react
@@ -105,14 +106,17 @@ export interface AddKinTaleCommentInput {
    * exists, so a stale id fails loud rather than silently orphaning a reply.
    */
   parentCommentId?: string;
+  /** #2932: the writing voices this comment teaches. Left out, Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 
 /** Posts one comment. Returns the new comment's id; the caller re-reads via `getKinTaleComments` for the authoritative row rather than fabricating one locally (this callable's own response carries no other field). */
 export async function addKinTaleComment(input: AddKinTaleCommentInput): Promise<string> {
-  const payload: { taleId: string; body: string; parentCommentId?: string } = {
+  const payload: { taleId: string; body: string; parentCommentId?: string; trainsVoices?: WritingVoice[] } = {
     taleId: input.taleId,
     body: input.body,
     ...(input.parentCommentId ? { parentCommentId: input.parentCommentId } : {}),
+    ...(input.trainsVoices ? { trainsVoices: input.trainsVoices } : {}),
   };
   const res = await call<typeof payload, { commentId: string }>('addKinTaleComment', payload);
   return res.commentId;

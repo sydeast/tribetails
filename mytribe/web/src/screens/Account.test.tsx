@@ -31,9 +31,15 @@ vi.mock('../components/PortalNav', () => ({
 // territory and no part of what this suite pins down; a spy in its place
 // proves the button IS wired to sign-out without exercising that network path.
 const signOutSpy = vi.fn();
+const accessState = { isOperator: false };
 const signOutState: { signingOut: boolean; error: string | null } = { signingOut: false, error: null };
 vi.mock('../lib/auth', () => ({
-  useSignOut: () => ({ signOut: signOutSpy, signingOut: signOutState.signingOut, error: signOutState.error }),
+  useSignOut: () => ({
+    signOut: vi.fn(),
+    signOutNow: signOutSpy,
+    signingOut: signOutState.signingOut,
+    error: signOutState.error,
+  }),
 }));
 
 // `to` is carried into href, because a test that cannot see a link's
@@ -45,6 +51,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('../lib/activeTribe', () => ({
   getActiveKinfolkId: () => 'kin-fam-1',
+  useAccessState: () => ({ isOperator: accessState.isOperator }),
 }));
 
 const signKinfolkAvatar = vi.fn();
@@ -386,7 +393,7 @@ describe('Account: kin list and Messages link are gone (#1465)', () => {
     expect(getByText('Secondary Kinfolk')).toBeTruthy();
     expect(getByText('Billing Details')).toBeTruthy();
     await userEvent.click(getByRole('button', { name: 'Sign out' }));
-    await findByText('Sign out of MyTribe?');
+    await findByText('Sign out everywhere?');
     expect(getByRole('button', { name: 'Yes, sign out' })).toBeTruthy();
     expect(signOutSpy).not.toHaveBeenCalled();
   });
@@ -561,8 +568,27 @@ describe('Account: Sign out (#1307, #1308, #1931, #1932)', () => {
   it('asks for confirmation before signing out', async () => {
     const { getByRole, findByText } = await renderAccount();
     await userEvent.click(getByRole('button', { name: 'Sign out' }));
-    await findByText('Sign out of MyTribe?');
+    await findByText('Sign out everywhere?');
     expect(signOutSpy).not.toHaveBeenCalled();
+  });
+
+  it('says every other device is signed out too, before it happens (#2909)', async () => {
+    const { getByRole, getByText, queryByText } = await renderAccount();
+    await userEvent.click(getByRole('button', { name: 'Sign out' }));
+    expect(getByText(/this device and on every other phone, tablet and computer/)).toBeTruthy();
+    expect(queryByText(/AuntieOS/)).toBeNull();
+    expect(signOutSpy).not.toHaveBeenCalled();
+  });
+
+  it('tells an operator that AuntieOS is signed out too (#2909)', async () => {
+    accessState.isOperator = true;
+    try {
+      const { getByRole, getByText } = await renderAccount();
+      await userEvent.click(getByRole('button', { name: 'Sign out' }));
+      expect(getByText(/That includes AuntieOS/)).toBeTruthy();
+    } finally {
+      accessState.isOperator = false;
+    }
   });
 
   it('signs out on confirmation', async () => {
@@ -576,7 +602,7 @@ describe('Account: Sign out (#1307, #1308, #1931, #1932)', () => {
     const { getByRole, queryByText } = await renderAccount();
     await userEvent.click(getByRole('button', { name: 'Sign out' }));
     await userEvent.click(getByRole('button', { name: 'Cancel' }));
-    expect(queryByText('Sign out of MyTribe?')).toBeNull();
+    expect(queryByText('Sign out everywhere?')).toBeNull();
     expect(getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(signOutSpy).not.toHaveBeenCalled();
   });
@@ -592,7 +618,7 @@ describe('Account: Sign out (#1307, #1308, #1931, #1932)', () => {
   it('keeps the question, Cancel and the confirm button in ONE group (#1932)', async () => {
     const { getByRole, getByText } = await renderAccount();
     await userEvent.click(getByRole('button', { name: 'Sign out' }));
-    const question = getByText('Sign out of MyTribe?');
+    const question = getByText('Sign out everywhere?').closest('.signout__ask')!;
     const confirm = getByRole('button', { name: 'Yes, sign out' });
     expect(question.parentElement).toBe(confirm.closest('.signout__group'));
     expect(getByRole('button', { name: 'Cancel' }).closest('.signout__group')).toBe(question.parentElement);

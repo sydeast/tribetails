@@ -384,6 +384,16 @@ describe('seedDemoKinfolk (MyTribe portal docs: home, bookings, invoices)', () =
     }
   });
 
+  it('#2917: every demo invoice carries its own plain number, clear of the sandbox and the real count', () => {
+    const numbers = DEMO_FAMILY_IDS.flatMap((fam) => buildSeedPayload(fam).invoices.map((i) => i.invoiceNumber));
+    expect(new Set(numbers).size).toBe(numbers.length);
+    for (const n of numbers) {
+      expect(n).toMatch(/^\d+$/);
+      expect(Number(n)).toBeGreaterThan(903);
+      expect(Number(n)).toBeLessThan(1001);
+    }
+  });
+
   // #1368: same defect as the sandbox seed (lines written as {label, amount}).
   it('demo invoice money agrees with invoiceMath and the state stamp (reader-schema parse: functions/test/seedInvoiceShape.test.ts)', () => {
     for (const fam of DEMO_FAMILY_IDS) {

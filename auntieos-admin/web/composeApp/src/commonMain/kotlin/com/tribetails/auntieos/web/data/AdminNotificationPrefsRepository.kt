@@ -55,6 +55,8 @@ data class AdminNotificationPrefs(
     val byKey: Map<String, ChannelPrefs> = emptyMap(),
     val byCategory: Map<String, ChannelPrefs> = emptyMap(),
     val marketingOptIn: Map<String, Boolean> = emptyMap(),
+    /** #2910: whether a text or a push can reach this person, read with the prefs. Never saved. */
+    val reach: StaffReach? = null,
 ) {
     /**
      * The admin's editable receive choice for one (non-forced) channel of a notification:
@@ -144,12 +146,14 @@ class CloudAdminNotificationPrefsRepository(
 
     /** Decodes the `{ prefs, updatedAtMs }` envelope returned by getMyAdminNotificationPrefs. */
     private fun decodePrefsEnvelope(obj: JsonObject): AdminNotificationPrefs {
-        val prefs = obj["prefs"] as? JsonObject ?: return AdminNotificationPrefs()
+        val reach = decodeStaffReach(obj["reach"])
+        val prefs = obj["prefs"] as? JsonObject ?: return AdminNotificationPrefs(reach = reach)
         return AdminNotificationPrefs(
             byKey = decodeChannelMap(prefs["byKey"] as? JsonObject),
             byCategory = decodeChannelMap(prefs["byCategory"] as? JsonObject),
             marketingOptIn = (prefs["marketingOptIn"] as? JsonObject)?.entries
                 ?.associate { (k, v) -> k to (v.jsonPrimitive.booleanOrNull ?: false) } ?: emptyMap(),
+            reach = reach,
         )
     }
 

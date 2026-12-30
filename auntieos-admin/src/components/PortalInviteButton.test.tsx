@@ -129,3 +129,31 @@ describe('PortalInviteButton (#1603)', () => {
     expect(portalInviteBlocker('catch@hanasamku.com', false, false)).toBeNull();
   });
 });
+describe('PortalInviteButton while the caller is still reading (#2901)', () => {
+  it('holds its place off, with no premature reason, then answers from what the caller read', () => {
+    const { rerender } = render(
+      <PortalInviteButton kinfolkId="k1" householdName="Dre East" email="" pending hasActivePrimary={null} />,
+    );
+    expect(screen.getByRole('button', { name: 'Invite to portal' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the portal…');
+    // A blank email read before the record landed is not "no email on file".
+    expect(screen.queryByTestId('portal-invite-blocker')).toBeNull();
+    rerender(
+      <PortalInviteButton kinfolkId="k1" householdName="Dre East" email="catch@hanasamku.com" hasActivePrimary />,
+    );
+    expect(screen.getByTestId('portal-invite-blocker')).toHaveTextContent('Already on the portal.');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+  it('is on once a pending caller has read that nobody holds the household', () => {
+    render(
+      <PortalInviteButton
+        kinfolkId="k1"
+        householdName="Dre East"
+        email="catch@hanasamku.com"
+        pending={false}
+        hasActivePrimary={false}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Invite to portal' })).toBeEnabled();
+  });
+});

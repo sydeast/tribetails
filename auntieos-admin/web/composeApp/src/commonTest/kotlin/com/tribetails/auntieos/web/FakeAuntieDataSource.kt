@@ -376,6 +376,9 @@ class FakeAuntieDataSource(
     /** Captures the (report, session) last passed to [sendReport], for assertions. */
     var lastSendReport: KinCareReport? = null
         private set
+    /** #2932: the voices last passed to [sendReport] and [addKinTaleComment]. */
+    var lastSendVoices: List<String>? = null
+    var lastCommentVoices: List<String>? = null
     var lastSendSession: KinCareSession? = null
         private set
 
@@ -398,8 +401,10 @@ class FakeAuntieDataSource(
     override suspend fun sendReport(
         report: KinCareReport,
         session: KinCareSession,
+        trainsVoices: List<String>?,
     ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> {
         lastSendReport = report
+        lastSendVoices = trainsVoices
         lastSendSession = session
         // Mirror the real fail-loud routing guards before flipping to SENT.
         if (session.kinfolkId.isBlank()) return WriteResult.Err("Cannot send: no kinfolk to route to.")
@@ -474,7 +479,8 @@ class FakeAuntieDataSource(
                 ?: FirestoreResult.Data((all[taleId].orEmpty()).sortedBy { it.createdAtMs ?: 0L })
         }
 
-    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?): WriteResult<String> {
+    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?): WriteResult<String> {
+        lastCommentVoices = trainsVoices
         lastAddedComment = Triple(taleId, body, parentCommentId)
         if (addKinTaleCommentShouldFail) return WriteResult.Err("permission-denied")
         val id = "c-${kinTaleComments.value.values.sumOf { it.size }}"

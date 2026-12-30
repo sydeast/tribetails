@@ -27,6 +27,7 @@ import {
   serviceDaysForSessions,
 } from '../lib/invoiceCreateFields';
 import { invoiceNumberTaken, mintInvoiceNumberInTransaction } from '../lib/invoiceNumber';
+import { invoiceNumberText } from '../lib/invoiceNaming';
 import { InvoiceIdempotencyKeyArg, assertSameCaller } from '../lib/moneyIdempotency';
 import { invoiceStateStampOf } from '../lib/invoiceStateStamp';
 import { payMethodSnapshotForIssue } from '../lib/payMethodSnapshot';
@@ -349,7 +350,7 @@ export async function createInvoiceHandler(
     const links = await readSessionLinks(tx, firestore, { invoiceId: ref.id, claim: sessionIds, release: [] });
     // #1609: a typed number is refused when another invoice already holds it,
     // and a minted one steps over any such number, so no two share one.
-    const typedNumber = (args.invoiceNumber ?? '').trim();
+    const typedNumber = invoiceNumberText(args.invoiceNumber);
     if (typedNumber !== '' && (await invoiceNumberTaken(firestore, typedNumber, null, tx))) {
       throw new HttpsError(
         'already-exists',

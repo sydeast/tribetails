@@ -11,7 +11,8 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 import { sanitizeTypedText } from '../lib/richText';
 import { resolveKinTaleAccess } from '../lib/resolveKinTaleAccess';
 import { FULL_CPU } from '../lib/runtimeOptions';
-import { householdStaffFlag } from '../lib/staffGate';
+import { householdStaffFlag, isOwner, isOwnerClaim } from '../lib/staffGate';
+import { TrainsVoicesArg } from '../lib/voiceTraining';
 
 const Body = z.string().min(1).max(2000).refine((s) => s.trim().length > 0, {
   message: 'body cannot be whitespace-only',
@@ -22,6 +23,8 @@ const CommentArgs = z.object({
   taleId: z.string().min(1),
   body: Body,
   parentCommentId: z.string().min(1).max(200).optional(),
+  /** #2932: the writing voices this comment teaches. Kept for the owner only. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 async function ensureParentCommentExists(taleId: string, parentCommentId: string): Promise<void> {
@@ -56,16 +59,40 @@ export async function addKinTaleCommentHandler(
     await ensureParentCommentExists(args.taleId, args.parentCommentId);
   }
 
-  const ref = await db()
-    .collection(`kin_care_reports/${args.taleId}/comments`)
-    .add({
-      authorUid: uid,
-      authorRole: isStaffCaller ? 'admin' : 'kinfolk',
-      body,
-      parentCommentId: args.parentCommentId ?? null,
-      createdAt: FieldValue.serverTimestamp(),
-      createdAtMs: Date.now(),
-    });
+  const nowMs = Date.now();
+  const comments = db().collection(`kin_care_reports/${args.taleId}/comments`);
+  const fields = {
+    authorUid: uid,
+    authorRole: isStaffCaller ? 'admin' : 'kinfolk',
+    body,
+    parentCommentId: args.parentCommentId ?? null,
+    createdAt: FieldValue.serverTimestamp(),
+    createdAtMs: nowMs,
+  };
+  // #2932: the owner's voice choice, saved with the comment or not at all. It
+  // never goes on the comment, which the household reads.
+  const voices = args.trainsVoices && isStaffCaller ? await import('../lib/voiceChoices.js') : null;
+  const voiceChoice =
+    voices
+      ? voices.voiceChoiceFor({
+          kind: 'kintale_comment',
+          requested: args.trainsVoices,
+          callerIsOwner: isOwner(uid, isOwnerClaim(req.auth?.token), 'addKinTaleComment'),
+          uid,
+          atMs: nowMs,
+        })
+      : null;
+  let ref: { id: string };
+  if (voices && voiceChoice) {
+    const commentRef = comments.doc();
+    const batch = db().batch();
+    batch.set(commentRef, fields);
+    batch.set(voices.voiceChoiceRef('kintale_comment', commentRef.id), voiceChoice);
+    await batch.commit();
+    ref = commentRef;
+  } else {
+    ref = await comments.add(fields);
+  }
   logEvent({
     severity: 'info',
     function: 'addKinTaleComment',

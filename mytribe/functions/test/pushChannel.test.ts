@@ -175,15 +175,85 @@ describe('sendPushChannel', () => {
     ).rejects.toThrow(/all 1 sends failed/);
   });
 
-  it('throws when recipient has no tokens', async () => {
-    const ctx = buildPushDbMock({
-      template: { title: 't', body: 'b' },
-      tokens: [],
-    });
+  it('#2910 a recipient with no registered device is a skip with its own reason, and nothing is sent', async () => {
+    const ctx = buildPushDbMock({ template: { title: 't', body: 'b' }, tokens: [] });
     mocks.dbFn.mockReturnValue(ctx.db);
-    await expect(
-      sendPushChannel({ def: def(), recipientUid: 'u1', data: {} }),
-    ).rejects.toThrow(/no registered fcm tokens/);
+    await expect(sendPushChannel({ def: def(), recipientUid: 'u1', data: {} })).resolves.toEqual({
+      skipped: true,
+      skipReason: 'recipient_no_push_device',
+    });
+    expect(mocks.multicast).not.toHaveBeenCalled();
+  });
+
+  it('#2910 only expired registrations: they are removed and the skip says so', async () => {
+    const ctx = buildPushDbMock({ template: { title: 't', body: 'b' }, tokens: ['dead', 'junk'] });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.multicast.mockResolvedValue({
+      successCount: 0,
+      failureCount: 2,
+      responses: [
+        { success: false, error: { code: 'messaging/registration-token-not-registered', message: 'gone' } },
+        {
+          success: false,
+          error: {
+            code: 'messaging/invalid-argument',
+            message: 'The registration token is not a valid FCM registration token',
+          },
+        },
+      ],
+    });
+    await expect(sendPushChannel({ def: def(), recipientUid: 'u1', data: {} })).resolves.toEqual({
+      skipped: true,
+      skipReason: 'recipient_push_expired',
+    });
+    expect(ctx.deletes).toEqual(['fcm_tokens/dead', 'fcm_tokens/junk']);
+  });
+
+  it('#2910 a refused message never unregisters a device: a bad payload and a credential mismatch keep it', async () => {
+    for (const [code, failReason] of [
+      ['messaging/invalid-argument', 'push_refused'],
+      ['messaging/mismatched-credential', 'push_credentials_refused'],
+      ['messaging/server-unavailable', 'push_service_unavailable'],
+    ] as const) {
+      const ctx = buildPushDbMock({ template: { title: 't', body: 'b' }, tokens: ['live'] });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.multicast.mockResolvedValue({
+        successCount: 0,
+        failureCount: 1,
+        responses: [{ success: false, error: { code, message: 'Invalid value at message.data' } }],
+      });
+      await expect(sendPushChannel({ def: def(), recipientUid: 'u1', data: {} }), code).rejects.toMatchObject({
+        failReason,
+      });
+      expect(ctx.deletes, code).toEqual([]);
+    }
+  });
+
+  it('#2910 a refused live device beside a dead one reports the refusal, and still removes the dead one', async () => {
+    const ctx = buildPushDbMock({ template: { title: 't', body: 'b' }, tokens: ['dead', 'live'] });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.multicast.mockResolvedValue({
+      successCount: 0,
+      failureCount: 2,
+      responses: [
+        { success: false, error: { code: 'messaging/registration-token-not-registered', message: 'gone' } },
+        { success: false, error: { code: 'messaging/internal-error', message: 'oops' } },
+      ],
+    });
+    await expect(sendPushChannel({ def: def(), recipientUid: 'u1', data: {} })).rejects.toMatchObject({
+      failReason: 'push_service_unavailable',
+      message: expect.stringContaining('messaging/internal-error'),
+    });
+    expect(ctx.deletes).toEqual(['fcm_tokens/dead']);
+  });
+
+  it('#2910 a call that never reaches Google carries a reason too', async () => {
+    const ctx = buildPushDbMock({ template: { title: 't', body: 'b' }, tokens: ['live'] });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.multicast.mockRejectedValue(Object.assign(new Error('socket hang up'), { code: 'messaging/server-unavailable' }));
+    await expect(sendPushChannel({ def: def(), recipientUid: 'u1', data: {} })).rejects.toMatchObject({
+      failReason: 'push_service_unavailable',
+    });
   });
 
   it('sends GENERIC wording when the template has no body, rather than throwing', async () => {

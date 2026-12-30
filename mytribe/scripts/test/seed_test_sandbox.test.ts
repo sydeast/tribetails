@@ -196,6 +196,15 @@ describe('seed_test_sandbox: buildSandboxPayload', () => {
       expect(byStatus.credit.creditTarget).toBe('accountBalance');
     });
 
+    it('#2917: each carries its own plain number, below where the real count starts', () => {
+      const numbers = p.invoices.map((i) => i.invoiceNumber);
+      expect(new Set(numbers).size).toBe(p.invoices.length);
+      for (const n of numbers) {
+        expect(n).toMatch(/^\d+$/);
+        expect(Number(n)).toBeLessThan(1001);
+      }
+    });
+
     it('sessionIds reference seeded flat kin_care_sessions', () => {
       const sessionIds = new Set(p.sessions.map((s) => s._id));
       for (const inv of p.invoices) {

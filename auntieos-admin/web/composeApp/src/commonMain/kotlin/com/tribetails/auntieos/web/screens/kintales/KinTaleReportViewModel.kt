@@ -77,6 +77,9 @@ class KinTaleReportViewModel(
     var justSent: Boolean by mutableStateOf(false)
         private set
 
+    /** #2932: which writing voice this KinTale teaches when it is sent. */
+    var sendTrains: com.tribetails.auntieos.web.screens.communicate.TrainsChoice by mutableStateOf(com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE)
+
     /** #1816: the send asks first; this is its question and the server's line about the household. */
     var sendConfirmOpen: Boolean by mutableStateOf(false)
         private set
@@ -236,7 +239,7 @@ class KinTaleReportViewModel(
                     return@launch
                 }
             }
-            when (val result = dataSource.sendReport(report.copy(_id = reportId), session)) {
+            when (val result = dataSource.sendReport(report.copy(_id = reportId), session, sendTrains.voices)) {
                 is WriteResult.Ok -> {
                     // #2123: the tale has gone home, and that is all a send does.
                     // The visit was marked Completed when the Auntie departed.
@@ -373,6 +376,9 @@ class KinTaleReportViewModel(
     }
 
     // ── KinTale comment thread (SENT report) ─────────────────────────────────
+    /** #2932: which writing voice the comment being written teaches. Each comment starts on Auntie. */
+    var commentTrains: com.tribetails.auntieos.web.screens.communicate.TrainsChoice by mutableStateOf(com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE)
+
     /** In-progress admin comment body. */
     var commentDraft: String by mutableStateOf("")
         private set
@@ -415,9 +421,10 @@ class KinTaleReportViewModel(
         scope.launch {
             isPostingComment = true
             commentError = null
-            when (val result = dataSource.addKinTaleComment(taleId, kinfolkId, body, replyTargetId)) {
+            when (val result = dataSource.addKinTaleComment(taleId, kinfolkId, body, replyTargetId, commentTrains.voices)) {
                 is WriteResult.Ok -> {
                     commentDraft = ""
+                    commentTrains = com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE
                     replyTargetId = null
                     isPostingComment = false
                 }

@@ -153,6 +153,19 @@ describe('createInvoice zod validation', () => {
     });
     expect(ctx.writes.find((w) => w.path.startsWith('invoices/'))).toBeUndefined();
   });
+  it('#2917 a number typed with its "#" is stored, and checked for a duplicate, without it', async () => {
+    const ctx = buildDbMock({});
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await createInvoiceHandler(req({ ...validPayload, invoiceNumber: '#1018' }));
+    expect(ctx.writes.find((w) => w.path.startsWith('invoices/'))?.data.invoiceNumber).toBe('1018');
+
+    const taken = buildDbMock({ queryDocs: { invoices: [{ id: 'other', data: { invoiceNumber: '1018' } }] } });
+    mocks.dbFn.mockReturnValue(taken.db);
+    await expect(createInvoiceHandler(req({ ...validPayload, invoiceNumber: '#1018' }))).rejects.toMatchObject({
+      code: 'already-exists',
+      message: expect.stringContaining('Invoice number 1018 is already used'),
+    });
+  });
   it('rejects negative total', async () => {
     const ctx = buildDbMock({});
     mocks.dbFn.mockReturnValue(ctx.db);

@@ -228,7 +228,11 @@ fun HouseholdMembersBody(
                     PrimaryButton(
                         label = if (state.portalInviteBusy) "Sending…" else "Invite to portal",
                         onClick = { confirmPortalInvite = true },
-                        enabled = !state.portalInviteBusy && portalInviteBlockerFor(state) == null,
+                        // #2901: off while the roster is read, so it does not look
+                        // live and then grey. The label never changes, so the
+                        // button keeps its width.
+                        enabled = !state.portalInviteBusy && portalInviteBlockerFor(state) == null &&
+                            !portalInviteReading(state),
                     )
                 },
                 leading = {
@@ -242,22 +246,22 @@ fun HouseholdMembersBody(
                 },
                 content = {
                     // The mock's `.where`: mono, 13.5, dim, under the name.
-                    whereLine(state)?.let { line ->
-                        Text(
-                            text = line,
-                            style = AuntieTheme.typography.mono.copy(fontSize = 13.5.sp, letterSpacing = 0.3.sp),
-                            color = c.textDim,
-                        )
-                    }
+                    // #2901: a blank line holds the place until both reads land.
+                    Text(
+                        text = whereLine(state) ?: " ",
+                        style = AuntieTheme.typography.mono.copy(fontSize = 13.5.sp, letterSpacing = 0.3.sp),
+                        color = c.textDim,
+                    )
                     // #1602: why Invite to portal is off, beside it.
-                    portalInviteBlockerFor(state)?.let { reason ->
-                        Text(
-                            reason,
-                            style = AuntieTheme.typography.labelSmall,
-                            color = c.textDim,
-                            modifier = Modifier.testTag("portal-invite-blocker"),
-                        )
-                    }
+                    // #2901: the line is always there, blank when there is
+                    // nothing to say, so its arrival does not grow the hero.
+                    val note = portalInviteNoteFor(state)
+                    Text(
+                        note ?: " ",
+                        style = AuntieTheme.typography.labelSmall,
+                        color = c.textDim,
+                        modifier = Modifier.testTag("portal-invite-blocker"),
+                    )
                 },
             )
         }
@@ -1151,6 +1155,15 @@ internal fun portalInviteBlockerFor(state: HouseholdMembersUiState): String? {
     val email = if (state.householdEmailLoaded) state.householdEmail else "unread"
     return com.tribetails.auntieos.ui.directory.portalInviteBlocker(email, hasActivePrimary, state.householdArchived)
 }
+/**
+ * #2901: the roster has not answered yet, so the invite is held off. A failed read is not
+ * "reading": the button stays on and the server decides, as on the profile (#1888).
+ */
+internal fun portalInviteReading(state: HouseholdMembersUiState): Boolean =
+    !state.membersLoaded && state.membersError == null
+/** #2901: the line under the hero for the invite: its reason, "Checking the portal…" while the roster is read, or null. */
+internal fun portalInviteNoteFor(state: HouseholdMembersUiState): String? =
+    portalInviteBlockerFor(state) ?: if (portalInviteReading(state)) "Checking the portal…" else null
 /**
  * The Primary contact panel's tip. #1592: it also said "the server reads the
  * role rather than these flags", which is how the code works, not what the

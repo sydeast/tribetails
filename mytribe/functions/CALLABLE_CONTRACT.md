@@ -1139,13 +1139,15 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
   Send reminder to tell them.").
 - Refusals, all `failed-precondition` unless noted, every one before the
   household is told and with nothing written: `not-found` for an unknown
-  invoice; `invoice_archived` (#2168); not a draft; missing total, household
-  or number; and (#2168 review) `draft_visits_not_billable` when a line bills
+  invoice; `invoice_archived` (#2168); not a draft; missing total or
+  household; and (#2168 review) `draft_visits_not_billable` when a line bills
   a visit another invoice now bills, a cancelled visit or one with no record.
   That message names each visit by its America/Chicago day and the other
   invoice by its number ("another invoice" when it has none), and
   `details.visits[]` carries `{ sessionId, reason: 'on_other_invoice'|'cancelled'|'not_found', invoiceNumber }`.
   A visit linked with no line is attribution and is not judged.
+- #2917: a draft with no number is given the next one in that transaction. A
+  failed notice leaves the number on the draft, so the next try sends that one.
 - Checked in the same transaction that flips the status, so an archive, a
   claim or a second send landing first re-runs it and is refused before any
   notice. That transaction also claims a line's visit whose back-link is blank

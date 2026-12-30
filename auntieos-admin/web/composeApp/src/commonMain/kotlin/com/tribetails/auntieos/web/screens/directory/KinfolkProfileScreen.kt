@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -457,6 +458,9 @@ fun KinfolkProfileScreen(
                     // #1602: asks first and names the address, never one click.
                     GhostButton(
                         label = portalInviteLabel(inviteBusy, portalPrimaryReading, portalPrimaryActive),
+                        // #2901: one width for all four of its labels, so the archived
+                        // reason beside it does not move when the check ends.
+                        modifier = Modifier.widthIn(min = PORTAL_INVITE_BUTTON_MIN_WIDTH_DP.dp),
                         enabled = !inviteBusy && !portalPrimaryReading && portalPrimaryActive != true &&
                             kinfolk.email.isNotBlank() && !isKinArchivedStatus(kinfolk.status),
                         onClick = { confirmPortalInvite = true },
@@ -1264,6 +1268,11 @@ private fun EmptyKin(message: String) {
     }
 }
 
+/**
+ * #2901: the button's labels run from "Sending" to "Already on the portal" and swap when the
+ * portal check ends. A minimum width that fits the longest keeps the row where it was.
+ */
+internal const val PORTAL_INVITE_BUTTON_MIN_WIDTH_DP = 208
 /** `INVITE_TTL_DAYS` in `mytribe/functions/src/lib/schema.ts`. */
 internal const val PORTAL_INVITE_TTL_DAYS = 14
 

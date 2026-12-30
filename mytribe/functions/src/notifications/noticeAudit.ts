@@ -183,6 +183,8 @@ export interface NoticeNotSentInput {
   channels?: readonly Channel[];
   /** The sender's own reason, for `no_address`. */
   skipReason?: string;
+  /** #2910: the sender's own reason, for `failed`. */
+  failReason?: string;
   /** For `held`: the switch could not be read, so the copy was held to be safe. */
   gateUnreadable?: boolean;
   /** The notice's merge data, read for the household only. */
@@ -194,7 +196,7 @@ export interface NoticeNotSentInput {
 
 /** PURE. The sentence for one outcome. */
 export function noticeNotSentWords(
-  input: Pick<NoticeNotSentInput, 'key' | 'outcome' | 'channels' | 'skipReason' | 'gateUnreadable'>,
+  input: Pick<NoticeNotSentInput, 'key' | 'outcome' | 'channels' | 'skipReason' | 'failReason' | 'gateUnreadable'>,
   to: string,
 ): string {
   const name = notificationName(input.key);
@@ -211,7 +213,7 @@ export function noticeNotSentWords(
     case 'no_address':
       return notificationChannelSkippedWords(name, to, channels[0] ?? '', input.skipReason ?? '');
     case 'failed':
-      return notificationChannelFailedWords(name, to, channels[0] ?? '');
+      return notificationChannelFailedWords(name, to, channels[0] ?? '', input.failReason);
   }
 }
 
@@ -243,6 +245,7 @@ export async function recordNoticeNotSent(input: NoticeNotSentInput): Promise<vo
         channels: [...(input.channels ?? [])],
         recipientUid: input.recipientUid,
         ...(input.skipReason !== undefined ? { skipReason: input.skipReason } : {}),
+        ...(input.failReason ? { failReason: input.failReason } : {}),
         ...(input.gateUnreadable === true ? { reason: 'setting_unreadable' } : {}),
         ...(input.notificationId !== undefined ? { notificationId: input.notificationId } : {}),
       },

@@ -64,6 +64,8 @@ import { Banner } from '../components/Banner';
 import { bookingServiceName } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import './KinTaleDetail.css';
+import { VoiceChoice } from '../components/VoiceChoice';
+import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 
 /** What a kin with no name on file reads as (#1797): never its id. */
 const NO_NAME_ON_FILE = 'Kin with no name on file';
@@ -407,6 +409,8 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   useEffect(() => loadComments(), [loadComments]);
 
   const [commentBody, setCommentBody] = useState('');
+  // #2932: which writing voice this comment teaches. Each comment starts on Auntie.
+  const [commentTrains, setCommentTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
   const [isPosting, setIsPosting] = useState(false);
   const [commentBanner, setCommentBanner] = useState<DetailBanner | null>(null);
   // Id of the comment this draft answers, or null for a root-level comment.
@@ -425,8 +429,10 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
         taleId: entry._id,
         body,
         ...(replyTargetId !== null ? { parentCommentId: replyTargetId } : {}),
+        trainsVoices: trainsVoicesOf(commentTrains),
       });
       setCommentBody('');
+      setCommentTrains(DEFAULT_TRAINS_CHOICE);
       setReplyTargetId(null);
       setCommentBanner({ tone: 'success', text: replyTargetId !== null ? 'Reply posted.' : 'Comment posted.' });
       // Re-reads the thread for the authoritative new row (this callable's
@@ -980,6 +986,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
                   disabled={isPosting}
                 />
               </label>
+              <VoiceChoice value={commentTrains} onChange={setCommentTrains} disabled={isPosting} />
               {commentBanner && <Banner tone={commentBanner.tone}>{commentBanner.text}</Banner>}
               <div className="kintale-detail__add-comment-actions">
                 <PrimaryButton

@@ -35,6 +35,16 @@
   letter-spacing: 0.02em;
   color: var(--color-text-dim);
   overflow-wrap: anywhere;
+  /* #2901: the line's room is always reserved. */
+  line-height: 1.5;
+  min-height: 1.5em;
+}
+/* Beside the crest on a phone the line wraps in two ("1 person · 1 primary, 0
+   secondary"), and the buttons sit under it, so both lines are reserved. */
+@media (max-width: 480px) {
+  .hmembers__where {
+    min-height: 3em;
+  }
 }
 
 /* ── member blocks ───────────────────────────────────────────────────────── */

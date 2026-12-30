@@ -170,6 +170,7 @@ fun InboxScreen(
                         bulkReadResult = bulkReadResult,
                         bulkReadInFlight = bulkReadInFlight,
                         onOpen = viewModel::openConversation,
+                        canChooseVoice = isOwner,
                         onReply = viewModel::sendReply,
                         onMarkAllRead = viewModel::markAllThreadsRead,
                         onMarkUnread = viewModel::markConversationUnread,
@@ -743,13 +744,16 @@ private fun MessagesSection(
     bulkReadResult: String?,
     bulkReadInFlight: Boolean,
     onOpen: (String) -> Unit,
-    onReply: (String) -> Unit,
+    canChooseVoice: Boolean,
+    onReply: (String, com.tribetails.auntieos.ui.communicate.TrainsChoice) -> Unit,
     onMarkAllRead: () -> Unit,
     onMarkUnread: () -> Unit,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     var reply by remember { mutableStateOf("") }
+    // #2932: which writing voice this reply teaches. Every thread and every reply starts on Auntie.
+    var trains by remember(selectedId) { mutableStateOf(com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE) }
     var search by remember { mutableStateOf("") }
     val shown = conversations.filter { it.matchesInboxSearch(search) }
     DenPanel(
@@ -894,9 +898,19 @@ private fun MessagesSection(
                                 minLines = 2,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            com.tribetails.auntieos.ui.communicate.VoiceChoice(
+                                value = trains,
+                                onChange = { trains = it },
+                                visible = canChooseVoice,
+                                enabled = !isReplying,
+                            )
                             PrimaryButton(
                                 label = "Send reply",
-                                onClick = { onReply(reply); reply = "" },
+                                onClick = {
+                                    onReply(reply, trains)
+                                    reply = ""
+                                    trains = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE
+                                },
                                 enabled = !isReplying,
                                 loading = isReplying,
                                 leading = { Icon(Lucide.MessageSquare, contentDescription = null, tint = c.background, modifier = Modifier.size(14.dp)) },

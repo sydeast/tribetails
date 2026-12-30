@@ -26,6 +26,18 @@ body,
   margin: 0;
 }
 
+/* #2901: the page scrolls, so a screen that is short at first paint and tall
+   once its data lands gains a scrollbar, which takes about 15px from the width
+   and moves everything right-aligned (a header's buttons) that far left. The
+   gutter is kept from the first paint instead. Not at phone width: a phone's
+   scrollbar lies over the page and takes no room, and in a desktop window that
+   narrow the 15px is better spent on the rows. */
+@media (min-width: 721px) {
+  html {
+    scrollbar-gutter: stable;
+  }
+}
+
 body {
   font-family: var(--font-hanken);
   /* `--color-text-primary`, NOT `--color-primary`. Until 2026-07-25 this said

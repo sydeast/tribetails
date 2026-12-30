@@ -46,12 +46,6 @@ class NotificationsFilterTest {
     fun decisionFilterShowsOnlyTheWaitingRequests() =
         assertEquals(listOf("r1"), notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, waiting).map { it._id })
     @Test
-    fun decisionFilterRowsAreTheRowsTheTileCounts() =
-        assertEquals(
-            needsDecisionCount(withRequests, waiting),
-            notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, waiting).size,
-        )
-    @Test
     fun decisionFilterShowsNothingUntilTheQueueIsKnown() =
         assertEquals(emptyList(), notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, null))
 }

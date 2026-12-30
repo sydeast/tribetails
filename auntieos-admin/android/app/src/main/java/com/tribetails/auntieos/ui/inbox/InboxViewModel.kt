@@ -152,7 +152,11 @@ class InboxViewModel(private val repository: AuntieRepository) : ViewModel() {
         }
     }
 
-    fun sendReply(body: String) {
+    /** [trains] (#2932): the writing voice this reply teaches. */
+    fun sendReply(
+        body: String,
+        trains: com.tribetails.auntieos.ui.communicate.TrainsChoice = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE,
+    ) {
         val id = _selectedConversationId.value ?: return
         val problem = replyBlocker(body)
         if (problem != null) { _conversationError.value = problem; return }
@@ -160,7 +164,7 @@ class InboxViewModel(private val repository: AuntieRepository) : ViewModel() {
         _isReplying.value = true
         _conversationError.value = null
         viewModelScope.launch {
-            repository.replyToConversation(id, plainTextToMessageBody(body.trim()))
+            repository.replyToConversation(id, plainTextToMessageBody(body.trim()), trains.voices)
                 .onSuccess {
                     _isReplying.value = false
                     _actionResult.tryEmit("Reply sent")

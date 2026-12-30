@@ -8,6 +8,9 @@ import { type MediaFile } from '../api/gallery';
 const { updateMediaCaption } = vi.hoisted(() => ({ updateMediaCaption: vi.fn() }));
 // #1564: the uploader line resolves a staff uid to a name through listStaff.
 const { staffNames } = vi.hoisted(() => ({ staffNames: new Map<string, string>() }));
+// #2905: the file probe is a network read; the dialog tests choose its answer.
+const { probe } = vi.hoisted(() => ({ probe: { value: 'unknown' as 'checking' | 'exists' | 'missing' | 'unknown' } }));
+vi.mock('../lib/useFileProbe', () => ({ useFileProbe: () => probe.value }));
 vi.mock('../lib/useStaffNames', () => ({ useStaffNames: () => staffNames }));
 vi.mock('../api/mediaWrite', async () => {
   const actual = await vi.importActual<typeof import('../api/mediaWrite')>('../api/mediaWrite');
@@ -16,6 +19,7 @@ vi.mock('../api/mediaWrite', async () => {
 import { MediaViewerDialog } from './MediaViewerDialog';
 beforeEach(() => {
   updateMediaCaption.mockReset().mockResolvedValue(undefined);
+  probe.value = 'unknown';
 });
 
 function media(over: Partial<MediaFile>): MediaFile {
@@ -110,8 +114,45 @@ describe('MediaViewerDialog', () => {
     );
     const img = screen.getByAltText('Broken photo');
     fireEvent.error(img);
-    expect(screen.getByRole('img', { name: 'Broken photo' })).toBeInTheDocument();
+    // #2905: no bare glyph. It says what happened and offers the file.
+    expect(screen.getByRole('status')).toHaveTextContent(/could not be loaded|stored but could not be shown/);
     expect(screen.queryByAltText('Broken photo')).toBeNull();
+  });
+  it('#2905: names a HEIC file and says this browser cannot show it, with a way to download the original', () => {
+    const url = 'https://res.cloudinary.com/demo/image/upload/v1/IMG_4821.heic';
+    render(
+      <MediaViewerDialog
+        media={media({ description: 'Gizmo', originalFileName: 'IMG_4821.heic', storageUrl: url })}
+        onClose={vi.fn()}
+      />,
+    );
+    // Asked for in a format a browser draws; the original is what is offered.
+    const img = screen.getByAltText('Gizmo') as HTMLImageElement;
+    expect(img.src).toBe('https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1/IMG_4821.heic');
+    probe.value = 'exists';
+    fireEvent.error(img);
+    const problem = document.querySelector('[data-problem="unsupported"]') as HTMLElement;
+    expect(problem).toHaveTextContent('HEIC');
+    expect(problem).toHaveTextContent('This browser cannot show HEIC files.');
+    expect(screen.getByRole('link', { name: 'Download original' })).toHaveAttribute('href', url);
+    expect(screen.getByRole('link', { name: 'Open original' })).toHaveAttribute('href', url);
+  });
+  it('#2905: says Loading preview until the picture has drawn, then stops saying it', () => {
+    render(<MediaViewerDialog media={media({ description: 'Gizmo', storageUrl: 'https://cdn/a.jpg' })} onClose={vi.fn()} />);
+    expect(screen.getByText('Loading preview…')).toBeInTheDocument();
+    fireEvent.load(screen.getByAltText('Gizmo'));
+    expect(screen.queryByText('Loading preview…')).toBeNull();
+  });
+  it('#2905: says the file is gone, with nothing to download, when the host says it is not there', () => {
+    probe.value = 'missing';
+    render(<MediaViewerDialog media={media({ description: 'Gizmo', originalFileName: 'a.jpg', storageUrl: 'https://cdn/a.jpg' })} onClose={vi.fn()} />);
+    fireEvent.error(screen.getByAltText('Gizmo'));
+    expect(screen.getByText(/no longer stored/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Download original' })).toBeNull();
+  });
+  it('#2905: says there is no file when the row has no URL at all', () => {
+    render(<MediaViewerDialog media={media({ description: 'Gizmo', storageUrl: '', thumbnailUrl: '' })} onClose={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent('No file is stored for this item.');
   });
 
   it('shows a video-preview hint and never claims playback: Android has no in-app player either', () => {

@@ -3,7 +3,11 @@ package com.tribetails.auntieos.ui.admin
 import com.tribetails.auntieos.ui.admin.scheduling.incomingRequestKey
 import com.tribetails.auntieos.ui.admin.scheduling.IncomingSeries
 import com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone
+import com.tribetails.auntieos.ui.admin.scheduling.householdLabel
 import com.tribetails.auntieos.ui.admin.scheduling.requestKey
+import com.tribetails.auntieos.ui.admin.scheduling.subject
+import com.tribetails.auntieos.ui.admin.scheduling.visitLines
+import com.tribetails.auntieos.data.model.NO_NOTIFICATIONS
 import com.tribetails.auntieos.data.model.businessZone
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -192,7 +196,9 @@ fun NotificationsScreen(
     LaunchedEffect(Unit) {
         viewModel.loadNotifications()
         viewModel.loadKinfolkDirectory()
+        viewModel.loadOfficeNoticeLine()
     }
+    val officeLine by viewModel.officeNoticeLine.collectAsState()
     // Household id -> display name. Only REAL names go in: Kinfolk.displayName
     // answers "Unnamed Kinfolk" for a doc with neither name, and printing that
     // on a notification row would be a placeholder where honesty says nothing.
@@ -229,7 +235,12 @@ fun NotificationsScreen(
                 // buttons cannot disagree.
                 // #2069: through the live queue, so this counts what Bookings has waiting.
                 // #2627: one per waiting REQUEST, as web counts: two notices about one request are one decision.
-                val actionableCount = needsDecisionCount(all, pendingKeys)
+                // #2910: and it IS that queue. Counted through the notices, an
+                // account office notices do not go to read 0 with requests waiting.
+                val actionableCount = pendingKeys?.size
+                val firstLoad = all.isEmpty() && isLoading
+                // The waiting requests with no notice here, drawn from the request itself.
+                val unannounced = if (firstLoad) emptyList() else requestsWithoutNotice(all, pendingRequests.orEmpty())
                 // #1611: Select all reaches only the rows the active filter chip
                 // shows. It used to take the whole feed, so "Select all" under
                 // the Unread chip also picked every read row hidden behind it.
@@ -331,10 +342,10 @@ fun NotificationsScreen(
                     )
                     StatCard(
                         label = "Needs a decision",
-                        value = actionableCount.toString(),
+                        value = actionableCount?.toString() ?: "…",
                         trend = "approve or deny",
                         tone = AuntieStatusTone.Warning,
-                        feature = actionableCount > 0,
+                        feature = (actionableCount ?: 0) > 0,
                         modifier = Modifier.weight(1f),
                         // #1945: the tile opens the rows it counts, through the chip of the same name.
                         onClick = {
@@ -349,12 +360,13 @@ fun NotificationsScreen(
                     title = "Recent notifications",
                     subtitle = "What happened with your households, newest first.",
                 ) {
+                    officeLine?.let { EmptyHint(it) }
                     when {
-                        all.isEmpty() && isLoading -> {
+                        firstLoad -> {
                             EmptyHint("Loading notifications...")
                         }
-                        all.isEmpty() -> {
-                            EmptyHint("No notifications yet. They appear here as your households book, message and update their records.")
+                        all.isEmpty() && unannounced.isEmpty() && activeFilter != NOTIF_DECISION_FILTER -> {
+                            if (officeLine == null && error == null) EmptyHint(NO_NOTIFICATIONS)
                         }
                         else -> {
                             // Filter chips reflect categories actually present in
@@ -376,11 +388,30 @@ fun NotificationsScreen(
                             Spacer(Modifier.height(16.dp))
 
                             val visible = notificationsForFilter(all, activeFilter, pendingKeys)
+                            val showUnannounced = activeFilter == NOTIF_DECISION_FILTER && unannounced.isNotEmpty()
+                            if (showUnannounced) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    DaySeparator("Waiting requests")
+                                    unannounced.forEach { series ->
+                                        WaitingRequestRow(
+                                            series = series,
+                                            zone = businessZone(businessTimeZone),
+                                            answering = answeringRequestId == series.batchId,
+                                            answerLocked = answeringRequestId != null,
+                                            onApprove = { decisionNote = ""; deciding = requestAsEntry(series) to true },
+                                            onDeny = { decisionNote = ""; deciding = requestAsEntry(series) to false },
+                                            onOpen = onOpenRequest?.let { open -> { open(series.kinfolkId, series.batchId) } },
+                                        )
+                                    }
+                                }
+                            }
 
                             if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pendingKeys == null) {
                                 EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
                             } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
-                                EmptyHint("Nothing is waiting on a decision.")
+                                if (!showUnannounced) EmptyHint("Nothing is waiting on a decision.")
+                            } else if (all.isEmpty()) {
+                                if (officeLine == null && error == null) EmptyHint(NO_NOTIFICATIONS)
                             } else if (visible.isEmpty()) {
                                 EmptyHint("Nothing in this filter. No notifications match the selected category.")
                             } else {
@@ -872,6 +903,54 @@ private fun NotificationRow(
     }
 }
 
+/** #2910: a waiting request with no notice on this list, with the same Approve and Deny a request notice carries. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WaitingRequestRow(
+    series: IncomingSeries,
+    zone: java.time.ZoneId,
+    answering: Boolean,
+    answerLocked: Boolean,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+    onOpen: (() -> Unit)?,
+) {
+    val c = AuntieTheme.colors
+    val typo = AuntieTheme.typography
+    val catalog = rememberServiceCatalog()
+    val lines = series.visitLines(zone, catalog)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.surface2)
+            .border(AuntieTheme.dims.borderHairline, SolidColor(c.accent.copy(alpha = 0.4f)), RoundedCornerShape(16.dp))
+            .padding(15.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(series.householdLabel(), style = typo.labelMedium.copy(fontWeight = FontWeight.Bold), color = c.accent)
+        Text(series.subject(catalog), style = typo.titleMedium, color = c.textPrimary)
+        if (lines.isNotEmpty()) {
+            Text(
+                if (lines.size == 1) lines.first() else "${lines.first()} to ${lines.last()}",
+                style = typo.bodySmall,
+                color = c.textDim,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2)) {
+            PrimaryButton(
+                label = if (answering) "Working…" else "Approve",
+                onClick = onApprove,
+                enabled = !answerLocked,
+                loading = answering,
+            )
+            GhostButton(label = "Deny", onClick = onDeny, enabled = !answerLocked)
+            onOpen?.let { GhostButton(label = "Open", onClick = it) }
+        }
+    }
+}
+
 /**
  * Per-row quick-action button cluster. Every button fires a live callable. The
  * read/unread toggle is always present; Open / Approve / Deny appear per the pure
@@ -1186,12 +1265,25 @@ internal fun applicableNotificationActions(
 }
 
 /**
- * #2627: how many requests wait on a decision. One per waiting request, not per
- * row: two notices about one request are one decision, as admin web's
- * `actionableNotificationCount` and the desktop console count. Pure; unit-tested.
+ * #2910: the waiting requests no notice in [all] speaks for. A notice is
+ * addressed to one account; a request waits on the office whoever was told.
+ * As admin web's `requestsWithoutNotice`. Pure; unit-tested.
  */
-internal fun needsDecisionCount(all: List<NotificationEntry>, pendingRequests: Set<String>?): Int =
-    all.mapNotNull { waitingRequestOf(it, pendingRequests) }.toSet().size
+internal fun requestsWithoutNotice(all: List<NotificationEntry>, waiting: List<IncomingSeries>): List<IncomingSeries> {
+    val keys = waiting.map { it.requestKey }.toSet()
+    val told = all.mapNotNull { waitingRequestOf(it, keys) }.map { incomingRequestKey(it.first, it.second) }.toSet()
+    return waiting.filter { it.requestKey !in told }
+}
+
+/** The request as the row its notice would be, so the confirm step answers it the same way. */
+internal fun requestAsEntry(series: IncomingSeries): NotificationEntry = NotificationEntry(
+    id = "request:${series.requestKey}",
+    key = "kincare.requested",
+    targetType = "booking",
+    targetId = series.batchId,
+    data = mapOf("kinfolkId" to series.kinfolkId),
+)
+
 /**
  * #2028: the household and request a row names, when the live queue holds it
  * as still waiting; null otherwise. Open goes to that request's sheet on
