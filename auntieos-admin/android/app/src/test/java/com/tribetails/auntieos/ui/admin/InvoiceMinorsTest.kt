@@ -42,6 +42,9 @@ class InvoiceMinorsTest {
     fun `a missing number reads as words`() {
         assertEquals("No number", invoiceNumberLabel(" "))
         assertEquals("#1020", invoiceNumberLabel("1020"))
+        // #2917: a "#" typed into the number is not drawn twice.
+        assertEquals("#1026", invoiceNumberLabel(" #1026 "))
+        assertEquals("No number", invoiceNumberLabel("#"))
     }
 
     @Test

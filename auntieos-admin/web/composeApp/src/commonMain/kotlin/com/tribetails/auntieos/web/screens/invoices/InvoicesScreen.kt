@@ -1022,9 +1022,12 @@ private fun EmptyState() {
     )
 }
 
-/** #1609: the row's number, or "No number" in words rather than "#(none)". */
+/**
+ * #1609: the row's number, or "No number" in words rather than "#(none)".
+ * #2917: a "#" kept in the number itself is dropped, so no row reads "##1026".
+ */
 internal fun invoiceNumberLabel(number: String): String =
-    if (number.isBlank()) "No number" else "#${number.trim()}"
+    number.trim().trimStart('#').trim().let { if (it.isEmpty()) "No number" else "#$it" }
 /**
  * #1609: BILLED MEANS SENT. A draft has gone to nobody and a quote is an
  * estimate the household has not agreed to, so neither counts toward Billed
