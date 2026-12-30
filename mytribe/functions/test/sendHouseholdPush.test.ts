@@ -491,16 +491,19 @@ describe('#2913 which voice a sent push teaches', () => {
   it('HAPPY: a push that went out keeps her choice and her sentence', async () => {
     const ctx = seed({ ...EDITED, ...PUSH_ON });
     expect((await sendHouseholdPushHandler(req({ body: words, trainsVoices: ['auntie', 'laina'] }))).outcome).toBe('sent');
-    expect(ctx.docs[draftPath]).toMatchObject({ trainsVoices: ['auntie', 'laina'], ownWords: HERS, ownWordsBy: 'uid_admin' });
+    expect(ctx.docs['voice_choices/generated_draft__draft1']).toMatchObject({ trainsVoices: ['auntie', 'laina'], ownWords: HERS, actorUid: 'uid_admin' });
+    for (const field of ['trainsVoices', 'ownWords', 'ownWordsBy', 'ownWordsAtMs']) expect(ctx.docs[draftPath]).not.toHaveProperty(field);
+    expect(ctx.docs[draftPath]).toMatchObject({ pushOutcome: 'sent' });
   });
   it('starts on Auntie when the caller sends no choice', async () => {
     const ctx = seed({ ...EDITED, ...PUSH_ON });
     await sendHouseholdPushHandler(req({ body: words }));
-    expect(ctx.docs[draftPath]).toMatchObject({ trainsVoices: ['auntie'] });
+    expect(ctx.docs['voice_choices/generated_draft__draft1']).toMatchObject({ trainsVoices: ['auntie'] });
   });
   it('NEGATIVE: a held push reached nobody and teaches nothing', async () => {
     const ctx = seed({ [draftPath]: { ...DRAFT, generatedCopy: words }, 'kinfolk/fam1': { firstName: 'Test' } });
     expect((await sendHouseholdPushHandler(req({ body: words }))).outcome).toBe('held');
-    expect(ctx.docs[draftPath]).not.toHaveProperty('ownWords');
+    expect(ctx.docs[draftPath]).toMatchObject({ pushOutcome: 'held' });
+    expect(ctx.docs).not.toHaveProperty(['voice_choices/generated_draft__draft1']);
   });
 });

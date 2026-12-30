@@ -1065,33 +1065,47 @@ describe('deleteGeneratedDraft keeps every draft a household was sent (#2428)', 
 describe('#2913 which voice a sent draft teaches', () => {
   const HERS = 'He looked up at me like he had just won the county fair.';
   const edited = { ...emailArgs, body: `Biscuit is booked for Friday. ${HERS}` };
-  it('HAPPY: keeps the voices she picked and only the sentences she wrote', async () => {
+  it('HAPPY: keeps the voices she picked and only the sentences she wrote, apart from the draft (#2950)', async () => {
     const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
     await sendGeneratedDraftHandler(owner({ ...edited, trainsVoices: ['laina'] }));
-    expect(docs['generated_drafts/d1']).toMatchObject({
-      sentAt: expect.any(String),
+    expect(docs['generated_drafts/d1']).toMatchObject({ sentAt: expect.any(String) });
+    for (const field of ['trainsVoices', 'ownWords', 'ownWordsBy', 'ownWordsAtMs']) {
+      expect(docs['generated_drafts/d1']).not.toHaveProperty(field);
+    }
+    expect(docs['voice_choices/generated_draft__d1']).toEqual({
+      kind: 'generated_draft',
       trainsVoices: ['laina'],
       ownWords: HERS,
-      ownWordsBy: 'owner-1',
-      ownWordsAtMs: expect.any(Number),
+      actorUid: 'owner-1',
+      atMs: expect.any(Number),
     });
   });
   it('a camelCase draft is compared with its copy as it was before the send', async () => {
     const { docs } = db({ 'generated_drafts/d2': { ...TEXT_DRAFT }, ...HOUSEHOLD });
     await sendGeneratedDraftHandler(owner({ ...textArgs, body: `See you Friday. ${HERS}` }));
-    expect(docs['generated_drafts/d2']).toMatchObject({ trainsVoices: ['auntie'], ownWords: HERS });
+    expect(docs['voice_choices/generated_draft__d2']).toMatchObject({ trainsVoices: ['auntie'], ownWords: HERS });
   });
   it('a draft sent as it was generated teaches nothing', async () => {
     const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
     await sendGeneratedDraftHandler(owner({ ...emailArgs, body: EMAIL_DRAFT.generated_copy, trainsVoices: ['auntie', 'laina'] }));
-    expect(docs['generated_drafts/d1']!['ownWords']).toBe('');
+    expect(docs['generated_drafts/d1']).toMatchObject({ sentAt: expect.any(String) });
+    expect(docs).not.toHaveProperty(['voice_choices/generated_draft__d1']);
   });
   it('ERROR: a send the provider refused leaves no words to learn from', async () => {
     mocks.sendTemplatedEmail.mockRejectedValue(new Error('smtp2go refused the message'));
     const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
     await expect(sendGeneratedDraftHandler(owner(edited))).rejects.toBeDefined();
-    expect(docs['generated_drafts/d1']).not.toHaveProperty('ownWords');
-    expect(docs['generated_drafts/d1']).not.toHaveProperty('trainsVoices');
+    expect(docs['generated_drafts/d1']).not.toHaveProperty('sentAt');
+    expect(docs).not.toHaveProperty(['voice_choices/generated_draft__d1']);
+  });
+  it('NEGATIVE: a draft deleted while its send was in flight leaves no record either', async () => {
+    const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
+    mocks.sendTemplatedEmail.mockImplementation(async () => {
+      delete docs['generated_drafts/d1'];
+      return 'smtp-1';
+    });
+    await sendGeneratedDraftHandler(owner(edited));
+    expect(docs).not.toHaveProperty(['voice_choices/generated_draft__d1']);
   });
   it.each([[[]], [['nobody']], ['auntie']])('NEGATIVE: refuses %j as a voice choice and sends nothing', async (trainsVoices) => {
     db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
