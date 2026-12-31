@@ -49,6 +49,8 @@ const SHARED_EXPORTS: readonly string[] = [
   'paymentTermsSettingOf',
   'serviceDayOf',
   'firstServiceDay',
+  // #2916: the stored sentence of an older invoice, read as the portal reads it.
+  'householdTermsWords',
 ];
 
 /**
@@ -60,10 +62,6 @@ const KNOWN_SERVER_ONLY_EXPORTS: readonly string[] = [
   // what a CALLABLE accepts, which the admin states by sending a value from
   // INVOICE_TERMS_CODES rather than by re-declaring the schema.
   'InvoiceTermsCodeArg',
-  // #2920: rewords the sentence stored on an invoice made before the wording
-  // changed, as the portal reads it. The composer's preview only prints current
-  // sentences, from the table.
-  'householdTermsWords',
 ];
 
 /** Every top-level `export <kind> <name>` declaration in a file. */
@@ -166,5 +164,22 @@ describe('invoiceTerms export-set parity', () => {
       'The terms table in the mirror is not character-for-character the server table. One of the ' +
         'two is now offering terms, or printing words on a household bill, that the other does not.',
     ).toBe(table(SERVER_FILE));
+  });
+});
+describe('householdTermsWords parity (#2916)', () => {
+  it('rewords a stored sentence the way the server does', async () => {
+    const admin = await import('./invoiceTerms');
+    const server = await import('../../../mytribe/functions/src/lib/invoiceTerms');
+    const samples = [
+      'Due 3 days after the last visit',
+      'Due on the first visit',
+      'Due on receipt',
+      'Net 14, first visit and last visit',
+      '',
+    ];
+    for (const sample of samples) {
+      expect(admin.householdTermsWords(sample)).toBe(server.householdTermsWords(sample));
+    }
+    expect(admin.householdTermsWords(null)).toBe(server.householdTermsWords(null));
   });
 });

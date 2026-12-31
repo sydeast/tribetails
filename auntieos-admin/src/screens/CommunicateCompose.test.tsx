@@ -461,7 +461,7 @@ describe('CommunicateCompose screen', () => {
     await userEvent.type(screen.getByLabelText(/subject/i), 'Big news');
     await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
     await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
-    await screen.findByText(/Reached 3 of 3 kinfolk/);
+    await screen.findByText(/Reached 3 of 3 Kinfolk/);
 
     await userEvent.click(screen.getByRole('button', { name: /send another/i }));
     expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('');

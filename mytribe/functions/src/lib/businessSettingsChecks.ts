@@ -741,7 +741,7 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   autoStartTrackingOnVisitStart: bool('Auto-start tracking'),
   allowClientLocationSharing: bool('Location sharing'),
   trackingAccuracy: oneOf(TRACKING_ACCURACIES, 'Pick a tracking accuracy from the list.'),
-  arrivalRadiusMeters: wholeNumber(10, 5000, 'metres'),
+  arrivalRadiusMeters: wholeNumber(10, 5000, 'meters'),
   saveRoutesForDays: wholeNumber(1, 3650, 'days'),
   defaultEtaMinutes: wholeNumber(1, 1440, 'minutes'),
   etaMinuteOptions: optionList('minutes'),

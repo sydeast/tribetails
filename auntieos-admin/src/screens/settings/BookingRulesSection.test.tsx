@@ -276,13 +276,13 @@ describe('visitsTrackingPatch (pure)', () => {
    */
   it('refuses a radius tighter than a GPS fix would ever be, naming the field', () => {
     expect(visitsTrackingPatch({ ...base, arrivalRadiusMeters: '5' })).toEqual({
-      error: 'Arrival must be within: Enter 10 to 5000 metres.',
+      error: 'Arrival must be within: Enter 10 to 5000 meters.',
     });
   });
 
   it('refuses a radius so wide it is not a check', () => {
     expect(visitsTrackingPatch({ ...base, arrivalRadiusMeters: '5001' })).toMatchObject({
-      error: 'Arrival must be within: Enter 10 to 5000 metres.',
+      error: 'Arrival must be within: Enter 10 to 5000 meters.',
     });
   });
 
@@ -304,7 +304,7 @@ describe('visitsTrackingPatch (pure)', () => {
         requireArrivalDepartureVerification: false,
         arrivalRadiusMeters: '0',
       }),
-    ).toMatchObject({ error: 'Arrival must be within: Enter 10 to 5000 metres.' });
+    ).toMatchObject({ error: 'Arrival must be within: Enter 10 to 5000 meters.' });
   });
 });
 
@@ -404,7 +404,7 @@ describe('VisitsTrackingSection', () => {
     await user.type(radius, '2');
 
     // #1593: the sentence sits under the field it is about.
-    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 metres.');
+    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 meters.');
     expect(radius).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
@@ -599,14 +599,14 @@ describe('VisitsTrackingSection, each field carries its own refusal (#1593)', ()
 
   it('puts a server refusal for a field under that field', async () => {
     const user = userEvent.setup();
-    onSave.mockRejectedValue(refusal('arrivalRadiusMeters', 'Enter 10 to 5000 metres.'));
+    onSave.mockRejectedValue(refusal('arrivalRadiusMeters', 'Enter 10 to 5000 meters.'));
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
     const radius = screen.getByLabelText('Arrival must be within (meters)');
     await user.clear(radius);
     await user.type(radius, '300');
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter 10 to 5000 metres.')).toBeInTheDocument();
-    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 metres.');
+    expect(await screen.findByText('Enter 10 to 5000 meters.')).toBeInTheDocument();
+    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 meters.');
     expect(screen.queryByText('Save failed')).toBeNull();
   });
 

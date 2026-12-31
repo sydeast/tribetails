@@ -273,7 +273,7 @@ describe('field checks: the 2026-11-05 QA walk', () => {
     expect(one('specialHours', ['2025-12-24|half day'], keptSpecial)).toBeNull();
   });
   it('visits and tracking and booking rules: the #519 ranges', () => {
-    expect(one('arrivalRadiusMeters', 9)).toBe('Enter 10 to 5000 metres.');
+    expect(one('arrivalRadiusMeters', 9)).toBe('Enter 10 to 5000 meters.');
     expect(one('arrivalRadiusMeters', 150)).toBeNull();
     expect(one('saveRoutesForDays', 0)).toBe('Enter 1 to 3650 days.');
     expect(one('travelBufferMinutes', 481)).toBe('Enter 0 to 480 minutes.');
