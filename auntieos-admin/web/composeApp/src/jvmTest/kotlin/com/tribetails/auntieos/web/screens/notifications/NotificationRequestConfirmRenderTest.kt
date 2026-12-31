@@ -113,6 +113,25 @@ class NotificationRequestConfirmRenderTest {
         onNodeWithContentDescription("Open linked item", useUnmergedTree = true).assertExists()
     }
 
+    // #2944: the older notice comes first here, so the screen has to pick the newest itself.
+    @Test
+    fun aRequestWithTwoNoticesIsListedOnceAsTheNewest() = runDesktopComposeUiTest {
+        seed(
+            request("n0", "req_new").copy(title = "An earlier notice", createdAt = "2026-11-11T16:50:00Z"),
+            request("n1", "req_new"),
+        )
+        setContent { AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient()) } }
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithContentDescription("Approve booking", useUnmergedTree = true).fetchSemanticsNodes().size == 2
+        }
+        onAllNodesWithText("Needs a decision", ignoreCase = true)[0].performClick()
+        waitForIdle()
+        assertEquals(1, onAllNodesWithContentDescription("Approve booking", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithContentDescription("Deny booking", useUnmergedTree = true).fetchSemanticsNodes().size)
+        onNodeWithText("Kinfolk requested a KinCare visit", useUnmergedTree = true).assertExists()
+        onNodeWithText("An earlier notice", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test
     fun openOnARequestRowHandsBackTheHouseholdAndRequest() = runDesktopComposeUiTest {
         seed(request("n1", "req_new"))
