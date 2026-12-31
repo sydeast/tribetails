@@ -668,7 +668,7 @@ fun KinfolkProfileScreen(
                         tales.forEachIndexed { i, r ->
                             AuntieKeyValueRow(
                                 label = r.title.ifBlank { if (r.serviceType.isBlank()) "KinTale" else LocalServiceCatalog.current.nameOf(r.serviceType) },
-                                value = (r.sentAt.ifBlank { r.visitDate }).take(10).ifBlank { null },
+                                value = (r.sentAt.ifBlank { r.visitDate }).let { com.tribetails.auntieos.web.ui.AdminTime.stampDay(it) ?: it }.ifBlank { null },
                                 // K1: open the tale. sessionId routes to KinTaleReportScreen.
                                 onValueClick = r.sessionId.takeIf { it.isNotBlank() }?.let { sid -> { onOpenTale(sid) } },
                                 showDivider = i != tales.lastIndex,
@@ -748,7 +748,7 @@ fun KinfolkProfileScreen(
                         invs.forEachIndexed { i, inv ->
                             AuntieKeyValueRow(
                                 label = inv.invoiceNumber.ifBlank { "Invoice" } +
-                                    (if (inv.date.isNotBlank()) " · ${inv.date.take(10)}" else ""),
+                                    (if (inv.date.isNotBlank()) " · ${com.tribetails.auntieos.web.ui.AdminTime.stampDay(inv.date) ?: inv.date}" else ""),
                                 value = formatMoney(if (inv.amountDue > 0) inv.amountDue else inv.total),
                                 valueMono = true,
                                 showDivider = i != invs.lastIndex,
@@ -1057,7 +1057,7 @@ private fun DossierBody(dossier: FirestoreResult<Dossier?>) {
                 AuntieNoteCallout(text = stripDossierSources(d.rawSummary), dashed = false, italic = false)
                 if (d.lastReconciledAt.isNotBlank()) {
                     Text(
-                        "Last enriched ${d.lastReconciledAt.take(10)}",
+                        "Last enriched ${com.tribetails.auntieos.web.ui.AdminTime.stampDay(d.lastReconciledAt) ?: d.lastReconciledAt}",
                         style = AuntieTheme.typography.labelSmall,
                         color = c.textFaint,
                     )

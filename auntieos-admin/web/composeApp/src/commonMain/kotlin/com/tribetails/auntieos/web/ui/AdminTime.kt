@@ -57,6 +57,25 @@ object AdminTime {
         com.tribetails.auntieos.web.screens.schedule.businessDateTimeOf(raw.trim(), zone)
             ?.let { date(it.year, it.monthNumber, it.dayOfMonth) }
 
+    /**
+     * The day a stored stamp names, as "Nov 10, 2026" (#2914). A bare `yyyy-MM-dd`
+     * is a calendar day and is read by its own digits, so no zone can move it. An
+     * instant is read on [zone]. Null when the text is neither: the caller shows
+     * what is stored.
+     */
+    fun stampDay(
+        raw: String?,
+        zone: kotlinx.datetime.TimeZone = kotlinx.datetime.TimeZone.currentSystemDefault(),
+    ): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        if (DAY_KEY.matches(text)) {
+            val (y, mo, d) = DAY_KEY.matchEntire(text)!!.destructured
+            return runCatching { kotlinx.datetime.LocalDate(y.toInt(), mo.toInt(), d.toInt()) }.getOrNull()
+                ?.let { date(it.year, it.monthNumber, it.dayOfMonth) }
+        }
+        return storedDay(text, zone)
+    }
     /** A `yyyy-MM-dd` day key as "Nov 10, 2026"; anything else comes back as it was. */
     fun dayKeyLabel(key: String): String {
         val m = DAY_KEY.matchEntire(key) ?: return key

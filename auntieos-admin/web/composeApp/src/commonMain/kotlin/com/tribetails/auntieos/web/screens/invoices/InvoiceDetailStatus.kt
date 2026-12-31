@@ -128,7 +128,7 @@ fun invoiceDetailBadgeFor(invoice: Invoice, todayKey: String): InvoiceDetailBadg
     val state = invoiceStateOrNull(invoice)
     val overdue = invoiceIsOverdue(invoice, todayKey)
     val partPaid = invoicePartPaidOf(invoice)
-    val due = invoice.dueDate.trim().take(10)
+    val due = com.tribetails.auntieos.web.ui.AdminTime.stampDay(invoice.dueDate) ?: invoice.dueDate.trim().take(10)
     if (overdue) {
         // #1976 (ruling 2026-12-01): PAST DUE, with the portal's two lines:
         // "$X of $Y paid" when part paid, and "Due <date>, now past due".

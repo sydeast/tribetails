@@ -19,6 +19,7 @@ import { PrimaryButton, GhostButton } from '../../components/Buttons';
 import { Toggle } from '../../components/Toggle';
 import { DEFAULT_BUSINESS_TIME_ZONE } from '../../lib/businessOperations';
 import { closureNameError, hoursRangeError, todayInZone, upcomingDateError } from '../../lib/settingsChecks';
+import { dayKeyLabel } from '../../lib/time';
 import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
 import './TimeOffEditor.css';
@@ -451,7 +452,7 @@ export function TimeOffEditor({ data, onSave }: TimeOffEditorProps) {
             <ul className="timeOff__impactList">
               {closureImpact.map((hit) => (
                 <li key={hit.date}>
-                  {hit.date}: {hit.sessionCount} visit{hit.sessionCount === 1 ? '' : 's'} ({hit.holidayName})
+                  {dayKeyLabel(hit.date)}: {hit.sessionCount} visit{hit.sessionCount === 1 ? '' : 's'} ({hit.holidayName})
                 </li>
               ))}
             </ul>

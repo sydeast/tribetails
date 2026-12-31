@@ -9,6 +9,7 @@ import {
 import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
 import { str, arr } from './coerce';
 import { cutWhole } from './cutText';
+import { formatStampDay } from './time';
 import { businessInstantMs } from './businessZoneTime';
 import { DEFAULT_BUSINESS_TIME_ZONE } from './businessOperations';
 import { isKinInCare } from '../api/directory';
@@ -920,7 +921,10 @@ export function pendingTaleRows(
           .map((line) => line.trim())
           .find((line) => line !== '') ?? '';
       const household = draftHousehold(d);
-      const created = draftCreatedAt(d).slice(0, 10);
+      // #2914: the day in the admin shape ("Nov 12, 2026"), read on the viewer's
+      // calendar the way the KinTales lists read it, never the stored text's first
+      // ten characters (the UTC day, in ISO form).
+      const created = formatStampDay(draftCreatedAt(d)) ?? '';
       // #1598 ruling (2026-11-05): a written but unsent KinTale is a "Draft"
       // everywhere, Home included. Every row here is unsent (filtered above),
       // so the word is constant; the stored status (`pending`, `generated`)
@@ -958,7 +962,7 @@ export function waitingTaleRows(
         .map((line) => line.trim())
         .find((line) => line !== "") ?? "";
     const created = str(r.createdAt);
-    const meta = ["DRAFT", str(r.kinfolkName).trim(), created.slice(0, 10)]
+    const meta = ["DRAFT", str(r.kinfolkName).trim(), formatStampDay(created) ?? ""]
       .filter((p) => p !== "")
       .join(" · ");
     return {

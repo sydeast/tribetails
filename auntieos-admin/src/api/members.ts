@@ -19,6 +19,7 @@
  */
 
 import { call } from '../lib/fns';
+import { formatStampDay } from '../lib/time';
 
 export type MemberRole = 'PRIMARY' | 'SECONDARY';
 export type MemberStatus = 'INVITED' | 'ACTIVE' | 'SUSPENDED';
@@ -509,14 +510,13 @@ export function inviteStatusLabel(status: InviteStatus): string {
 }
 
 /**
- * `2026-05-20` from an ISO string. Returns null for null or unparseable input
+ * "May 20, 2026" from an ISO string, on the viewer's calendar (#2914: it was
+ * `2026-05-20`, the UTC day). Returns null for null or unparseable input
  * rather than a today's-date stand-in, so a missing timestamp reads as missing.
  */
 export function formatInviteDate(iso: string | null): string | null {
   if (iso === null) return null;
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return null;
-  return new Date(ms).toISOString().slice(0, 10);
+  return formatStampDay(iso);
 }
 
 /**

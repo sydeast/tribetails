@@ -120,9 +120,9 @@ describe('listHouseholdInvites', () => {
           status: 'EMAIL_SENT',
           effectiveStatus: 'EMAIL_SENT',
           redeemable: true,
-          createdAt: '2026-05-26T00:00:00.000Z',
-          sentToInviteeAt: '2026-05-26T00:01:00.000Z',
-          expiresAt: '2026-06-09T00:00:00.000Z',
+          createdAt: '2026-05-26T12:00:00.000Z',
+          sentToInviteeAt: '2026-05-26T12:00:00.000Z',
+          expiresAt: '2026-06-09T12:00:00.000Z',
           revokedAt: null,
           acceptedUid: null,
         },
@@ -198,7 +198,7 @@ describe('listAllInvites', () => {
           status: 'PENDING',
           effectiveStatus: 'PENDING',
           redeemable: true,
-          createdAt: '2026-08-01T00:00:00.000Z',
+          createdAt: '2026-08-01T12:00:00.000Z',
         },
       ],
     });
@@ -227,9 +227,9 @@ describe('listAllInvites', () => {
       status: 'EMAIL_SENT',
       effectiveStatus: 'EXPIRED',
       redeemable: false,
-      createdAt: '2026-05-20T00:00:00.000Z',
-      sentToInviteeAt: '2026-05-20T00:01:00.000Z',
-      expiresAt: '2026-06-03T00:00:00.000Z',
+      createdAt: '2026-05-20T12:00:00.000Z',
+      sentToInviteeAt: '2026-05-20T12:00:00.000Z',
+      expiresAt: '2026-06-03T12:00:00.000Z',
       revokedAt: null,
       acceptedUid: null,
     };
@@ -360,7 +360,7 @@ describe('display helpers', () => {
   });
 
   it('formats a date, and returns null for a missing or unparseable one rather than today', () => {
-    expect(formatInviteDate('2026-05-26T13:45:00.000Z')).toBe('2026-05-26');
+    expect(formatInviteDate('2026-05-26T13:45:00.000Z')).toBe('May 26, 2026');
     expect(formatInviteDate(null)).toBeNull();
     expect(formatInviteDate('whenever')).toBeNull();
   });

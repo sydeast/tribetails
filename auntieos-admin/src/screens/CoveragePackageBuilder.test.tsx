@@ -746,16 +746,16 @@ describe('CoveragePackageBuilder refused entries keep no typed prefix (issue #20
 });
 /**
  * #1858. The line at the top of a tier ("The 2h day fits inside the 24h max gap,
- * so this tier is one check-in at 12:00 PM.") was written once, when the tier was
+ * so this tier is one check-in at 12:00.") was written once, when the tier was
  * built, and stored on the package. It went on saying 24h after Max gap became 6
  * and stayed on a package whose visit had been removed. It is now worked out from
  * the rules and the visits on screen.
  */
 describe('CoveragePackageBuilder package note (issue #1858)', () => {
   const stored = (): { packages: Record<string, unknown>[] } => JSON.parse(window.localStorage.getItem('tt-coverage-quote-v1')!);
-  /** A 3 hour day with no pinned visit: every tier is one check-in at 12:30 PM. */
+  /** A 3 hour day with no pinned visit: every tier is one check-in at 12:30. */
   const shortDay = (maxGapHours: number) => ({ wakeStart: '11:00', wakeEnd: '14:00', maxGapHours, pinnedTimes: [] });
-  const note = (hours: number): string => `The 3h day fits inside the ${hours}h max gap, so this tier is one check-in at 12:30 PM.`;
+  const note = (hours: number): string => `The 3h day fits inside the ${hours}h max gap, so this tier is one check-in at 12:30.`;
   const notes = (): string[] => [...document.querySelectorAll('.cpb__pkgNote')].map((el) => el.textContent ?? '');
   const cards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('.cpb__pkg')];
   const gap = () => screen.getByLabelText('Max gap between visits (hrs)') as HTMLInputElement;
@@ -783,7 +783,7 @@ describe('CoveragePackageBuilder package note (issue #1858)', () => {
       packages: [{
         id: 'b', name: 'Balance',
         visits: [{ id: 'vb', time: 720, durationId: '30Minute', label: 'Check-in' }],
-        note: 'The 2h day fits inside the 24h max gap, so this tier is one check-in at 12:00 PM.',
+        note: 'The 2h day fits inside the 24h max gap, so this tier is one check-in at 12:00.',
       }],
       tiersSeeded: true,
     });
@@ -807,7 +807,7 @@ describe('CoveragePackageBuilder package note (issue #1858)', () => {
     expect(notes()).toEqual([note(6), note(6)]);
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(notes()).toEqual([note(6), note(6), note(6)]);
-    // Moving the check-in off 12:30 PM makes the sentence untrue, so it goes.
+    // Moving the check-in off 12:30 makes the sentence untrue, so it goes.
     fireEvent.change(within(cards()[0]!).getByLabelText('Visit time'), { target: { value: '09:00' } });
     expect(cards()[0]!.querySelector('.cpb__pkgNote')).toBeNull();
     expect(notes()).toHaveLength(2);

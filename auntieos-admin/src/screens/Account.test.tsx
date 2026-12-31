@@ -597,7 +597,7 @@ describe('Account security and meta block', () => {
     expect(screen.queryByText('op-1-abcdefghij')).toBeNull();
     // authDateLabel renders in the operator's own wall-clock zone, so assert
     // the day rather than a fixed hour.
-    expect(screen.getByText(/^Jul 16, 2026,/)).toBeInTheDocument();
+    expect(screen.getByText(/^Jul 16, 2026 /)).toBeInTheDocument();
   });
 
   it('shows the sandbox tribe for a test admin', async () => {

@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.media
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.data.model.viewableImageUrl
 import com.composables.icons.lucide.*
 import com.composables.icons.lucide.Lucide
@@ -777,9 +778,7 @@ internal fun mediaMetaLine(
      */
     uploaderNames: Map<String, String> = emptyMap(),
 ): String {
-    val date = uploadedAt.trim().take(10)
-        .takeIf { it.length == 10 && it[4] == '-' && it[7] == '-' }
-        .orEmpty()
+    val date = AdminTime.stampDay(uploadedAt).orEmpty()
     // #1882: a uid the staff list does not know, or an email, is not a name.
     // The line keeps the date rather than print either.
     val author = uploadedBy.trim()

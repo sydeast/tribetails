@@ -1669,7 +1669,7 @@ describe('the payments panel', () => {
     );
     render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
     expect(await screen.findByText('check')).toBeInTheDocument();
-    expect(screen.getByText('2026-07-20')).toBeInTheDocument();
+    expect(screen.getByText('Jul 20, 2026')).toBeInTheDocument();
     expect(screen.getByText('#881')).toBeInTheDocument();
     expect(screen.getByText('Collected').closest('tr')).toHaveTextContent('$20.00');
     expect(screen.getByText('Still owed').closest('tr')).toHaveTextContent('$20.00');
@@ -1877,7 +1877,7 @@ describe('the linked visits panel', () => {
     );
     render(<InvoiceDetail invoice={entry({ sessionIds: ['s1'] })} onClose={vi.fn()} />);
     expect(await screen.findByText('Dog walking')).toBeInTheDocument();
-    expect(screen.getByText('2026-07-10')).toBeInTheDocument();
+    expect(screen.getByText('Jul 10, 2026')).toBeInTheDocument();
     expect(screen.getByText('30 min')).toBeInTheDocument();
     expect(screen.getByText('completed')).toBeInTheDocument();
   });
@@ -3042,7 +3042,7 @@ describe('payment history columns', () => {
   it('a checkout payment says Klarna and its day, never "stripe" or "no date recorded"', async () => {
     renderWithRow({ method: 'stripe', methodLabel: 'Klarna', date: '2026-11-20', reference: 'pi_1' });
     expect(await ledgerCellText(6)).toBe('Klarna');
-    expect(await ledgerCellText(0)).toBe('2026-11-20');
+    expect(await ledgerCellText(0)).toBe('Nov 20, 2026');
     expect(screen.queryByText('stripe')).toBeNull();
     expect(screen.queryByText('no date recorded')).toBeNull();
   });
@@ -3077,7 +3077,7 @@ describe('payment history columns', () => {
       appliedInvoiceNumber: '1029',
       date: 'February 17, 2026',
     });
-    expect(await screen.findByText('February 17, 2026')).toBeInTheDocument();
+    expect(await screen.findByText('Feb 17, 2026')).toBeInTheDocument();
     expect(screen.getByText('$137.50')).toBeInTheDocument();
     expect(screen.getByText('#1029')).toBeInTheDocument();
     expect(screen.getByText('$127.50')).toBeInTheDocument();

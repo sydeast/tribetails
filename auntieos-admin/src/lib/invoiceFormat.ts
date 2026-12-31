@@ -18,6 +18,7 @@
  * invoice is in.
  */
 import type { InvoiceState } from '../api/invoices';
+import { formatCalendarDay } from './time';
 
 /** NaN/Infinity read as "no evidence", never as a false 0 that could tip a comparison the wrong way. */
 function financeNumber(v: number): number {
@@ -262,25 +263,21 @@ export function isUnreadableDueDate(raw: string): boolean {
   return raw.trim() !== '' && invoiceDayOrNull(raw) === null;
 }
 /**
- * "May 21" for a parseable date, or the raw string verbatim when it isn't
- * (fail-loud: show what's stored). Pass `refIso` (a local YYYY-MM-DD, e.g.
- * today) to disambiguate cross-year dates: a date whose year differs from the
- * reference gets the year appended ("May 21, 2025"), so a prior-year invoice
- * never silently reads as this year. Omit `refIso` for the bare month/day.
+ * "May 21, 2026" for a day an invoice names (#1828: the admin writes a day as
+ * "Nov 10, 2026", always with the year), or the stored text verbatim when it
+ * names none (fail-loud: show what is stored, never a guessed day).
+ *
+ * The day is read from the stored characters and nothing else, so no time zone
+ * can move it: `2026-11-12` is Nov 12 on every device. `refIso` is accepted for
+ * the callers written when the year was dropped for the current one; it no
+ * longer changes the result.
  */
 export function humanizeDate(raw: string, refIso?: string): string {
+  void refIso;
   const iso = invoiceDayOrNull(raw);
-  if (!iso) return raw.trim();
-  const month = Number(iso.slice(5, 7));
-  const day = Number(iso.slice(8, 10));
-  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const name = names[month - 1];
-  if (!name) return raw.trim();
-  const year = iso.slice(0, 4);
-  const showYear = refIso !== undefined && year !== refIso.slice(0, 4);
-  return showYear ? `${name} ${day}, ${year}` : `${name} ${day}`;
+  // A shape the server accepts but the calendar does not (2026-13-45) is shown as stored.
+  return (iso && formatCalendarDay(iso)) || raw.trim();
 }
-
 /**
  * True only when the STORED state is `open` (a real, unpaid, non-draft/quote/
  * credit balance) AND the dueDate parses to an ISO date strictly before

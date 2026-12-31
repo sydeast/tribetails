@@ -148,7 +148,7 @@ describe('invoiceDayOrNull (#1570)', () => {
   it('counts the walk invoice overdue, 114 days past on the walk day', () => {
     expect(isInvoiceOverdue('open', 'July 14, 2026', '2026-11-05')).toBe(true);
     expect(invoiceDaysOverdue('open', 'July 14, 2026', '2026-11-05')).toBe(114);
-    expect(humanizeDate('July 14, 2026', '2026-11-05')).toBe('Jul 14');
+    expect(humanizeDate('July 14, 2026', '2026-11-05')).toBe('Jul 14, 2026');
   });
   it('calls a present due date that names no day unreadable, and a blank one not', () => {
     expect(isUnreadableDueDate('07/14/2026')).toBe(true);
@@ -159,20 +159,20 @@ describe('invoiceDayOrNull (#1570)', () => {
 });
 describe('humanizeDate', () => {
   it('formats a parseable date without zero-padding the day', () => {
-    expect(humanizeDate('2026-06-02T12:00:00Z')).toBe('Jun 2');
+    expect(humanizeDate('2026-06-02T12:00:00Z')).toBe('Jun 2, 2026');
   });
 
   it('echoes the raw text when unparseable, rather than hiding it', () => {
     expect(humanizeDate('Net 14')).toBe('Net 14');
   });
 
-  it('appends the year only when it differs from the reference (no silent wrong-year)', () => {
-    // Same year as the reference: bare month/day.
-    expect(humanizeDate('2026-05-21', '2026-07-16')).toBe('May 21');
-    // Prior year: the year is shown so it never reads as this year.
+  it('always names the year, whatever the reference day is (#2914)', () => {
+    // Same year as the reference: still with the year.
+    expect(humanizeDate('2026-05-21', '2026-07-16')).toBe('May 21, 2026');
+    // Prior year.
     expect(humanizeDate('2025-05-21', '2026-07-16')).toBe('May 21, 2025');
-    // No reference: back-compat, bare month/day.
-    expect(humanizeDate('2025-05-21')).toBe('May 21');
+    // No reference.
+    expect(humanizeDate('2025-05-21')).toBe('May 21, 2025');
   });
 });
 

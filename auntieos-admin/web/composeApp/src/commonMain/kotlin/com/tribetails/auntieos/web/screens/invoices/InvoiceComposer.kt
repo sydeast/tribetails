@@ -120,7 +120,8 @@ fun visitDayLabel(raw: String, todayIso: String, zone: TimeZone = businessTimeZo
     val name = MONTHS.getOrNull(month - 1) ?: return raw.trim()
     val day = iso.substring(8, 10).toIntOrNull() ?: return raw.trim()
     val year = iso.substring(0, 4)
-    return if (year != todayIso.take(4)) "$name $day, $year" else "$name $day"
+    // #2914: always with the year ("Aug 11, 2026"); [todayIso] no longer changes it.
+    return "$name $day, $year"
 }
 
 /**

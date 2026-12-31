@@ -46,6 +46,7 @@ import { OverdueVisitsWidget } from './OverdueVisitsWidget';
 import { PetBreakdownWidget } from './PetBreakdownWidget';
 import { FrequentFlyersWidget } from './FrequentFlyersWidget';
 import { HolidayRunwayWidget } from './HolidayRunwayWidget';
+import { dayKeyLabel } from '../../lib/time';
 
 const TODAY = localDateIso(new Date());
 /** A no-offset local clock time today, so its LOCAL day-key is today anywhere. */
@@ -379,7 +380,7 @@ describe('KinTalesPendingWidget', () => {
 
     expect(screen.getByText('KinTale')).toBeInTheDocument();
     expect(screen.getByText('Biscuit had a lovely time.')).toBeInTheDocument();
-    expect(screen.getByText(`DRAFT · Sara · ${TODAY}`)).toBeInTheDocument();
+    expect(screen.getByText(`DRAFT · Sara · ${dayKeyLabel(TODAY)}`)).toBeInTheDocument();
   });
 
   it('#1563: every row opens its own draft', async () => {

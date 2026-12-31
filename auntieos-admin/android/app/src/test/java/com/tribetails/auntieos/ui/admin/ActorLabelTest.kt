@@ -87,20 +87,20 @@ class ActorLabelTest {
 
     @Test
     fun aFrameThatDiffersFromTheDefaultNamesWhoSavedIt() {
-        val saved = frame(mapOf("footerText" to "Thanks"), "2026-11-11T19:45:00.000Z", uid)
-        assertEquals("Last saved 2026-11-11 by Syd East", emailFrameDetail(saved, staff))
+        val saved = frame(mapOf("footerText" to "Thanks"), "2026-11-11T12:00:00.000Z", uid)
+        assertEquals("Last saved Nov 11, 2026 by Syd East", emailFrameDetail(saved, staff))
     }
 
     @Test
     fun anUnknownSaverReadsAsAnAdminNeverTheUid() {
-        val saved = frame(mapOf("footerText" to "Thanks"), "2026-11-11T19:45:00.000Z", uid)
-        assertEquals("Last saved 2026-11-11 by an Admin", emailFrameDetail(saved, emptyList()))
+        val saved = frame(mapOf("footerText" to "Thanks"), "2026-11-11T12:00:00.000Z", uid)
+        assertEquals("Last saved Nov 11, 2026 by an Admin", emailFrameDetail(saved, emptyList()))
     }
 
     @Test
     fun theUidIsNotPrintedWhileTheRosterIsStillBeingRead() {
-        val saved = frame(mapOf("footerText" to "Thanks"), "2026-11-11T19:45:00.000Z", uid)
-        assertEquals("Last saved 2026-11-11", emailFrameDetail(saved, null))
+        val saved = frame(mapOf("footerText" to "Thanks"), "2026-11-11T12:00:00.000Z", uid)
+        assertEquals("Last saved Nov 11, 2026", emailFrameDetail(saved, null))
     }
 
     @Test
@@ -111,7 +111,7 @@ class ActorLabelTest {
     @Test
     fun nothingStoredIsTheDefaultFrameEvenWhenAStampCameWithIt() {
         // #1989: what an older server answered after the last field was cleared.
-        val cleared = frame(emptyMap(), "2026-11-11T19:45:00.000Z", uid)
+        val cleared = frame(emptyMap(), "2026-11-11T12:00:00.000Z", uid)
         assertEquals("Using the default frame", emailFrameDetail(cleared, staff))
     }
 }

@@ -14,8 +14,8 @@ class TaleRowMetaTest {
 
     @Test
     fun `a pending draft reads DRAFT, not PENDING`() {
-        val d = Draft(id = "a", status = "pending", kinfolkName = "Robyn", createdOn = "2026-05-23T22:23:00Z")
-        assertEquals("DRAFT · Robyn · 2026-05-23", taleRowMeta(d))
+        val d = Draft(id = "a", status = "pending", kinfolkName = "Robyn", createdOn = "2026-05-23T12:00:00Z")
+        assertEquals("DRAFT · Robyn · May 23, 2026", taleRowMeta(d))
     }
 
     @Test

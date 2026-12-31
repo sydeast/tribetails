@@ -16,6 +16,8 @@ import {
   minutesToInput,
   parseMaxGapHours,
   minutesToTime,
+  minutesToClock,
+  adminDayLabel,
   normalizePackage,
   packageNote,
   packagesFromPatterns,
@@ -605,7 +607,7 @@ function Builder({ settings }: BuilderProps) {
   const overnightEndLabel = (pkg: Package): string => {
     const s = timeToMinutes(pkg.overnightStart);
     if (s === null || !overnightDuration) return '';
-    return minutesToTime(s + (Number(overnightDuration.minutes) || 0));
+    return minutesToClock(s + (Number(overnightDuration.minutes) || 0));
   };
 
   // Start date now defaults to today, so it no longer signals "there is a quote
@@ -710,8 +712,8 @@ function Builder({ settings }: BuilderProps) {
           </label>
         </div>
         <p className="cpb__hint">
-          Lengths and prices come from your KinCare types in Settings. A KinCare type with "overnight" in its name is priced as a
-          window: a 12hr overnight from 9:00 PM runs to 9:00 AM, so anything before then is already covered.
+          Lengths and prices come from your KinCare types in Settings. A KinCare type whose name contains "overnight" prices as a
+          window: a 12hr overnight from 21:00 runs to 09:00, so anything before then is already covered.
         </p>
 
         <div className="cpb__pinned">
@@ -722,7 +724,7 @@ function Builder({ settings }: BuilderProps) {
           {rules.pinnedTimes.map((p) => (
             <div key={p.id} className="cpb__pinnedRow">
               <span className="cpb__pinnedLabel">{p.label}</span>
-              <span className="cpb__pinnedTime">{p.time ? minutesToTime(timeToMinutes(p.time) ?? 0) : ''}</span>
+              <span className="cpb__pinnedTime">{p.time ? minutesToClock(timeToMinutes(p.time) ?? 0) : ''}</span>
               <span className="cpb__pinnedDuration">{durations.find((d) => d.id === p.durationId)?.label ?? ''}</span>
               <IconButton icon={<TrashGlyph />} label={`Remove ${p.label}`} destructive size={30} onClick={() => removePinned(p.id)} />
             </div>
@@ -847,9 +849,9 @@ function Builder({ settings }: BuilderProps) {
                         type="button"
                         className={pkg.overnightNights[i] ? 'cpb__nightChip cpb__nightChip--on' : 'cpb__nightChip'}
                         onClick={() => toggleOvernight(pkg.id, i)}
-                        title={`Night of ${dateLabel(startDate, i) || `day ${i + 1}`}`}
+                        title={`Night of ${adminDayLabel(startDate, i) || `day ${i + 1}`}`}
                       >
-                        {dateLabel(startDate, i, { month: 'short', day: 'numeric' }) || `N${i + 1}`}
+                        {adminDayLabel(startDate, i) || `N${i + 1}`}
                       </button>
                     ))}
                   </div>
@@ -1068,11 +1070,11 @@ function DayDetailRow({
       <div className="cpb__nightRowTop">
         <span className="cpb__nightRowLabel">
           Day {row.dayIndex + 1}
-          {startDate ? <span className="cpb__nightRowDate">{dateLabel(startDate, row.dayIndex)}</span> : null}
+          {startDate ? <span className="cpb__nightRowDate">{adminDayLabel(startDate, row.dayIndex)}</span> : null}
         </span>
         <span className="cpb__nightToggleNote">
           {row.isOvernight && row.overnightStartMin !== null
-            ? `Overnight: ${row.overnightLabel} from ${minutesToTime(row.overnightStartMin)}`
+            ? `Overnight: ${row.overnightLabel} from ${minutesToClock(row.overnightStartMin)}`
             : row.canOvernight
               ? 'No overnight'
               : 'Household home, no overnight'}
@@ -1119,7 +1121,7 @@ function DayDetailRow({
             </button>
             {row.isOvernight && row.overnightStartMin !== null ? (
               <p className="cpb__dayEditOvernight">
-                + {row.overnightLabel} from {minutesToTime(row.overnightStartMin)} · {formatUsd(row.overnightCost)}
+                + {row.overnightLabel} from {minutesToClock(row.overnightStartMin)} · {formatUsd(row.overnightCost)}
               </p>
             ) : null}
           </div>

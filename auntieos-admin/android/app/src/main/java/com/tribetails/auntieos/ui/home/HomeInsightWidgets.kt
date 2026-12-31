@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.home
 
+import com.tribetails.auntieos.domain.AdminTime
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -676,7 +677,7 @@ internal fun ExpenseLogWidget(
                                         color = c.textPrimary,
                                     )
                                     if (e.occurredAt.isNotBlank()) {
-                                        Text(e.occurredAt.take(10), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                                        Text(AdminTime.stampDay(e.occurredAt) ?: e.occurredAt, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                                     }
                                 }
                                 Text(formatCents(e.amountCents), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)

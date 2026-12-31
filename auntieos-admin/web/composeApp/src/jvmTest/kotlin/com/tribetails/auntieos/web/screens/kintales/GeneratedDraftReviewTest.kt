@@ -152,8 +152,8 @@ class GeneratedDraftReviewTest {
     @Test
     fun homeRowMetaSaysDraftWhateverTheStoredStatus() {
         assertEquals(
-            "DRAFT · Robyn · 2026-05-23",
-            taleRowMeta(GeneratedDraft(_id = "a", status = "pending", kinfolkName = "Robyn", createdOn = "2026-05-23T22:23:00Z")),
+            "DRAFT · Robyn · May 23, 2026",
+            taleRowMeta(GeneratedDraft(_id = "a", status = "pending", kinfolkName = "Robyn", createdOn = "2026-05-23T12:00:00Z")),
         )
         assertEquals(
             "DRAFT · Olivia",
