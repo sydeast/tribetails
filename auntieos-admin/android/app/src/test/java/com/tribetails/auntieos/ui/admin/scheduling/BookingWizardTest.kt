@@ -355,7 +355,7 @@ class BookingWizardTest {
         val state = readyState()
             .copy(allKinMode = false, kinIds = listOf("kin-a"))
             .toggleDate(tuesday)
-            .copy(emailConfirmation = true, notes = "  Gate code 1234  ")
+            .copy(notes = "  Gate code 1234  ")
 
         val submission = bookingSubmission(state, roster)
 
@@ -367,9 +367,6 @@ class BookingWizardTest {
         assertTrue(submission.visits.all { it.serviceName == "Dog Walking" })
         assertTrue(submission.visits.all { it.endTimeMs == null })
         assertEquals("new-invoice", submission.billing.mode)
-        assertTrue(submission.communication.emailConfirmation)
-        // #1863: no per-booking "Exact times" choice; the business's mode decides.
-        assertNull(submission.communication.timeVisibility)
         assertEquals("Gate code 1234", submission.staffNotes)
         assertEquals(false, submission.overrideBusyConflict)
     }

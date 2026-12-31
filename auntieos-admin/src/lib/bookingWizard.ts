@@ -21,7 +21,8 @@ import type {
  *                            calendar, and a per-day list of visits with their
  *                            own time, service and place
  *   4 Invoice Options        how this booking is meant to be billed
- *   5 Review & Confirm       totals, billing, communication, private notes
+ *   5 Review & Confirm       totals, billing, who is told once it is booked,
+ *                            private notes
  *
  * WHAT THE THIRD PNG ACTUALLY SHOWS, and what this models because of it: a
  * "Daily Visit Schedule" panel of visit rows (time, place, service) under the
@@ -80,13 +81,6 @@ export interface BillingChoice {
   mode: 'new-invoice';
 }
 
-export interface CommunicationChoice {
-  /** Send the household a confirmation email. Off by default, per the mock. */
-  emailConfirmation: boolean;
-  // #1863: no per-booking "Exact times" choice. What a household sees is the
-  // business's one Time Blocks | Exact times mode, set in Settings.
-}
-
 export interface WizardState {
   kinfolkId: string;
   /**
@@ -121,7 +115,6 @@ export interface WizardState {
   weeklyDays: number[];
   weeks: number;
   billing: BillingChoice;
-  communication: CommunicationChoice;
   /** Private notes, from the Review step. Sent as the booking's `notes`. */
   notes: string;
   /**
@@ -164,7 +157,6 @@ export function initialWizardState(): WizardState {
     weeklyDays: [],
     weeks: 4,
     billing: { mode: 'new-invoice' },
-    communication: { emailConfirmation: false },
     notes: '',
     businessTimeZone: DEFAULT_BUSINESS_TIME_ZONE,
   };
@@ -761,7 +753,6 @@ export function bookingSubmission(
     ...(state.mode === 'weekly' && { weeklyDays: state.weeklyDays }),
     visits: buildVisits(state),
     billing: state.billing,
-    communication: state.communication,
     ...(overrideBusyConflict && { overrideBusyConflict: true }),
   };
 }

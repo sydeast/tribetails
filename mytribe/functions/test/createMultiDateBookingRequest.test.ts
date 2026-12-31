@@ -224,7 +224,7 @@ describe('createMultiDateBookingRequest validation + auth', () => {
  * below is the reason: the single-page dialog this wizard replaces is still
  * deployed in older bundles and sends none of them.
  */
-describe('createMultiDateBookingRequest wizard fields (billing, communication)', () => {
+describe('createMultiDateBookingRequest wizard fields (billing)', () => {
   it('still accepts the frozen legacy payload, which carries none of the new fields', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -233,10 +233,10 @@ describe('createMultiDateBookingRequest wizard fields (billing, communication)',
     );
     expect(res.visitCount).toBe(1);
     // Absent is persisted as a DECISION, not left undefined for a reader to
-    // guess at: no billing stated, and both communication toggles off.
+    // guess at: no billing stated.
     const env = envelope(ctx);
     expect(env?.data.billing).toBeNull();
-    expect(env?.data.communication).toEqual({ emailConfirmation: false });
+    expect(env?.data).not.toHaveProperty('communication');
     expect(visitWrites(ctx)[0]?.data).not.toHaveProperty('location');
   });
   /**
@@ -289,44 +289,27 @@ describe('createMultiDateBookingRequest wizard fields (billing, communication)',
       ),
     ).rejects.toBeTruthy();
   });
-  it('persists the email choice as sent', async () => {
+  // #2936, #1863: an installed app still sends the retired choices, whole or in
+  // part. The request goes through and none of it is stored.
+  it.each([
+    ['the email choice on', { emailConfirmation: true }],
+    ['the email choice off', { emailConfirmation: false }],
+    ['both retired choices', { emailConfirmation: true, timeVisibility: true }],
+    ['only the older "Exact times" box', { timeVisibility: true }],
+  ])('accepts %s from an older app and never stores it', async (_label, communication) => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
-    await createMultiDateBookingRequestHandler(
+    const res = await createMultiDateBookingRequestHandler(
       req({
         kinfolkId: 'kf1',
-        communication: { emailConfirmation: true },
+        communication,
         visits: [{ startTimeMs: Date.now() + DAY, serviceName: 'Walk' }],
       }),
     );
-    expect(envelope(ctx)?.data.communication).toEqual({ emailConfirmation: true });
+    expect(res.visitCount).toBe(1);
+    expect(envelope(ctx)?.data).not.toHaveProperty('communication');
   });
-  it('#1863: accepts the retired "Exact times" box from an older app and never stores it', async () => {
-    const ctx = seed();
-    mocks.dbFn.mockReturnValue(ctx.db);
-    await createMultiDateBookingRequestHandler(
-      req({
-        kinfolkId: 'kf1',
-        communication: { emailConfirmation: true, timeVisibility: true },
-        visits: [{ startTimeMs: Date.now() + DAY, serviceName: 'Walk' }],
-      }),
-    );
-    expect(envelope(ctx)?.data.communication).toEqual({ emailConfirmation: true });
-  });
-  it('rejects a half-stated communication object rather than defaulting the missing half', async () => {
-    // Silently defaulting `emailConfirmation` is how a household gets an email
-    // nobody chose to send.
-    mocks.dbFn.mockReturnValue(seed().db);
-    await expect(
-      createMultiDateBookingRequestHandler(
-        req({
-          kinfolkId: 'kf1',
-          communication: { timeVisibility: true },
-          visits: [{ startTimeMs: Date.now() + DAY, serviceName: 'Walk' }],
-        }),
-      ),
-    ).rejects.toBeTruthy();
-  });
+
   it("still accepts ANDROID's exact payload, which the wizard has not reached yet", async () => {
     // BookingRepository.createMultiDateBookingRequest builds precisely these
     // keys (kinfolkId, pattern, notes, weeklyDays, kinIds, and per visit

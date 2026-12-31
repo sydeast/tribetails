@@ -1061,7 +1061,6 @@ private fun ScheduleViewScreenContent(
                         overrideBusyConflict = submission.overrideBusyConflict,
                         kinIds = submission.kinIds,
                         billing = submission.billing,
-                        communication = submission.communication,
                     )
                 },
             )

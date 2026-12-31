@@ -6,7 +6,6 @@ import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgs
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsBilling
-import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsCommunication
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsVisit
 import com.tribetails.auntieos.data.contracts.decodeCreateMultiDateBookingRequestResult
 import com.tribetails.auntieos.data.model.*
@@ -81,17 +80,16 @@ class BookingRepository(
      * Times are LOCAL (the caller derives ms from the operator's wall-clock pick).
      *
      * DRIFT FIX (ADR-0003 follow-up): this used to build its own payload map by
-     * hand, and that hand map never had a slot for `priceCents`, `billing`,
-     * `communication` or `overrideBusyConflict` at all -- not "the UI doesn't
+     * hand, and that hand map never had a slot for `priceCents`, `billing`
+     * or `overrideBusyConflict` at all -- not "the UI doesn't
      * collect them yet", but "there was nowhere on the wire for them to go even
      * if it did." Now the payload is built through the generated
      * `CreateMultiDateBookingRequestArgs`/`...Visit`, which has a slot for
-     * every one of those four.
+     * every one of those three.
      *
-     * D1 filled three of them in. The five-step wizard (`NewBookingWizard.kt`)
-     * collects the kin on the booking, the billing mode and the two
-     * communication switches, so [kinIds], [billing] and [communication] carry
-     * real operator input instead of a placeholder null. `priceCents` stays
+     * D1 filled two of them in. The five-step wizard (`NewBookingWizard.kt`)
+     * collects the kin on the booking and the billing mode, so [kinIds] and
+     * [billing] carry real operator input instead of a placeholder null. `priceCents` stays
      * null on purpose and is the one field no screen will ever fill:
      * `resolveService` overwrites a client price with the catalog's (NOTE-56).
      *
@@ -124,7 +122,6 @@ class BookingRepository(
         weeklyDays: List<Int>? = null,
         kinIds: List<String>? = null,
         billing: CreateMultiDateBookingRequestArgsBilling? = null,
-        communication: CreateMultiDateBookingRequestArgsCommunication? = null,
         overrideBusyConflict: Boolean = false,
         /**
          * #644: the id this submission will be stored under, minted once by the
@@ -157,7 +154,6 @@ class BookingRepository(
                 )
             },
             billing = billing,
-            communication = communication,
             overrideBusyConflict = overrideBusyConflict,
         )
         val payload = args.toPayload()
