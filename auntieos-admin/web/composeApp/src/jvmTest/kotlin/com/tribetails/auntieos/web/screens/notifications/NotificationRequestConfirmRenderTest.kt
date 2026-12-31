@@ -152,7 +152,7 @@ class NotificationRequestConfirmRenderTest {
             request("n0", "req_new").copy(title = "An earlier notice", createdAt = "2026-11-11T16:50:00Z"),
             request("n1", "req_new"),
         )
-        setContent { AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient()) } }
+        show()
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithContentDescription("Approve booking", useUnmergedTree = true).fetchSemanticsNodes().size == 2
         }
