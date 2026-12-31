@@ -4319,7 +4319,7 @@ describe('#2087 #2088 the quote actions on the detail sheet', () => {
   });
   it('#2258 convertQuoteTermsLine follows the server rule', () => {
     expect(convertQuoteTermsLine({ termsCode: 'net_7_after_last_visit', dueDate: '2026-06-10' })).toBe(
-      "It keeps the quote's payment terms: Due 7 days after the last visit.",
+      "It keeps the quote's payment terms: Due 7 days after the last KinCare session.",
     );
     expect(convertQuoteTermsLine({ termsCode: 'custom', dueDate: '2026-07-04' })).toBe(
       'It keeps the due date picked on the quote.',

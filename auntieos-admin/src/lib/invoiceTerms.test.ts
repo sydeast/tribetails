@@ -480,9 +480,9 @@ describe('terms vocabulary', () => {
   });
 
   it('says "1 day", never "1 days"', () => {
-    expect(invoiceTermsDef('net_1_after_last_visit').label).toBe('Due 1 day after the last visit');
-    expect(invoiceTermsDef('net_1_before_first_visit').label).toBe('Due 1 day before the first visit');
-    expect(invoiceTermsDef('net_2_before_first_visit').label).toBe('Due 2 days before the first visit');
+    expect(invoiceTermsDef('net_1_after_last_visit').label).toBe('Due 1 day after the last KinCare session');
+    expect(invoiceTermsDef('net_1_before_first_visit').label).toBe('Due 1 day before the first KinCare session');
+    expect(invoiceTermsDef('net_2_before_first_visit').label).toBe('Due 2 days before the first KinCare session');
     for (const def of invoiceTermsDefs()) expect(def.label).not.toMatch(/\b1 days\b/);
   });
 
