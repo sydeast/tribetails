@@ -60,6 +60,7 @@ describe('listBusinessAdmins', () => {
         email: 'nora@tribetails.com',
         hasStaffRecord: true,
         defaultAssignee: false,
+        reach: { text: 'no_number', pushDevices: 0 },
       },
       {
         uid: 'op2',
@@ -67,6 +68,7 @@ describe('listBusinessAdmins', () => {
         email: 'ray@tribetails.com',
         hasStaffRecord: true,
         defaultAssignee: true,
+        reach: { text: 'no_number', pushDevices: 0 },
       },
     ]);
   });
@@ -96,6 +98,7 @@ describe('listBusinessAdmins', () => {
       hasStaffRecord: false,
       // No stored default, so the first uid on the roster is the implicit one.
       defaultAssignee: false,
+      reach: { text: 'no_number', pushDevices: 0 },
     });
     expect(res.members[0]?.defaultAssignee).toBe(true);
   });

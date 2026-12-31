@@ -24,6 +24,9 @@
  * Quotes draw from the same sequence (`createQuote`): an accepted quote becomes
  * the invoice, under the number it already carries.
  *
+ * NOTHING IS SENT WITHOUT A NUMBER (#2917). A stored draft that has none gets
+ * the next one in the transaction that sends it (`sendDraft`).
+ *
  * THE COUNTERS LIVE ON ONE DOCUMENT, READ AND WRITTEN IN THE CALLER'S
  * TRANSACTION, so two operators creating invoices at the same moment cannot be
  * handed the same number: Firestore retries the losing transaction against the
@@ -38,6 +41,7 @@
  * write paths use to refuse a typed duplicate.
  */
 import type { DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
+import { invoiceNumberText } from './invoiceNaming';
 
 /** The counter document. One per business; this deployment is single-tenant. */
 export const INVOICE_NUMBER_COUNTER_PATH = 'counters/invoiceNumber';
@@ -86,8 +90,7 @@ export function invoiceNumberStyleAt(now: Date): { style: 'plain' } | { style: '
 
 /** An all-digit stored number, as its value, or null. `"1019"` is 1019; `"INV-2026-0001"` is null. */
 export function plainNumberValue(raw: unknown): number | null {
-  if (typeof raw !== 'string') return null;
-  const s = raw.trim();
+  const s = invoiceNumberText(raw);
   if (!/^\d{1,9}$/.test(s)) return null;
   return Number(s);
 }

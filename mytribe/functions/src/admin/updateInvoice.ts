@@ -40,6 +40,7 @@ import {
   type PaymentAmount,
 } from '../lib/invoiceMath';
 import { invoiceNumberTaken } from '../lib/invoiceNumber';
+import { invoiceNumberText } from '../lib/invoiceNaming';
 import { refuseIfArchived } from '../lib/invoiceArchive';
 import {
   boundSessionIds,
@@ -299,14 +300,14 @@ async function planEdit(tx: Transaction, ref: DocumentReference, patch: EditPatc
   // with a sentence the edit form can show beside the field. A number another
   // invoice already holds is refused the same way, read in this transaction.
   if (patch.invoiceNumber !== undefined) {
-    const typed = patch.invoiceNumber.trim();
+    const typed = invoiceNumberText(patch.invoiceNumber);
     if (typed === '') {
       throw new HttpsError('invalid-argument', 'An invoice needs a number. Type one, or put the old one back.', {
         code: 'invoice_number_blank',
       });
     }
     patch.invoiceNumber = typed;
-    if (typed !== (typeof data.invoiceNumber === 'string' ? data.invoiceNumber.trim() : '')) {
+    if (typed !== invoiceNumberText(data.invoiceNumber)) {
       if (await invoiceNumberTaken(db(), typed, invoiceId, tx)) {
         throw new HttpsError('already-exists', `Invoice number ${typed} is already used by another invoice.`, {
           code: 'invoice_number_taken',

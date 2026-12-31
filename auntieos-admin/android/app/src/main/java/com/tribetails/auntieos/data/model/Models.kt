@@ -1968,3 +1968,27 @@ data class RouteResult(
     val totalMinutes: Int = 0,
     val unroutable: List<UnroutableStop> = emptyList(),
 )
+
+/**
+ * #2905: the same Cloudinary image in a format every viewer can draw.
+ *
+ * An upload keeps the file's own format (HEIC from a phone, for one), so the stored
+ * `storageUrl` can end in a type that fails to decode and leaves a broken image.
+ * Cloudinary converts on delivery: `f_auto,q_auto` serves JPEG, WebP or AVIF from the
+ * one stored original. A URL that is not a Cloudinary image, or already names a format
+ * (`f_...`), comes back as it was; videos are untouched. The original stays the link
+ * behind "Open". Mirrors `viewableImageUrl` in the admin web app and the functions.
+ */
+fun viewableImageUrl(url: String): String {
+    val m = CLOUDINARY_IMAGE_UPLOAD.matchEntire(url.trim()) ?: return url
+    val head = m.groupValues[1]
+    val rest = m.groupValues[2]
+    val first = rest.substringBefore("/")
+    if (CLOUDINARY_TRANSFORM_COMPONENT.matches(first)) {
+        // Already transformed (a thumbnail, a resize): name the format in that component.
+        return if (Regex("(^|,)f_").containsMatchIn(first)) url else "${head}f_auto,$rest"
+    }
+    return "${head}f_auto,q_auto/$rest"
+}
+private val CLOUDINARY_IMAGE_UPLOAD = Regex("^(https://res\\.cloudinary\\.com/[^/]+/image/upload/)(.*)$")
+private val CLOUDINARY_TRANSFORM_COMPONENT = Regex("^[a-z]{1,3}_[^/,]+(,[a-z]{1,3}_[^/,]+)*$")

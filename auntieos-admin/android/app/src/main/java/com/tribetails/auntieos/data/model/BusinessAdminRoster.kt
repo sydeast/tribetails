@@ -32,6 +32,8 @@ data class BusinessAdminMember(
     val hasStaffRecord: Boolean = false,
     /** True when unassigned visits default to this person. */
     val defaultAssignee: Boolean = false,
+    /** #2910: whether a text or a push can reach them. Null when unknown. */
+    val reach: StaffReach? = null,
 )
 
 /** Which arm of the server's recipient order answered. */
@@ -62,6 +64,7 @@ fun businessAdminMemberFromMap(m: Map<*, *>): BusinessAdminMember = BusinessAdmi
     // rather than claiming a name it was never given.
     hasStaffRecord = m["hasStaffRecord"] as? Boolean ?: false,
     defaultAssignee = m["defaultAssignee"] as? Boolean ?: false,
+    reach = staffReachFromMap(m["reach"]),
 )
 
 fun businessAdminRosterFromMap(raw: Map<*, *>): BusinessAdminRoster = BusinessAdminRoster(

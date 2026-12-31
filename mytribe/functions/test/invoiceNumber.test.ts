@@ -53,7 +53,9 @@ describe('plainNumberValue', () => {
     expect(plainNumberValue('1019')).toBe(1019);
     expect(plainNumberValue(' 1001 ')).toBe(1001);
     expect(plainNumberValue('INV-2026-0001')).toBeNull();
-    expect(plainNumberValue('#1018')).toBeNull();
+    // #2917: both print as "#1018", so the count has to step past them.
+    expect(plainNumberValue('#1018')).toBe(1018);
+    expect(plainNumberValue(1018)).toBe(1018);
     expect(plainNumberValue('')).toBeNull();
     expect(plainNumberValue(undefined)).toBeNull();
   });

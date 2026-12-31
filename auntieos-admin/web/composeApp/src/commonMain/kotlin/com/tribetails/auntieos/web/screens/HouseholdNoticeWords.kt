@@ -28,6 +28,12 @@ object HouseholdNoticeKeys {
     const val CHANGED = "kincare.changed"
     const val NOTE = "kincare.note.auntie"
     const val CONFIRM = "kincare.booking.confirm"
+
+    /** #2919: the notices an answer to a household's own request sends. */
+    const val REQUEST_DECLINED = "kincare.request.declined"
+    const val CANCEL_DECLINED = "kincare.cancel.declined"
+    const val KIN_ARCHIVED = "kin.removal.archived"
+    const val KIN_DECLINED = "kin.removal.declined"
 }
 
 /** What happened to the household's copy, as the callables return it. */

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { invoiceNumberText } from '../lib/invoiceLedger';
 import { Link } from '@tanstack/react-router';
 import { useRecordTitle } from '../lib/pageTitle';
 import {
@@ -647,7 +648,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'markPaid',
     label: 'Record payment',
     confirmCopy:
-      'Enter the amount actually collected. A payment smaller than the balance leaves the invoice open for the rest, and the household is only notified once it is paid off. Method and reference are optional.',
+      'Enter the amount actually collected. A payment smaller than the balance leaves the invoice open for the rest. Method and reference are optional.',
     confirmLabel: 'Record payment',
     busyLabel: 'Recording…',
     // Replaced at confirm time by what the server says actually happened, so the
@@ -658,7 +659,7 @@ const ACTIONS: readonly ActionMeta[] = [
   {
     key: 'receipt',
     label: 'Generate receipt',
-    confirmCopy: 'This issues a receipt and notifies the household that it is available. Continue?',
+    confirmCopy: 'This issues a receipt for this invoice. Continue?',
     confirmLabel: 'Generate receipt',
     busyLabel: 'Issuing…',
     successMessage: 'Receipt issued.',
@@ -668,7 +669,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'reviewSend',
     label: 'Review and send',
     confirmCopy:
-      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. It goes out dated today and is due by the terms in Business Settings. A due date picked by hand stays as it is. Continue?',
+      'This sends the draft to the household on file and marks the invoice open. A draft missing its total or household is rejected rather than sent, and one with no number is given the next. It goes out dated today and is due by the terms in Business Settings. A due date picked by hand stays as it is. Continue?',
     confirmLabel: 'Review and send',
     busyLabel: 'Sending…',
     successMessage: 'Draft sent.',
@@ -1222,7 +1223,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
 
   // #1609: the confirm for a household send names who it reaches and how,
   // from the same recipient, prefs and gate the send itself uses.
-  const previewAction = meta?.key === 'reminder' || meta?.key === 'reviewSend' ? meta.key : null;
+  const previewAction = meta?.key === 'reminder' || meta?.key === 'reviewSend' || meta?.key === 'receipt' ? meta.key : null;
   const [noticePreview, setNoticePreview] = useState<
     | { action: string; kind: 'ready'; result: PreviewInvoiceNoticeResult }
     | { action: string; kind: 'error'; message: string }
@@ -2113,12 +2114,12 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
 
   // #2007: the tab names the open invoice by its number, over the list's
   // "Invoices". An invoice with no number leaves the tab on the screen name.
-  const tabNumber = invoice.invoiceNumber.trim();
+  const tabNumber = invoiceNumberText(invoice.invoiceNumber);
   useRecordTitle(tabNumber === '' ? null : `${docNoun} #${tabNumber}`);
 
   return (
     <Dialog
-      title={invoice.invoiceNumber.trim() === '' ? `${docNoun} with no number` : `${docNoun} #${invoice.invoiceNumber}`}
+      title={tabNumber === '' ? `${docNoun} with no number` : `${docNoun} #${tabNumber}`}
       onClose={handleDialogClose}
       // #1972: Payment history is eight columns. In the standard 30rem panel
       // it overflowed on a desktop and Method was cut after one letter. The
@@ -2658,7 +2659,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{meta.confirmCopy}</p>
             {/* #1609: which person, and which channel, before the press. */}
-            {(meta.key === 'reminder' || meta.key === 'reviewSend') && (
+            {previewAction !== null && (
               <p className="invoice-detail__confirm-copy" role="status" data-testid="notice-preview">
                 {noticePreview === null
                   ? 'Checking who this reaches…'

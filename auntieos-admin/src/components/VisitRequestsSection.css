@@ -94,6 +94,11 @@
   color: var(--color-accent);
   border-color: var(--color-accent);
 }
+/* #2907: the time asked for has gone by, so the row can only be declined. */
+.visit-requests__row-passed {
+  font-size: var(--type-label-sm-size);
+  color: var(--color-error);
+}
 .visit-requests__row-title {
   font-weight: var(--type-label-md-weight);
   color: var(--color-text-primary);

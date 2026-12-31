@@ -10,8 +10,7 @@ import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { approveBookingSeriesCore, linkedSessionId } from './approveBookingSeriesCore';
 import { validateResponse } from '../lib/callableResponse';
-import { enqueueNotification } from '../notifications/dispatcher';
-import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
+import { HouseholdNoticeSchema, type HouseholdNotice } from './dispatchVisitNotification';
 
 /**
  * 1G (Decision 11): series-level approve/cancel on the parent booking envelope.
@@ -78,6 +77,14 @@ export const Result = z
      */
     householdNotified: z.boolean(),
     /**
+     * #2919: what happened to that message: who was told and how, or why
+     * nobody was (notices to households off, turned off for them, no portal
+     * account, the send failed). Absent when this call sent none: a partial
+     * failure, a re-approve, or a cancel of an already-booked series.
+     * `householdNotified` above is this field's `told`, kept for installed clients.
+     */
+    notice: HouseholdNoticeSchema.optional(),
+    /**
      * #536: visits this call actually moved into `confirmed`. Zero on a
      * re-approve of something already booked, so the toast can say "nothing
      * changed" instead of claiming a fresh booking. Always 0 on CANCEL.
@@ -130,6 +137,7 @@ export async function manageBookingSeriesHandler(
       failedVisits: r.failedVisits,
       householdNotified: r.householdNotified,
       newlyConfirmed: r.newlyConfirmed,
+      ...(r.notice !== null ? { notice: r.notice } : {}),
     });
   }
 
@@ -267,13 +275,19 @@ export async function manageBookingSeriesHandler(
   // #536: reported back to the operator, not merely logged. Their toast used to
   // assert the household had been told; a decline that never reached anybody is
   // the same silence #533 exists to end, one step later.
-  let householdNotified = false;
+  //
+  // #2919: and read off the send, not assumed from it. A copy held by the
+  // household-notices switch returns normally, so "it did not throw" reported
+  // a household as told when nothing had been written. `sendHouseholdNotice`
+  // never throws: the decision already succeeded and is audited, so a failed
+  // notice is logged and named in the result, never rolled back into it.
+  let notice: HouseholdNotice | null = null;
   if (isDecliningRequest && failedVisits === 0) {
-    try {
-      const recipientUid = await resolveKinfolkUid(args.kinfolkId);
-      await enqueueNotification({
+    const { sendHouseholdNotice } = await import('../notifications/householdNotice.js');
+    notice = await sendHouseholdNotice(
+      args.kinfolkId,
+      {
         key: 'kincare.request.declined',
-        recipientUid: recipientUid ?? '',
         data: {
           kinfolkId: args.kinfolkId,
           batchId: args.batchId,
@@ -287,25 +301,9 @@ export async function manageBookingSeriesHandler(
         },
         targetType: 'booking',
         targetId: args.batchId,
-      });
-      householdNotified = true;
-    } catch (err) {
-      // The decision itself already succeeded and is audited. A failed
-      // notification must not roll that back, but it must not be silent either:
-      // a household left unanswered is the defect #533 exists to fix.
-      logEvent({
-        severity: 'warn',
-        function: 'manageBookingSeries',
-        event: 'notification.dispatch.failed',
-        uid,
-        extra: {
-          kinfolkId: args.kinfolkId,
-          batchId: args.batchId,
-          key: 'kincare.request.declined',
-          err: (err as Error)?.message,
-        },
-      });
-    }
+      },
+      'manageBookingSeries',
+    );
   }
 
   return validateResponse('manageBookingSeries', Result, {
@@ -315,7 +313,8 @@ export async function manageBookingSeriesHandler(
     affectedVisits: succeeded,
     sessionsCreated: 0,
     failedVisits,
-    householdNotified,
+    householdNotified: notice?.told === true,
+    ...(notice !== null ? { notice } : {}),
     // A cancel confirms nothing, ever.
     newlyConfirmed: 0,
   });

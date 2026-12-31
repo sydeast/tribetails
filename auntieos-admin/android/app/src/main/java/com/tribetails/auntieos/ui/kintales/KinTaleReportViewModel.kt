@@ -86,6 +86,10 @@ data class KinTaleUiState(
     // ── KinTale comment thread (SENT report, spec 11 item 6.2) ──
     val comments: KinTaleCommentsRepository.CommentsState = KinTaleCommentsRepository.CommentsState.Loading,
     val commentDraft: String = "",
+    /** #2932: the writing voice the comment being written teaches. */
+    val commentTrains: com.tribetails.auntieos.ui.communicate.TrainsChoice = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE,
+    /** #2932: the writing voice this KinTale teaches when it is sent. */
+    val sendTrains: com.tribetails.auntieos.ui.communicate.TrainsChoice = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE,
     val replyTargetId: String? = null,
     val isPostingComment: Boolean = false,
     val commentError: String? = null,
@@ -1072,6 +1076,7 @@ class KinTaleReportViewModel(
                         sessionId = session.id,
                         sentVia = "catalog",
                         deliveryReceiptId = firstDispatchId,
+                        trainsVoices = state.sendTrains.voices,
                     ).fold(
                         onSuccess = {
                             // #1816: what the server did, never a promise.
@@ -1195,6 +1200,16 @@ class KinTaleReportViewModel(
         )
     }
 
+    /** #2932: the owner picks which writing voice the comment teaches. */
+    fun setCommentTrains(choice: com.tribetails.auntieos.ui.communicate.TrainsChoice) {
+        _uiState.value = _uiState.value.copy(commentTrains = choice)
+    }
+
+    /** #2932: the owner picks which writing voice this KinTale teaches. */
+    fun setSendTrains(choice: com.tribetails.auntieos.ui.communicate.TrainsChoice) {
+        _uiState.value = _uiState.value.copy(sendTrains = choice)
+    }
+
     /** Set (or clear) the reply target. Passing null returns to top-level compose. */
     fun setReplyTarget(commentId: String?) {
         _uiState.value = _uiState.value.copy(replyTargetId = commentId)
@@ -1217,13 +1232,15 @@ class KinTaleReportViewModel(
             return
         }
         val parentId = _uiState.value.replyTargetId
+        val trains = _uiState.value.commentTrains
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isPostingComment = true, commentError = null)
-            commentsRepo.addComment(taleId, kinfolkId, body, parentId).fold(
+            commentsRepo.addComment(taleId, kinfolkId, body, parentId, trains.voices).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isPostingComment = false,
                         commentDraft = "",
+                        commentTrains = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE,
                         replyTargetId = null,
                         commentError = null,
                     )

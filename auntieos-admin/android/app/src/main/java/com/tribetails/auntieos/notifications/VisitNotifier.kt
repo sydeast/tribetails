@@ -284,7 +284,7 @@ class VisitNotifier(
         val useEnvelopeIds = batchId != null && visitId != null
 
         if (!useEnvelopeIds && bookingId == null) {
-            error("VisitNotifier: session has neither kinCareBatchId+kinCareVisitId nor sourceBookingId — cannot route notification")
+            error("VisitNotifier: session has neither kinCareBatchId+kinCareVisitId nor sourceBookingId, cannot route notification")
         }
 
         val payload = buildMap<String, Any> {

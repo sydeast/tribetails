@@ -1,6 +1,7 @@
 import { db } from '../../lib/firestoreAdmin';
 import { getTwilio, getTwilioFromNumber } from '../../lib/twilio';
 import { describeProviderFailure } from '../../lib/providerFailure';
+import { staffTextNumber } from '../../lib/staffReach';
 import { redactRecipient } from '../../lib/suppressions';
 import { logEvent } from '../../lib/logger';
 import {
@@ -19,7 +20,8 @@ export { OFFICE_SMS_LINK_LABEL } from '../templateParsers';
 
 /**
  * SMS channel sender (Twilio). Looks up `smsTemplates/{key}` for a `text`
- * Handlebars template, resolves recipient phone from clients/ or staff/,
+ * Handlebars template, resolves recipient phone from clients/ or staff/ (an
+ * office or Auntie copy also reads her Account page, `lib/staffReach.ts`),
  * sends via Twilio Messages API, returns provider message SID.
  *
  * Fails loud if:
@@ -101,7 +103,12 @@ export async function sendSmsChannel(args: ChannelSendArgs): Promise<ChannelSend
     return { skipped: true, skipReason: 'template_broken' };
   }
 
-  const phone = await lookupRecipientPhone(recipientUid);
+  // #2910: the office's and an Auntie's own number is the one on her Account
+  // page. A household's lookup never reads that record.
+  const staffCopy = stream === 'business' || stream === 'staff';
+  const staffNumber = staffCopy ? await staffTextNumber(recipientUid) : null;
+  if (staffNumber?.reach === 'invalid_number') return { skipped: true, skipReason: 'recipient_phone_invalid' };
+  const phone = staffNumber ? staffNumber.phone : await lookupRecipientPhone(recipientUid);
   if (!phone) {
     // Fail-soft: undeliverable, not an error. Do NOT throw (no Sentry, and the
     // row is not stamped `failed`). The fan-out handler stamps

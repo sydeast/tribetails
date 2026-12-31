@@ -44,6 +44,20 @@ class KinTaleReportViewModelCommentTest {
     }
 
     @Test
+    fun `a comment carries the voice picked and the next one starts on Auntie`() = runTest {
+        val (ds, vm) = dsAndVm(this)
+        vm.commentTrains = com.tribetails.auntieos.web.screens.communicate.TrainsChoice.LAINA
+        vm.updateCommentDraft("So glad you liked it.")
+        vm.postComment(taleId = "tale-1", kinfolkId = "fam-1")
+        advanceUntilIdle()
+        assertEquals(listOf("laina"), ds.lastCommentVoices)
+        vm.updateCommentDraft("Me again.")
+        vm.postComment(taleId = "tale-1", kinfolkId = "fam-1")
+        advanceUntilIdle()
+        assertEquals(listOf("auntie"), ds.lastCommentVoices)
+    }
+
+    @Test
     fun `postComment reply sends parentCommentId`() = runTest {
         val (ds, vm) = dsAndVm(this)
         vm.setReplyTarget("parent-c")

@@ -106,7 +106,7 @@ class KinTaleSendValidationTest {
         )
         // The kinfolk is not told about a KinTale the rules refused.
         coVerify(exactly = 0) { notifier.notify(any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { kinCareRepo.markReportSent(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { kinCareRepo.markReportSent(any(), any(), any(), any(), any()) }
     }
 
     @Test

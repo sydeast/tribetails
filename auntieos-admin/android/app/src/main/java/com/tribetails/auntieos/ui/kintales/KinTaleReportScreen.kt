@@ -416,6 +416,8 @@ fun KinTaleReportScreen(
                             onPost = {
                                 viewModel.postComment(state.report.id, state.report.kinfolkId)
                             },
+                            canChooseVoice = isOwner,
+                            onTrainsChange = viewModel::setCommentTrains,
                         )
                     }
 
@@ -567,6 +569,12 @@ fun KinTaleReportScreen(
                     ),
                     style = AuntieTheme.typography.bodyMedium,
                     color = AuntieTheme.colors.textPrimary,
+                )
+                com.tribetails.auntieos.ui.communicate.VoiceChoice(
+                    value = state.sendTrains,
+                    onChange = viewModel::setSendTrains,
+                    visible = isOwner,
+                    enabled = !state.isSending,
                 )
             }
             AuntieDialog(
@@ -1214,6 +1222,8 @@ private fun CommentThreadSection(
     onDraftChange: (String) -> Unit,
     onSetReplyTarget: (String?) -> Unit,
     onPost: () -> Unit,
+    canChooseVoice: Boolean,
+    onTrainsChange: (com.tribetails.auntieos.ui.communicate.TrainsChoice) -> Unit,
 ) {
     val c = AuntieTheme.colors
     DenPanel(title = "Replies") {
@@ -1282,6 +1292,12 @@ private fun CommentThreadSection(
                     },
                 )
             }
+            com.tribetails.auntieos.ui.communicate.VoiceChoice(
+                value = state.commentTrains,
+                onChange = onTrainsChange,
+                visible = canChooseVoice,
+                enabled = !state.isPostingComment,
+            )
             PrimaryButton(
                 label = if (state.replyTargetId != null) "Post reply" else "Post comment",
                 onClick = onPost,

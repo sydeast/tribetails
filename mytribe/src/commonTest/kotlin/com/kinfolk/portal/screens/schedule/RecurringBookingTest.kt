@@ -213,7 +213,7 @@ class RecurringBookingTest {
     @Test
     fun estimateNeverInventsANumberItDoesNotHave() {
         val dates = listOf(LocalDate(2026, 8, 26))
-        assertEquals("—", formatEstimate(estimateBookingTotal(emptyList(), catalog)))
+        assertEquals("Not set", formatEstimate(estimateBookingTotal(emptyList(), catalog)))
         val floored = buildVisits(dates, listOf(slot("30Minute", "09:00"), slot("ranged", "17:00")), catalog, utc)
         assertEquals("from $33.00", formatEstimate(estimateBookingTotal(floored, catalog)))
         val none = buildVisits(dates, listOf(slot("unpriced", "09:00")), catalog, utc)

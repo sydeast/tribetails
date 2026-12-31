@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.data
 
+import com.tribetails.auntieos.web.screens.HouseholdNotice
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import com.tribetails.auntieos.web.screens.cutWhole
+import com.tribetails.auntieos.web.screens.householdNoticeOf
 
 /**
  * #2121: the office's end of a household's request to remove a Kin that has
@@ -48,6 +50,8 @@ data class KinRemovalAnswer(
     val kinName: String?,
     /** False when the household's notice could not be queued; the decision still stands. */
     val householdNotified: Boolean,
+    /** #2919: who was told and how, or why nobody was. Null from a server that predates it. */
+    val notice: HouseholdNotice? = null,
 )
 
 private val removalJson = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -85,7 +89,7 @@ fun decodeKinRemovalAnswer(body: String, sent: KinRemovalDecision): KinRemovalAn
     val decision = KinRemovalDecision.entries.firstOrNull { it.wire == obj.text("decision") } ?: sent
     val kinName = (obj["request"] as? JsonObject)?.text("kinName")
     val told = (obj["householdNotified"] as? JsonPrimitive)?.booleanOrNull == true
-    return KinRemovalAnswer(decision, kinName, told)
+    return KinRemovalAnswer(decision, kinName, told, householdNoticeOf(obj["notice"]))
 }
 
 /** The server takes at most this many characters of note with an answer. */

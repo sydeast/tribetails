@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.components
 
+import com.tribetails.auntieos.data.model.viewableImageUrl
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -108,7 +109,7 @@ fun AuntieMediaCell(
     )
 
     val kind = mediaKindOf(media.fileType.name)
-    val previewUrl = media.thumbnailUrl.ifBlank { media.storageUrl }.takeIf { it.isNotBlank() }
+    val previewUrl = media.thumbnailUrl.ifBlank { media.storageUrl }.takeIf { it.isNotBlank() }?.let(::viewableImageUrl)
     // A broken thumbnail reveals the glyph fallback underneath rather than a blank box.
     var imageFailed by remember(previewUrl) { mutableStateOf(false) }
     val canShowImage = (kind == MediaKind.IMAGE || kind == MediaKind.VIDEO) &&

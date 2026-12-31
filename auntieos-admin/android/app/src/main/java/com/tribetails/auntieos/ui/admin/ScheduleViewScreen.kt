@@ -1,5 +1,20 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.data.repository.WarmableCallable
+import com.tribetails.auntieos.domain.PICKED_START_PASSED
+import com.tribetails.auntieos.domain.TIME_PASSED_MARK
+import com.tribetails.auntieos.domain.passedRequestAdvice
+import com.tribetails.auntieos.domain.passedRequestMark
+import com.tribetails.auntieos.ui.admin.scheduling.CannotAcceptBanner
+import com.tribetails.auntieos.ui.admin.scheduling.WarmOnOpen
+import com.tribetails.auntieos.ui.admin.scheduling.WhoWillBeTold
+import com.tribetails.auntieos.ui.admin.scheduling.answerNoticeKey
+import com.tribetails.auntieos.ui.admin.scheduling.answeredBy
+import com.tribetails.auntieos.ui.admin.scheduling.passedAdvice
+import com.tribetails.auntieos.ui.admin.scheduling.passedCount
+import com.tribetails.auntieos.ui.admin.scheduling.pickedNightPassed
+import com.tribetails.auntieos.ui.admin.scheduling.rememberRequestNowMs
+import com.tribetails.auntieos.ui.admin.scheduling.seriesNoticeKey
 import com.tribetails.auntieos.domain.AdminTime
 import com.composables.icons.lucide.*
 import com.composables.icons.lucide.Lucide
@@ -594,6 +609,7 @@ private fun ScheduleViewScreenContent(
                         title = "Visit requests",
                         subtitle = "New requests from MyTribe. Approve a whole series at once; approving creates the visits on Auntie Time.",
                     ) {
+                        WarmOnOpen(setOf(WarmableCallable.ManageBookingSeries))
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             state.incomingSeries.forEach { series ->
                                 IncomingSeriesRow(
@@ -668,8 +684,9 @@ private fun ScheduleViewScreenContent(
                 item {
                     DenPanel(
                         title = "Change requests",
-                        subtitle = "Households asked to move or cancel these visits. Accepting writes the change to the schedule and to their portal; declining leaves the visit alone and lets them know your answer.",
+                        subtitle = "Households asked to move or cancel these visits. Accepting writes the change to the schedule and to their portal; declining leaves the visit alone.",
                     ) {
+                        WarmOnOpen(state.visitRequests.map { it.answeredBy }.toSet())
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             state.visitRequests.forEach { row ->
                                 VisitRequestRowCard(
@@ -3401,6 +3418,8 @@ internal fun VisitRequestRowCard(
 ) {
     val c = AuntieTheme.colors
     val zone = LocalBusinessZone.current
+    // #2907: a proposed time that has gone by cannot be moved to.
+    val passed = row.passedAdvice(rememberRequestNowMs())
     var declining by remember(row.key) { mutableStateOf(false) }
     var note by remember(row.key) { mutableStateOf("") }
     var confirmingAccept by remember(row.key) { mutableStateOf(false) }
@@ -3418,6 +3437,7 @@ internal fun VisitRequestRowCard(
                     tone = if (row is VisitRequestRow.Cancel) AuntieStatusTone.Orange else AuntieStatusTone.Teal,
                 )
                 Text(text = row.householdLabel(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
+                if (passed != null) AuntieStatusPill(label = TIME_PASSED_MARK, tone = AuntieStatusTone.Warning)
             }
             Text(text = row.subject(catalog), style = AuntieTheme.typography.bodySmall, color = c.textDim)
             Text(text = visitRequestWhen(row, zone), style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
@@ -3425,8 +3445,11 @@ internal fun VisitRequestRowCard(
                 Text(text = it, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         }
+        if (passed != null && !declining) CannotAcceptBanner(passed)
         if (declining) {
+            WarmOnOpen(setOf(row.answeredBy))
             Text(text = row.declineConfirmTitle(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
+            WhoWillBeTold(row.kinfolkId, row.answerNoticeKey("decline"), row.householdName.orEmpty())
             AuntieField(
                 value = note,
                 onValueChange = { note = cutWhole(it, 500) },
@@ -3449,11 +3472,13 @@ internal fun VisitRequestRowCard(
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton(
-                    label = if (inFlight) "Working…" else row.acceptLabel(),
-                    onClick = { confirmingAccept = true },
-                    enabled = !actionsLocked,
-                )
+                if (passed == null) {
+                    PrimaryButton(
+                        label = if (inFlight) "Working…" else row.acceptLabel(),
+                        onClick = { confirmingAccept = true },
+                        enabled = !actionsLocked,
+                    )
+                }
                 GhostButton(
                     label = "Decline",
                     onClick = { declining = true },
@@ -3469,17 +3494,21 @@ internal fun VisitRequestRowCard(
         footer = {
             GhostButton(label = "Never mind", onClick = { confirmingAccept = false })
             PrimaryButton(
-                label = row.acceptLabel(),
+                // #2907: the time can pass while this step is open.
+                label = if (passed == null) row.acceptLabel() else "Decline it",
                 onClick = {
                     confirmingAccept = false
-                    onResolve("accept", null)
+                    if (passed == null) onResolve("accept", null) else declining = true
                 },
                 enabled = !actionsLocked,
             )
         },
     ) {
+        WarmOnOpen(setOf(row.answeredBy))
         Text(text = row.subject(catalog), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         Text(text = visitRequestWhen(row, zone), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+        if (passed != null) CannotAcceptBanner(passed)
+        else WhoWillBeTold(row.kinfolkId, row.answerNoticeKey("accept"), row.householdName.orEmpty())
     }
     AuntieDialog(
         visible = detailOpen,
@@ -3495,16 +3524,19 @@ internal fun VisitRequestRowCard(
                 },
                 enabled = !actionsLocked,
             )
-            PrimaryButton(
-                label = "Accept",
-                onClick = {
-                    detailOpen = false
-                    confirmingAccept = true
-                },
-                enabled = !actionsLocked,
-            )
+            if (passed == null) {
+                PrimaryButton(
+                    label = "Accept",
+                    onClick = {
+                        detailOpen = false
+                        confirmingAccept = true
+                    },
+                    enabled = !actionsLocked,
+                )
+            }
         },
     ) {
+        if (passed != null) CannotAcceptBanner(passed)
         RequestFact("Household", row.householdLabel())
         RequestFact("Visit", row.titleIn(catalog))
         RequestFact("Kin", com.tribetails.auntieos.domain.requestKinLine(row.kinIds, row.kinNameList, none = "Not on the visit"))
@@ -3528,6 +3560,7 @@ private fun RequestFact(label: String, value: String) {
         Text(text = value, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
     }
 }
+
 /**
  * The times on a row. A reschedule shows both windows, because the decision is
  * about the difference between them; a cancellation shows the visit that would
@@ -3596,6 +3629,8 @@ internal fun SeriesDecisionDialog(
     onConfirm: () -> Unit,
     catalog: ServiceCatalog = ServiceCatalog(),
     notReadyAction: (@Composable () -> Unit)? = null,
+    /** #2907: the request passed while its booking step was open, so the step becomes the decline. */
+    onDeclineInstead: () -> Unit = onDismiss,
     /**
      * #1870: the staff roster, read only when the request's assignee has no
      * stored name. A failed read is an empty list.
@@ -3607,6 +3642,8 @@ internal fun SeriesDecisionDialog(
 ) {
     val c = AuntieTheme.colors
     val zone = LocalBusinessZone.current
+    val nowMs = rememberRequestNowMs()
+    val passed = if (decline) null else passedRequestAdvice(series.passedCount(nowMs, zone))
     val blocked = !decline && !readyToBook
     var assigneeRoster by remember(series.batchId) { mutableStateOf<List<com.tribetails.auntieos.data.repository.StaffMember>?>(null) }
     val assigneeLine = if (decline) null else series.acceptAssigneeLine(assigneeRoster)
@@ -3621,7 +3658,9 @@ internal fun SeriesDecisionDialog(
         onDismiss = onDismiss,
         footer = {
             GhostButton(label = "Never mind", onClick = onDismiss)
-            if (blocked && notReadyAction != null) {
+            if (passed != null) {
+                PrimaryButton(label = "Decline it", onClick = onDeclineInstead, enabled = enabled)
+            } else if (blocked && notReadyAction != null) {
                 notReadyAction()
             } else {
                 PrimaryButton(
@@ -3632,14 +3671,19 @@ internal fun SeriesDecisionDialog(
             }
         },
     ) {
+        WarmOnOpen(setOf(WarmableCallable.ManageBookingSeries))
         Text(text = series.subject(catalog), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         // #1875: the dates, so nobody answers a request without seeing which one.
-        series.visitLines(zone, catalog).forEach { line ->
+        series.visitLines(zone, catalog, nowMs).forEach { line ->
             Text(text = line, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        }
+        if (passed != null) {
+            CannotAcceptBanner(passed)
+            return@AuntieDialog
         }
         Text(
             text = when {
-                decline -> "Nothing will be booked. The household will be told."
+                decline -> "Nothing will be booked."
                 blocked -> if (series.pendingNights.size == 1) {
                     "This request has a night with no start time yet. Set it on the request before booking."
                 } else {
@@ -3651,6 +3695,8 @@ internal fun SeriesDecisionDialog(
             style = AuntieTheme.typography.bodyMedium,
             color = c.textPrimary,
         )
+        // #2919: who will be told and how, or that nobody will be, from the server.
+        if (!blocked) WhoWillBeTold(series.kinfolkId, seriesNoticeKey(decline), series.kinfolkName)
         if (!blocked && assigneeLine != null) {
             Text(text = assigneeLine, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         }
@@ -3693,6 +3739,12 @@ internal fun IncomingSeriesRow(
     val c = AuntieTheme.colors
     val zone = LocalBusinessZone.current
     val nights = series.pendingNights
+    val nowMs = rememberRequestNowMs()
+    // #2907: the server books a request whole or not at all, so one visit gone
+    // by means the request can only be declined.
+    val passedVisits = series.passedCount(nowMs, zone)
+    val passed = passedRequestAdvice(passedVisits)
+    val pickPassed = series.pickedNightPassed(startTimes, nowMs, zone)
     val ready = seriesReadyToApprove(series, startTimes)
     val seriesKey = seriesNightKey(series, "")
     var confirming by remember(seriesKey) { mutableStateOf<String?>(null) }
@@ -3714,11 +3766,14 @@ internal fun IncomingSeriesRow(
                 .clickable(onClickLabel = "Open the request") { detailOpen = true },
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = series.householdLabel(),
-                style = AuntieTheme.typography.titleSmall,
-                color = c.textPrimary,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = series.householdLabel(),
+                    style = AuntieTheme.typography.titleSmall,
+                    color = c.textPrimary,
+                )
+                passedRequestMark(passedVisits)?.let { AuntieStatusPill(label = it, tone = AuntieStatusTone.Warning) }
+            }
             Text(
                 text = series.subject(catalog),
                 style = AuntieTheme.typography.bodySmall,
@@ -3728,7 +3783,8 @@ internal fun IncomingSeriesRow(
         // #1098: an Overnight is asked for as a night. Its start time is the
         // operator's to set, with the same hour and minute pickers the New
         // booking wizard uses, and Approve waits until every night has one.
-        nights.forEach { night ->
+        if (passed != null) CannotAcceptBanner(passed)
+        if (passed == null) nights.forEach { night ->
             val picked = startTimes[seriesNightKey(series, night.visitId)]
             val name = (if (night.serviceType.isBlank()) "" else catalog.nameOf(night.serviceType))
                 .ifBlank { series.serviceName(catalog).ifBlank { "KinCare" } }
@@ -3761,19 +3817,25 @@ internal fun IncomingSeriesRow(
                 }
             }
         }
+        if (passed == null && pickPassed) {
+            Text(text = PICKED_START_PASSED, style = AuntieTheme.typography.bodySmall, color = c.error)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(
-                label = when {
-                    inFlight -> "Working…"
-                    !ready && nights.size == 1 -> "Set the start time first"
-                    !ready -> "Set the start times first"
-                    else -> "Approve series"
-                },
-                onClick = { householdNote = ""; confirming = "approve" },
-                enabled = !actionsLocked && ready,
-            )
+            if (passed == null) {
+                PrimaryButton(
+                    label = when {
+                        inFlight -> "Working…"
+                        !ready && nights.size == 1 -> "Set the start time first"
+                        !ready -> "Set the start times first"
+                        else -> "Approve series"
+                    },
+                    onClick = { householdNote = ""; confirming = "approve" },
+                    enabled = !actionsLocked && ready && !pickPassed,
+                )
+            }
             GhostButton(
-                label = "Cancel",
+                // The banner above says to decline it, so the button does too.
+                label = if (passed != null) (if (inFlight) "Working…" else "Decline") else "Cancel",
                 onClick = { householdNote = ""; confirming = "cancel" },
                 enabled = !actionsLocked,
             )
@@ -3797,6 +3859,7 @@ internal fun IncomingSeriesRow(
             if (decision == "cancel") onCancel(note) else onApprove(note)
         },
         catalog = catalog,
+        onDeclineInstead = { householdNote = ""; confirming = "cancel" },
     )
     if (detailOpen) {
         var notes by remember(seriesKey) { mutableStateOf<Result<String>?>(null) }
@@ -3808,7 +3871,7 @@ internal fun IncomingSeriesRow(
             footer = {
                 GhostButton(label = "Close", onClick = { detailOpen = false })
                 GhostButton(
-                    label = "Cancel",
+                    label = if (passed != null) "Decline" else "Cancel",
                     onClick = {
                         detailOpen = false
                         householdNote = ""
@@ -3816,23 +3879,26 @@ internal fun IncomingSeriesRow(
                     },
                     enabled = !actionsLocked,
                 )
-                PrimaryButton(
-                    label = "Approve",
-                    onClick = {
-                        detailOpen = false
-                        householdNote = ""
-                        confirming = "approve"
-                    },
-                    enabled = !actionsLocked && ready,
-                )
+                if (passed == null) {
+                    PrimaryButton(
+                        label = "Approve",
+                        onClick = {
+                            detailOpen = false
+                            householdNote = ""
+                            confirming = "approve"
+                        },
+                        enabled = !actionsLocked && ready && !pickPassed,
+                    )
+                }
             },
         ) {
+            if (passed != null) CannotAcceptBanner(passed)
             RequestFact("Household", series.householdLabel())
             RequestFact("Service", series.serviceName(catalog).ifBlank { "Not on the request" })
             RequestFact("Kin", series.kinFact())
             RequestFact(
                 if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
-                series.visitLines(zone, catalog).joinToString("\n"),
+                series.visitLines(zone, catalog, nowMs).joinToString("\n"),
             )
             val loaded = notes
             when {
@@ -3846,7 +3912,7 @@ internal fun IncomingSeriesRow(
                 )
                 else -> RequestFact("Notes on the request", loaded.getOrNull().orEmpty().ifBlank { "None given" })
             }
-            if (!ready) {
+            if (!ready && passed == null) {
                 Text(
                     text = if (nights.size == 1) "Set the start time on the card before approving." else "Set the start times on the card before approving.",
                     style = AuntieTheme.typography.bodySmall,

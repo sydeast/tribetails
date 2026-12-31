@@ -16,6 +16,8 @@ import { auth } from './firebase';
 import { CallableTimeoutError, call } from './fns';
 import { LostSignalError } from './offlineWrite';
 import { OfflineSessionError } from './readOnlySession';
+import { REVOKED_REASON, sessionEndedMessage } from './revokedSession';
+import { hasSignInNotice, recordSignInNotice } from './signInNotice';
 
 /**
  * Auth for the AuntieOS admin app. Structurally mirrors
@@ -279,7 +281,7 @@ export async function sendReset(email: string): Promise<void> {
  * jsdom throws "Not implemented: navigation" on reload under test.
  */
 export async function signOut(): Promise<void> {
-  await firebaseSignOut(auth);
+  await endOwnSession();
   try {
     window.location.reload();
   } catch {
@@ -294,7 +296,19 @@ export async function signOut(): Promise<void> {
  * than reloading out from under it.
  */
 export async function signOutSilent(): Promise<void> {
-  await firebaseSignOut(auth);
+  await endOwnSession();
+}
+
+/** True while this tab is ending its own session, so the listener below knows nobody needs telling. */
+let endingOwnSession = false;
+
+async function endOwnSession(): Promise<void> {
+  endingOwnSession = true;
+  try {
+    await firebaseSignOut(auth);
+  } finally {
+    endingOwnSession = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -310,6 +324,17 @@ let currentState: AuthState = { status: 'loading' };
 const listeners = new Set<() => void>();
 
 onAuthStateChanged(auth, (user) => {
+  // #2909: signed in a moment ago, signed out now, and nobody here asked. That
+  // is the Firebase SDK dropping the user, which it does when it goes to renew
+  // the token and the account's sessions have been revoked (a sign-out in the
+  // MyTribe portal ends every one of them). `revokedSession.ts` only speaks for
+  // a callable the server refused; this path had no words, so the operator met
+  // a bare sign-in form. The SDK does not say here whether the session was
+  // revoked or the account turned off, so the words fit both, and signing in
+  // again says which.
+  if (!user && currentState.status === 'signedIn' && !endingOwnSession && !hasSignInNotice()) {
+    recordSignInNotice(sessionEndedMessage(REVOKED_REASON));
+  }
   currentState = user ? { status: 'signedIn', user } : { status: 'signedOut' };
   // #576: the attestation decision, taken from the first auth state Firebase
   // resolves and BEFORE subscribers are notified. Order matters both ways: this

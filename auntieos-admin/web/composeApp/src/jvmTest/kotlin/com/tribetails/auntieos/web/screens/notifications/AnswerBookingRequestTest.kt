@@ -42,7 +42,7 @@ class AnswerBookingRequestTest {
     @Test
     fun approveBooksTheWholeRequestByHouseholdAndRequestId() = runBlocking {
         JvmFirestoreFixtures.callableResponses =
-            mapOf("manageBookingSeries" to """{"ok":true,"action":"APPROVE","batchId":"req_b1","affectedVisits":2,"failedVisits":0}""")
+            mapOf("manageBookingSeries" to """{"ok":true,"action":"APPROVE","batchId":"req_b1","affectedVisits":2,"failedVisits":0,"newlyConfirmed":2,"householdNotified":true,"notice":{"told":true,"reason":null,"name":"The Wrens","channels":["email"]}}""")
         val answer = answerBookingRequest(FirestoreClient(), row, approve = true)
         val (name, body) = lastCall()
         assertEquals("manageBookingSeries", name)
@@ -50,7 +50,7 @@ class AnswerBookingRequestTest {
         assertEquals("kf1", body["kinfolkId"]!!.jsonPrimitive.content)
         assertEquals("req_b1", body["batchId"]!!.jsonPrimitive.content)
         assertEquals(1, JvmFirestoreFixtures.callablePayloads.size, "no batchUpdateBookings call")
-        assertEquals(RequestAnswer(error = null, notice = "Request approved."), answer)
+        assertEquals(RequestAnswer(error = null, notice = "Request approved. The Wrens was sent an email."), answer)
     }
 
     @Test
@@ -85,6 +85,33 @@ class AnswerBookingRequestTest {
                 "Open the request in Bookings to finish it.",
             answer.error,
         )
+    }
+
+    // #2919: held because notices to households are off, and #536: a second approval sends nothing.
+    @Test
+    fun theAnswerNeverClaimsANoticeThatWasNotSent() = runBlocking {
+        JvmFirestoreFixtures.callableResponses = mapOf(
+            "manageBookingSeries" to """{"ok":true,"affectedVisits":1,"failedVisits":0,"newlyConfirmed":1,"householdNotified":false,"notice":{"told":false,"reason":"household_notices_off","name":null,"channels":[]}}""",
+        )
+        assertEquals(
+            "Request approved. Nobody was told: notices to households are off in Settings.",
+            answerBookingRequest(FirestoreClient(), row, approve = true).notice,
+        )
+        JvmFirestoreFixtures.callableResponses =
+            mapOf("manageBookingSeries" to """{"ok":true,"affectedVisits":1,"failedVisits":0,"newlyConfirmed":0,"householdNotified":false}""")
+        assertEquals(
+            "This was already booked. Nothing changed and the household was not told again.",
+            answerBookingRequest(FirestoreClient(), row, approve = true).notice,
+        )
+    }
+
+    // #2907
+    @Test
+    fun aRefusalAsPastSaysWhatToDoInstead() = runBlocking {
+        JvmFirestoreFixtures.callableErrors = mapOf("manageBookingSeries" to "server words")
+        JvmFirestoreFixtures.callableErrorCodes = mapOf("manageBookingSeries" to "approve_in_past")
+        val answer = answerBookingRequest(FirestoreClient(), row, approve = true, visitCount = 1)
+        assertEquals(com.tribetails.auntieos.web.screens.schedule.refusedPastAdvice(1), answer.error)
     }
 
     @Test

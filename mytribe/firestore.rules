@@ -2292,6 +2292,12 @@ service cloud.firestore {
  // inspection; the client list path uses the listAudienceSegments callable.
     match /audience_segments/{id}               { allow read: if isOwner(); allow write: if false; }
     match /broadcasts/{id}                      { allow read: if isOwner(); allow write: if false; }
+ // #2950: which writing voice a send teaches, and the owner's own sentences in
+ // a sent draft (functions lib/voiceChoices.ts). A household reads its messages
+ // and comments and an Auntie reads every KinTale and draft, and neither may see
+ // that LAINA is involved or read the owner's words. Server only: no client
+ // reads or writes it, the owner included. Named so it stays closed on purpose.
+    match /voice_choices/{id}                   { allow read, write: if false; }
  // Stage 2 step 7 (Inbox conversations / Message Auntie): two-way kinfolk<->auntie
  // threads. ALL writes are admin-gated (listConversations / getConversationThread
  // / replyToConversation / markConversationRead) or portal (sendKinfolkMessage /

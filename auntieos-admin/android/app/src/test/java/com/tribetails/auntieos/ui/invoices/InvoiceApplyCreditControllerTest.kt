@@ -273,7 +273,7 @@ class InvoiceApplyCreditControllerTest {
     fun `Review and send says only what it does`() {
         assertEquals(
             "This sends the draft to the household and marks the invoice open. A draft missing its " +
-                "total, household, or invoice number is rejected rather than sent. It goes out dated today " +
+                "total or household is rejected rather than sent, and one with no number is given the next. It goes out dated today " +
                 "and is due by the terms in Business Settings. A due date picked by hand stays as it is.",
             REVIEW_AND_SEND_CONFIRM_COPY,
         )

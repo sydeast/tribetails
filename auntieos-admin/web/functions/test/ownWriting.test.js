@@ -51,6 +51,10 @@ function makeDb(data, { failing = [] } = {}) {
   return {
     _drafts: drafts,
     collection: (name) => query(name, (data[name] || []).slice()),
+    async getAll(...refs) {
+      if (failing.includes('getAll')) throw new Error('unavailable');
+      return Promise.all(refs.map((ref) => ref.get()));
+    },
     collectionGroup: (name) => query(`group:${name}`, Object.entries(data)
       .filter(([path]) => path === name || path.endsWith(`/${name}`))
       .flatMap(([, rows]) => rows)),
@@ -673,6 +677,40 @@ describe('the office\'s own writing, collected', () => {
     assert.match(src, /export const VOICE_LAINA = 'laina';/);
   });
 
+  // #2932: a portal reply, a KinTale and a KinTale comment keep the choice in
+  // `voice_choices`, by kind and id.
+  const chosen = () => tribeData({
+    voice_choices: [
+      { id: 'inbox_reply__m4', trainsVoices: ['laina'] },
+      { id: 'kintale__r6', trainsVoices: ['laina'] },
+      { id: 'kintale_comment__c1', trainsVoices: ['auntie', 'laina'] },
+    ],
+  });
+
+  it('#2932: a reply, a KinTale and a comment teach the voice the owner chose', async () => {
+    const laina = (await silence(() => own.buildOwnWriting(makeDb(chosen()), VOICE, 'laina', OWNERS))).value;
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(chosen()), VOICE, 'auntie', OWNERS))).value;
+    assert.match(laina.text, /\[Inbox reply\]\n.*long cuddle on the couch/);
+    assert.match(laina.text, /\[KinTale\]\n.*purring the whole time/);
+    assert.match(laina.text, /\[KinTale comment\]\n.*had a good day/);
+    assert.doesNotMatch(laina.text, /holiday calendar/);
+    assert.doesNotMatch(auntie.text, /long cuddle on the couch|purring the whole time/);
+    assert.match(auntie.text, /had a good day/);
+  });
+
+  it('#2932: when the choices cannot be read, those rows teach nobody', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(chosen(), { failing: ['getAll'] }), VOICE, 'auntie', OWNERS));
+    for (const label of ['[Inbox reply]', '[KinTale]', '[KinTale comment]']) assert.ok(!value.text.includes(label), label);
+    assert.match(value.text, /\[Broadcast\]/);
+  });
+
+  it('#2932: reads the collection and the ids mytribe/functions writes', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceChoices.ts'), 'utf8');
+    assert.match(src, /VOICE_CHOICES_COLLECTION = 'voice_choices';/);
+    assert.match(src, /'inbox_reply' \| 'kintale' \| 'kintale_comment'/);
+    assert.match(src, /return `\$\{kind\}__\$\{id\}`;/);
+  });
+
   // Ruling 2026-12-03: a send to someone outside the tribe teaches no voice
   // unless the owner ticks one. The send row then carries an empty list.
   it('2026-12-03: an empty list teaches no voice, and a row with no field is still Auntie\'s', () => {
@@ -739,25 +777,33 @@ describe('the office\'s own writing, collected', () => {
     const without = await build(tribeData({ generated_drafts: [] }));
     assert.match(without.text, /chased the ball/);
   });
-  // #2913: the field names are the ones mytribe/functions `draftVoice.ts` writes.
+  // #2913, #2950: the draft carries nothing of hers. Her sentences and her
+  // choice are in `voice_choices/generated_draft__{draftId}`, as
+  // mytribe/functions `draftVoice.ts` writes them.
   const EDITED_DRAFT = {
     id: 'd7',
     communication_type: 'email',
     kinfolk_name: 'Ottoline Vashti',
     generated_copy: 'Hello from the office. The afternoon went well and supper was finished early.',
     generatedCopy: 'Hello from the office. The afternoon went well and supper was finished early. Marzipan strutted past me like a tiny landlord collecting the rent.',
-    ownWords: 'Marzipan strutted past me like a tiny landlord collecting the rent.',
-    ownWordsBy: OWNER,
-    ownWordsAtMs: 700,
-    trainsVoices: ['laina'],
+    sentAt: '2026-11-12T09:00:00.000Z',
     createdOn: '2026-11-12T08:00:00.000Z',
   };
-  const laina = async (row) => (await silence(() => own.buildOwnWriting(makeDb(tribeData({ generated_drafts: [row] })), VOICE, 'laina', OWNERS))).value;
+  const HER_RECORD = {
+    id: 'generated_draft__d7',
+    kind: 'generated_draft',
+    trainsVoices: ['laina'],
+    ownWords: 'Marzipan strutted past me like a tiny landlord collecting the rent.',
+    actorUid: OWNER,
+    atMs: 700,
+  };
+  const draftData = (draft, record, extra = {}) => tribeData({ generated_drafts: [draft], voice_choices: record ? [record] : [], ...extra });
+  const laina = async (draft, record = HER_RECORD, opts) => (await silence(() => own.buildOwnWriting(makeDb(draftData(draft, record), opts), VOICE, 'laina', OWNERS))).value;
   it('#2913: a sent draft teaches the voice she picked with her sentence, never the generated ones', async () => {
     const value = await laina(EDITED_DRAFT);
     assert.match(value.text, /\[Sent email\]\n[^\n]*strutted past me like a tiny landlord/);
     assert.doesNotMatch(value.text, /supper was finished early|Marzipan/);
-    const { text } = await build(tribeData({ generated_drafts: [EDITED_DRAFT] }));
+    const { text } = await build(draftData(EDITED_DRAFT, HER_RECORD));
     assert.doesNotMatch(text, /tiny landlord/);
   });
   it('#2913: each draft type is filed under its own kind', async () => {
@@ -766,11 +812,43 @@ describe('the office\'s own writing, collected', () => {
       assert.ok(value.text.includes(`[${label}]\n`) && /tiny landlord/.test(value.text), type);
     }
   });
-  it('#2913: a draft an Auntie wrote into, or one sent unedited, teaches nothing', async () => {
-    for (const change of [{ ownWordsBy: AUNTIE }, { ownWordsBy: undefined }, { ownWords: '' }]) {
-      const value = await laina({ ...EDITED_DRAFT, ...change });
+  it('#2950: a published KinTale draft and a pushed one are read, not only a sent Email', async () => {
+    for (const marked of [{ sentAt: undefined, publishedAt: '2026-11-12T09:00:00.000Z' }, { sentAt: undefined, pushOutcome: 'listed' }]) {
+      const value = await laina({ ...EDITED_DRAFT, ...marked });
+      assert.match(value.text, /tiny landlord/);
+    }
+  });
+  it('#2950: a draft that did not go out is not read, even with a record', async () => {
+    const value = await laina({ ...EDITED_DRAFT, sentAt: undefined });
+    assert.doesNotMatch((value && value.text) || '', /tiny landlord/);
+  });
+  it('#2913: a draft an Auntie wrote into, one with no record, or one with no words teaches nothing', async () => {
+    for (const change of [{ actorUid: AUNTIE }, { actorUid: undefined }, { ownWords: '' }, null]) {
+      const value = await laina(EDITED_DRAFT, change === null ? null : { ...HER_RECORD, ...change });
       assert.doesNotMatch((value && value.text) || '', /tiny landlord|supper was finished/);
     }
+  });
+  it('#2950: the voices on the record decide which voice learns it', async () => {
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(draftData(EDITED_DRAFT, HER_RECORD)), VOICE, 'auntie', OWNERS))).value;
+    assert.doesNotMatch(auntie.text, /tiny landlord/);
+    const both = (await silence(() => own.buildOwnWriting(makeDb(draftData(EDITED_DRAFT, { ...HER_RECORD, trainsVoices: ['auntie', 'laina'] })), VOICE, 'auntie', OWNERS))).value;
+    assert.match(both.text, /tiny landlord/);
+  });
+  it('#2950: a field left on the draft itself is not read (none shipped; #2940 was unreleased)', async () => {
+    const onDraft = { ...EDITED_DRAFT, ownWords: HER_RECORD.ownWords, ownWordsBy: OWNER, ownWordsAtMs: 700, trainsVoices: ['laina'] };
+    const value = await laina(onDraft, null);
+    assert.doesNotMatch((value && value.text) || '', /tiny landlord/);
+  });
+  it('#2950: when the records cannot be read the edited drafts are left out, the other sources stay', async () => {
+    const { value, logs } = await silence(() => own.buildOwnWriting(makeDb(draftData(EDITED_DRAFT, HER_RECORD), { failing: ['getAll'] }), VOICE, 'laina', OWNERS));
+    assert.doesNotMatch(value.text, /tiny landlord/);
+    assert.ok(logs.some((l) => /voice records could not be read/.test(String(l))), 'logs the failure');
+  });
+  it('#2950: reads the kind and id mytribe/functions writes for a sent draft', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/draftVoice.ts'), 'utf8');
+    assert.match(src, /DRAFT_VOICE_KIND = 'generated_draft';/);
+    assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceChoices.ts'), 'utf8'), /'generated_draft'/);
+    assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '../ownWriting.js'), 'utf8'), /`generated_draft__\$\{draftId\}`/);
   });
   it('hands back the Tribe names it replaced, the Aunties left out, for the draft check', async () => {
     const { names: found } = await build();

@@ -2,6 +2,8 @@
 
 package com.tribetails.auntieos.web.screens.booking
 
+import com.tribetails.auntieos.web.screens.schedule.passedRequestAdvice
+import com.tribetails.auntieos.web.screens.schedule.passedRequestMark
 import com.tribetails.auntieos.web.screens.bookingServiceName
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -644,6 +646,7 @@ private fun BookingListScreen(
                     incomingState is FirestoreResult.Error ->
                         EmptyHint("Couldn't load visit requests: ${(incomingState as FirestoreResult.Error).message}", error = true)
                     else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (incomingSeries.isNotEmpty()) WarmOnOpen(setOf(com.tribetails.auntieos.web.data.WarmableCallable.ManageBookingSeries))
                         incomingSeries.forEach { series ->
                             IncomingSeriesCard(
                                 series = series,
@@ -651,7 +654,7 @@ private fun BookingListScreen(
                                 onDetailClosed = { focusedKey = null },
                                 busy = vm.seriesActionBatchId == series.batchId,
                                 locked = vm.seriesActionBatchId != null,
-                                onApprove = { note -> scope.launch { vm.approveSeries(series.kinfolkId, series.batchId, series.kinfolkName, note) } },
+                                onApprove = { note -> scope.launch { vm.approveSeries(series.kinfolkId, series.batchId, series.kinfolkName, note, series.visitCount) } },
                                 onCancel  = { note -> scope.launch { vm.cancelSeries(series.kinfolkId, series.batchId, series.kinfolkName, note) } },
                                 zone      = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
                             )
@@ -950,6 +953,7 @@ internal fun bulkFailureReason(error: String): String = when (val e = error.trim
     "not-found" -> "That booking was not found."
     else -> e
 }
+
 /**
  * Per-id refusals in plain words, each naming the booking it belongs to.
  * [names] maps the id that was sent to the kinfolk name shown on that row.
@@ -1045,6 +1049,11 @@ private fun IncomingSeriesCard(
     var confirming by remember(series.kinfolkId, series.batchId) { mutableStateOf<String?>(null) }
     var detailOpen by remember(series.kinfolkId, series.batchId) { mutableStateOf(openDetail) }
     androidx.compose.runtime.LaunchedEffect(openDetail) { if (openDetail) detailOpen = true }
+    // #2907: the server books a request whole or not at all, so one visit gone
+    // by means the request can only be declined.
+    val nowMs = rememberRequestNowMs()
+    val passedVisits = series.passedCount(nowMs, zone)
+    val passed = passedRequestAdvice(passedVisits)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1057,12 +1066,23 @@ private fun IncomingSeriesCard(
             modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open the request") { detailOpen = true },
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(series.householdLabel(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(series.householdLabel(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
+                passedRequestMark(passedVisits)?.let { AuntieStatusPill(label = it, tone = AuntieStatusTone.Warning) }
+            }
             Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
+        if (passed != null) CannotAcceptBanner(passed)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(label = if (busy) "Working…" else "Approve series", onClick = { confirming = "approve" }, enabled = !locked)
-            GhostButton(label = "Cancel", onClick = { confirming = "cancel" }, enabled = !locked)
+            if (passed == null) {
+                PrimaryButton(label = if (busy) "Working…" else "Approve series", onClick = { confirming = "approve" }, enabled = !locked)
+            }
+            // The banner above says to decline it, so the button does too.
+            GhostButton(
+                label = if (passed != null) (if (busy) "Working…" else "Decline") else "Cancel",
+                onClick = { confirming = "cancel" },
+                enabled = !locked,
+            )
         }
     }
 
@@ -1078,6 +1098,7 @@ private fun IncomingSeriesCard(
             confirming = null
             if (decision == "cancel") onCancel(note) else onApprove(note)
         },
+        onDeclineInstead = { confirming = "cancel" },
     )
 
     AuntieDialog(
@@ -1087,7 +1108,7 @@ private fun IncomingSeriesCard(
         footer = {
             GhostButton(label = "Close", onClick = { detailOpen = false; onDetailClosed() })
             GhostButton(
-                label = "Cancel",
+                label = if (passed != null) "Decline" else "Cancel",
                 onClick = {
                     detailOpen = false
                     onDetailClosed()
@@ -1095,23 +1116,26 @@ private fun IncomingSeriesCard(
                 },
                 enabled = !locked,
             )
-            PrimaryButton(
-                label = "Approve",
-                onClick = {
-                    detailOpen = false
-                    onDetailClosed()
-                    confirming = "approve"
-                },
-                enabled = !locked,
-            )
+            if (passed == null) {
+                PrimaryButton(
+                    label = "Approve",
+                    onClick = {
+                        detailOpen = false
+                        onDetailClosed()
+                        confirming = "approve"
+                    },
+                    enabled = !locked,
+                )
+            }
         },
     ) {
+        if (passed != null) CannotAcceptBanner(passed)
         IncomingFact("Household", series.householdLabel())
         IncomingFact("Service", series.serviceName(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current).ifBlank { "Not on the request" })
         IncomingFact("Kin", series.kinFact())
         IncomingFact(
             if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
-            series.visitLines(zone).joinToString("\n"),
+            series.visitLines(zone, nowMs).joinToString("\n"),
         )
         val notes = series.visits.map { it.notes.trim() }.filter { it.isNotEmpty() }.distinct()
         IncomingFact("Notes on the request", notes.joinToString("\n").ifBlank { "None given" })
@@ -1134,6 +1158,8 @@ internal fun SeriesDecisionDialog(
     enabled: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (note: String) -> Unit,
+    /** #2907: the request passed while its booking step was open, so the step becomes the decline. */
+    onDeclineInstead: () -> Unit = onDismiss,
     /** #1870: the staff roster, read only when the assignee has no stored name. Null when the read fails. */
     loadStaff: suspend () -> List<com.tribetails.auntieos.web.data.StaffMember>? = {
         (FirestoreClient().listStaff() as? WriteResult.Ok)?.value
@@ -1143,6 +1169,8 @@ internal fun SeriesDecisionDialog(
     // #2030: cleared for every new confirm, so a note meant for a decline never
     // rides an approval.
     var householdNote by remember(series?.kinfolkId, series?.batchId, decline) { mutableStateOf("") }
+    val nowMs = rememberRequestNowMs()
+    val passed = if (decline || series == null) null else passedRequestAdvice(series.passedCount(nowMs, zone))
     // #1870: who the visits go to, said before Book it.
     var assigneeRoster by remember(series?.batchId) { mutableStateOf<List<com.tribetails.auntieos.web.data.StaffMember>?>(null) }
     LaunchedEffect(series?.batchId, decline) {
@@ -1160,20 +1188,31 @@ internal fun SeriesDecisionDialog(
         onDismiss = { if (!busy) onDismiss() },
         footer = {
             GhostButton(label = "Never mind", onClick = onDismiss, enabled = !busy)
-            PrimaryButton(
-                label = when {
-                    busy -> "Working\u2026"
-                    decline -> "Turn it down"
-                    else -> "Book it"
-                },
-                onClick = { onConfirm(householdNote.trim()) },
-                enabled = enabled && !busy,
-            )
+            if (passed != null && !busy) {
+                PrimaryButton(label = "Decline it", onClick = onDeclineInstead, enabled = enabled)
+            } else {
+                PrimaryButton(
+                    label = when {
+                        busy -> "Working\u2026"
+                        decline -> "Turn it down"
+                        else -> "Book it"
+                    },
+                    onClick = { onConfirm(householdNote.trim()) },
+                    enabled = enabled && !busy,
+                )
+            }
         },
     ) {
         if (series != null) {
             Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+            WarmOnOpen(setOf(com.tribetails.auntieos.web.data.WarmableCallable.ManageBookingSeries))
+            if (passed != null && !busy) {
+                CannotAcceptBanner(passed)
+                return@AuntieDialog
+            }
             Text(series.decisionLine(decline, zone), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+            // #2919: who will be told and how, or that nobody will be, from the server.
+            WhoWillBeTold(series.kinfolkId, seriesNoticeKey(decline), series.kinfolkName)
             if (!decline) {
                 series.acceptAssigneeLine(assigneeRoster)?.let { line ->
                     Text(line, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
@@ -1418,7 +1457,6 @@ private fun bookingDateLabel(b: KinCareSession): String {
     return com.tribetails.auntieos.web.ui.AdminTime.storedDay(raw, com.tribetails.auntieos.web.util.businessTimeZone())
         ?: com.tribetails.auntieos.web.ui.AdminTime.dayKeyLabel(raw.take(10)).ifBlank { "Date pending" }
 }
-
 
 /**
  * B9: order KinCare-type chips by parsed duration (ascending) instead of the
@@ -2026,7 +2064,7 @@ private class FirestoreClientBookingDataSource(
 
     override fun reportForSessionStream(sessionId: String) = client.reportForSessionStream(sessionId)
     override suspend fun saveReport(loaded: com.tribetails.auntieos.web.data.KinCareReport, edited: com.tribetails.auntieos.web.data.KinCareReport) = client.saveReport(loaded, edited)
-    override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession) = client.sendReport(report, session)
+    override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession, trainsVoices: List<String>?) = client.sendReport(report, session, trainsVoices)
     override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override suspend fun logActivity(entry: com.tribetails.auntieos.web.data.ActivityLogEntry) = client.logActivity(entry)
     override fun trainingDocsStream() = client.trainingDocsStream()
@@ -2040,8 +2078,8 @@ private class FirestoreClientBookingDataSource(
         client.addBookingNote(kinfolkId, bookingId, body, internal = true)
     override fun kinTaleCommentsStream(taleId: String, kinfolkId: String) =
         client.kinTaleCommentsStream(taleId, kinfolkId)
-    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?) =
-        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId)
+    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?) =
+        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId, trainsVoices)
 }
 
 /**

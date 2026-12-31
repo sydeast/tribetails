@@ -4609,7 +4609,7 @@ private class FirestoreClientSettingsDataSource(
 
     override fun reportForSessionStream(sessionId: String) = client.reportForSessionStream(sessionId)
     override suspend fun saveReport(loaded: com.tribetails.auntieos.web.data.KinCareReport, edited: com.tribetails.auntieos.web.data.KinCareReport) = client.saveReport(loaded, edited)
-    override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession) = client.sendReport(report, session)
+    override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession, trainsVoices: List<String>?) = client.sendReport(report, session, trainsVoices)
     override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override fun trainingDocsStream() = client.trainingDocsStream()
     override fun vetClinicsStream() = client.vetClinicsStream()
@@ -4628,6 +4628,6 @@ private class FirestoreClientSettingsDataSource(
         client.addBookingNote(kinfolkId, bookingId, body, internal = true)
     override fun kinTaleCommentsStream(taleId: String, kinfolkId: String) =
         client.kinTaleCommentsStream(taleId, kinfolkId)
-    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?) =
-        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId)
+    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?) =
+        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId, trainsVoices)
 }

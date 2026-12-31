@@ -124,10 +124,11 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
       // #536: ONE per request, not one per visit, on the grain #532 established.
       // Approving a four-day request used to send four copies from the per-visit
       // trigger below; the whole-request answer now comes from the approve core,
-      // which is the code that knows the whole child set.
+      // which is the code that knows the whole child set. #2919: sent through
+      // `sendHouseholdNotice`, so the admin is told whether it reached them.
       trigger:
         'A whole booking request is approved, confirming every visit in it at once (an admin approves it, or the portal confirms it automatically).',
-      source: 'src/admin/approveBookingSeriesCore.ts',
+      source: 'src/notifications/householdNotice.ts',
       dataKeys: [
         'kinfolkId',
         'batchId',
@@ -207,7 +208,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
       // admin is told who heard. The write carries `officeNoticeStamp`, and the
       // trigger above skips exactly that write.
       trigger:
-        'An admin cancels a scheduled visit (Cancel on a visit, or Cancel on the Bookings list); the cancel itself sends it.',
+        'An admin cancels a scheduled visit (Cancel on a visit, or Cancel on the Bookings list), or accepts a household cancellation request; the cancel itself sends it.',
       source: 'src/notifications/householdNotice.ts',
       dataKeys: ['kinfolkId', 'batchId', 'bookingId', 'visitId', 'serviceName', 'startTimeMs'],
     },
@@ -237,7 +238,8 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       // #2027: an admin move (Reschedule, or a drag on the Schedule grid) sends
       // this itself, stamped so the trigger above skips that write.
-      trigger: 'An admin moves a confirmed visit to a new date or time; the move itself sends it.',
+      trigger:
+        'An admin moves a confirmed visit to a new date or time, or accepts the new time a household asked for; the move itself sends it.',
       source: 'src/notifications/householdNotice.ts',
       dataKeys: [
         'kinfolkId',
@@ -309,7 +311,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       trigger:
         'An operator turns down a booking request the household asked for, so nothing is booked. One message per request, not one per visit. It goes out only while the request is still waiting: cancelling a series that was already approved sends "KinCare booking cancelled" instead.',
-      source: 'src/admin/manageBookingSeries.ts',
+      source: 'src/notifications/householdNotice.ts',
       dataKeys: [
         'kinfolkId',
         'batchId',
@@ -334,14 +336,14 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'kin.removal.archived': [
     {
       trigger: 'An operator archives a Kin the household asked to remove. Visits, invoices and KinTales are kept.',
-      source: 'src/admin/kinRemovalRequests.ts',
+      source: 'src/notifications/householdNotice.ts',
       dataKeys: ['kinfolkId', 'kinId', 'kinName', 'note', 'requestId'],
     },
   ],
   'kin.removal.declined': [
     {
       trigger: 'An operator declines a household request to remove a Kin. The Kin stays on the profile.',
-      source: 'src/admin/kinRemovalRequests.ts',
+      source: 'src/notifications/householdNotice.ts',
       dataKeys: ['kinfolkId', 'kinId', 'kinName', 'note', 'requestId'],
     },
   ],
@@ -349,7 +351,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       trigger:
         'An operator declines a cancellation ask, so the visit stays on the schedule. Accepting one has no notification of its own: it cancels the visit, and "KinCare booking cancelled" already reaches the household.',
-      source: 'src/triggers/onBookingsWrite.ts',
+      source: 'src/notifications/householdNotice.ts',
       dataKeys: [
         'kinfolkId',
         'batchId',
@@ -1120,6 +1122,10 @@ export function whoReceives(def: NotificationDef): string[] {
 export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   Business: 'Business name',
   business: 'Business name',
+  date: 'Date of the digest',
+  failureList: 'List of failures',
+  sentryUrl: 'Link to Sentry',
+  total: 'Number of failures',
   actorName: 'Name of who did it',
   actorUid: 'Reference to who did it',
   addedKinName: 'Name of the Kin added to the visits',

@@ -1859,7 +1859,9 @@ private fun NotifDeliveryEvidenceBlock(notificationKey: String) {
                         color = c.textDim,
                     )
                     row.attempts.forEach { attempt ->
-                        val phrase = notifDeliveryPhrase(attempt.status, attempt.skipReason, attempt.errorMessage)
+                        val phrase = notifDeliveryPhrase(
+                            attempt.status, attempt.skipReason, attempt.errorMessage, attempt.failReason,
+                        )
                         Text(
                             // #1592: no provider message id. Nothing in the app looks a
                             // message up by it; it stays on the dispatch record.

@@ -145,7 +145,7 @@ class EmailContentRoundTripTest {
             .map { File(it, "content.html") }
             .filter { it.isFile }
             .sortedBy { it.parentFile.name }
-        assertEquals(64, files.size) // 64 since #2487 (the invites and recovery emails)
+        assertEquals(65, files.size) // 64 since #2487 (the invites and recovery emails), 65 with the error digest (#1859)
         val loopSeeds = mutableListOf<String>()
         for (file in files) {
             val html = file.readText(Charsets.UTF_8)

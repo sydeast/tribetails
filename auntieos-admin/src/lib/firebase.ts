@@ -258,7 +258,7 @@ export function activateAppCheck(): void {
     appCheckStatus = 'unconfigured';
     console.error(
       '[AppCheck] no site key compiled in, so this session is unattested. ' +
-        'Create the reCAPTCHA Enterprise key and register it — see ADMIN_APP_CHECK_SITE_KEY in lib/firebase.ts.',
+        'Create the reCAPTCHA Enterprise key and register it, see ADMIN_APP_CHECK_SITE_KEY in lib/firebase.ts.',
     );
     return;
   }

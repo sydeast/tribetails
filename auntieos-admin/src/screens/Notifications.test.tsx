@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Timestamp } from 'firebase/firestore';
@@ -60,6 +60,11 @@ const { approveBookingRequest, declineBookingRequest } = vi.hoisted(() => ({
   declineBookingRequest: vi.fn(),
 }));
 vi.mock('../api/bookingRequests', () => ({ approveBookingRequest, declineBookingRequest }));
+// #2919: the server's answer to "who will be told", asked as the confirm opens.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
+// #2907: the warm call would dial the real callable from here.
+vi.mock('../lib/warmCallable', () => ({ warmCallable: vi.fn() }));
 
 // #2069: the live queue of waiting booking requests. Swapped per test; by
 // default it holds the one request `waitingRequest()` names below.
@@ -89,7 +94,16 @@ const WAITING_REQUEST = {
 function queueHolding(...requests: (typeof WAITING_REQUEST)[]): Async<ReadonlyMap<string, unknown>> {
   return { status: 'ready', data: new Map(requests.map((r) => [`${r.kinfolkId}/${r.batchId}`, r])) };
 }
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
+  // #2907: the requests below are for Nov 19, still ahead on this clock.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-12T12:00:00.000Z') });
+  previewHouseholdNotice
+    .mockReset()
+    .mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: null, channels: [] });
   // The request rows the older cases below use (b1, b2) are waiting too.
   pendingState.current = queueHolding(
     WAITING_REQUEST,
@@ -108,6 +122,12 @@ const APPROVED = {
   newlyConfirmed: 1,
 };
 
+// #2910: who office notices go to. The signed-in account is on the list unless a test says otherwise.
+const { listBusinessAdmins } = vi.hoisted(() => ({ listBusinessAdmins: vi.fn() }));
+vi.mock('../api/businessAdmins', () => ({ listBusinessAdmins }));
+function rosterOf(...members: { uid: string; displayName: string | null }[]) {
+  return { members, source: 'roster', businessEmail: '', reason: null };
+}
 import { Notifications } from './Notifications';
 import { KINFOLK_QUERY } from '../api/directory';
 import type { CollectionSpec } from '../lib/firestore';
@@ -177,6 +197,7 @@ beforeEach(() => {
   batchUpdateBookings.mockReset().mockResolvedValue({ ok: true, action: 'APPROVE', updated: 1, failed: [] });
   approveBookingRequest.mockReset().mockResolvedValue(APPROVED);
   declineBookingRequest.mockReset().mockResolvedValue({ ...APPROVED, action: 'CANCEL', householdNotified: true });
+  listBusinessAdmins.mockReset().mockResolvedValue(rosterOf({ uid: 'staff-1', displayName: 'Office One' }));
 });
 
 /** The "Needs a decision" tile; its words are also on the chip it opens (#1945). */
@@ -437,7 +458,7 @@ describe('Notifications screen', () => {
   it('renders the proven-empty state only when the stream is ready and genuinely empty', () => {
     useCollection.mockReturnValue({ status: 'ready', data: [] });
     render(<Notifications />);
-    expect(screen.getByText(/no notifications yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/this account has no notifications/i)).toBeInTheDocument();
   });
 });
 
@@ -607,6 +628,7 @@ describe('Notifications stat strip', () => {
    * and the buttons cannot disagree.
    */
   it('counts the inbox, the unread, and the ones needing a decision separately', () => {
+    pendingState.current = queueHolding({ ...WAITING_REQUEST, batchId: 'b1' }, { ...WAITING_REQUEST, kinfolkId: 'kf2', batchId: 'b2' });
     mockStreams({
       status: 'ready',
       data: [
@@ -647,6 +669,7 @@ describe('Notifications stat strip', () => {
   });
 
   it('reports a genuinely empty inbox as zero, because that IS the fact', () => {
+    pendingState.current = queueHolding();
     mockStreams({ status: 'ready', data: [] });
     render(<Notifications />);
     expect(screen.getAllByText('0').length).toBe(3);
@@ -1030,6 +1053,7 @@ describe('Notifications quick actions (issue #20)', () => {
   // #1877: the row read BOOKED while the tile kept counting the request until
   // the queue was read again.
   it('#1877: Needs a decision drops as soon as the approval lands, before the queue is read again', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
     approveBookingRequest.mockResolvedValue(APPROVED);
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
@@ -1043,6 +1067,7 @@ describe('Notifications quick actions (issue #20)', () => {
   });
 
   it('#1877: an approval where some visits did not go through leaves the request counted', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
     approveBookingRequest.mockResolvedValue({ ...APPROVED, affectedVisits: 2, failedVisits: 1 });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
@@ -1055,6 +1080,7 @@ describe('Notifications quick actions (issue #20)', () => {
   });
 
   it('#1877: a decline that stops partway leaves the request counted and says so', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
     declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: false, affectedVisits: 1, failedVisits: 2 });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
@@ -1067,6 +1093,7 @@ describe('Notifications quick actions (issue #20)', () => {
   });
 
   it('#1877: a whole decline drops the request from the count', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
     declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: true, affectedVisits: 3, failedVisits: 0 });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
@@ -1077,6 +1104,7 @@ describe('Notifications quick actions (issue #20)', () => {
   });
 
   it('#1877: a refused approval leaves the request counted', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
     approveBookingRequest.mockRejectedValue(new Error('That time overlaps a busy block on your Google Calendar.'));
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
@@ -1106,7 +1134,11 @@ describe('Notifications quick actions (issue #20)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(declineBookingRequest).not.toHaveBeenCalled();
     expect(within(dialog).getByText('Turn down this request from The Wrens')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Nov 19.*will not be booked\. The household will be told\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Nov 19.*will not be booked\./)).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Nobody will be told: notices to households are off in Settings.'),
+    ).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.request.declined');
     expect(within(dialog).getByLabelText('Anything to add for the household (optional)')).toBeInTheDocument();
     // Backing out sends nothing at all.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -1128,6 +1160,14 @@ describe('Notifications quick actions (issue #20)', () => {
     expect(await screen.findByText(/The Wrens: Approved\./)).toBeInTheDocument();
   });
 
+  it('#2907: a waiting request whose time has passed offers Deny only, and says why', () => {
+    vi.setSystemTime(new Date('2026-12-30T12:00:00.000Z'));
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.getByText('Time passed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+  });
   // #2069: the August rows kept Approve and Deny months after their visits
   // were booked, and "Needs a decision" read 19 against Bookings' 5.
   it('#2069: a request the live queue no longer holds offers Open only, and is not counted', () => {
@@ -1198,12 +1238,16 @@ describe('Notifications quick actions (issue #20)', () => {
   });
 
   it('says so when the household was not told of an approval', async () => {
-    approveBookingRequest.mockResolvedValue({ ...APPROVED, householdNotified: false });
+    approveBookingRequest.mockResolvedValue({
+      ...APPROVED,
+      householdNotified: false,
+      notice: { told: false, reason: 'household_notices_off', name: null, channels: [] },
+    });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await confirmDecision('Book it');
-    expect(await screen.findByText(/did not go out, so tell them another way/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nobody was told: notices to households are off in Settings\./)).toBeInTheDocument();
   });
 
   it('#1098: a quick approve of an Overnight with no start time shows the server refusal, not a generic error', async () => {
@@ -1563,6 +1607,7 @@ describe('Notifications: Needs a decision filter (#1945)', () => {
     entry({ key: 'kincare.requested', targetType: 'booking', data: { kinfolkId: 'kf1' }, ...over });
   const rowsOnScreen = () => document.querySelectorAll('.notif-row').length;
   it('the tile selects the chip and the list shows only the waiting requests', async () => {
+    pendingState.current = queueHolding({ ...WAITING_REQUEST, batchId: 'b1' }, { ...WAITING_REQUEST, kinfolkId: 'kf2', batchId: 'b2' });
     mockStreams({
       status: 'ready',
       data: [
@@ -1579,6 +1624,7 @@ describe('Notifications: Needs a decision filter (#1945)', () => {
     expect(screen.getByRole('button', { name: /select all 2/i })).toBeInTheDocument();
   });
   it('two notices about one request are one row, as they are one on the tile', async () => {
+    pendingState.current = queueHolding({ ...WAITING_REQUEST, batchId: 'b1' });
     mockStreams({
       status: 'ready',
       data: [request({ _id: 'n1', targetId: 'b1' }), request({ _id: 'n1b', targetId: 'b1' })],
@@ -1589,6 +1635,7 @@ describe('Notifications: Needs a decision filter (#1945)', () => {
     expect(rowsOnScreen()).toBe(1);
   });
   it('a request already answered is not listed', async () => {
+    pendingState.current = queueHolding();
     mockStreams({ status: 'ready', data: [request({ _id: 'n9', targetId: 'answered_b9' })] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
@@ -1611,5 +1658,112 @@ describe('Notifications: Needs a decision when the waiting requests fail (#1945)
     await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
     expect(screen.queryByText('Nothing is waiting on a decision.')).toBeNull();
     expect(screen.getByText('The waiting requests did not load, so this list cannot say yet.')).toBeInTheDocument();
+  });
+});
+
+describe('Notifications: requests wait whoever was told (#2910)', () => {
+  const openDecisions = () => userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+  it('an account with no notices still counts and lists the requests waiting', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST, { ...WAITING_REQUEST, batchId: 'req_b2', kinfolkName: 'The Finches' });
+    mockStreams({ status: 'ready', data: [] });
+    render(<Notifications />);
+    expect(within(decisionTile()).getByText('2')).toBeInTheDocument();
+    await openDecisions();
+    const list = screen.getByRole('region', { name: 'Waiting requests' });
+    expect(within(list).getByText('The Wrens')).toBeInTheDocument();
+    expect(within(list).getByText('The Finches')).toBeInTheDocument();
+    expect(within(list).getAllByRole('button', { name: 'Approve' })).toHaveLength(2);
+    expect(screen.queryByText('Nothing is waiting on a decision.')).toBeNull();
+  });
+
+  it('answers a request with no notice through the same confirm step, and it leaves the count', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
+    mockStreams({ status: 'ready', data: [] });
+    render(<Notifications />);
+    await openDecisions();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(approveBookingRequest).not.toHaveBeenCalled();
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Book it' }));
+    await waitFor(() => expect(approveBookingRequest).toHaveBeenCalledTimes(1));
+    expect(approveBookingRequest.mock.calls[0]!.slice(0, 2)).toEqual(['kf1', 'req_b1']);
+    await waitFor(() => expect(within(decisionTile()).getByText('0')).toBeInTheDocument());
+  });
+
+  it('#2907: a passed request with no notice is marked and offers Deny only', async () => {
+    vi.setSystemTime(new Date('2026-12-30T12:00:00.000Z'));
+    pendingState.current = queueHolding(WAITING_REQUEST);
+    mockStreams({ status: 'ready', data: [] });
+    render(<Notifications />);
+    await openDecisions();
+    const list = screen.getByRole('region', { name: 'Waiting requests' });
+    expect(within(list).getByText('Time passed')).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(within(list).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+  });
+
+  it('a request with a notice is listed once, as its notice', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
+    mockStreams({
+      status: 'ready',
+      data: [entry({ key: 'kincare.requested', targetId: 'req_b1', data: { kinfolkId: 'kf1' } })],
+    });
+    render(<Notifications />);
+    await openDecisions();
+    expect(document.querySelectorAll('.notif-row')).toHaveLength(1);
+    expect(screen.queryByRole('region', { name: 'Waiting requests' })).toBeNull();
+  });
+
+  it('archiving the notice does not take the request off the count', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
+    mockStreams({
+      status: 'ready',
+      data: [
+        entry({
+          key: 'kincare.requested',
+          targetId: 'req_b1',
+          data: { kinfolkId: 'kf1' },
+          archivedAt: fakeTs('2026-07-16T11:00:00Z'),
+        }),
+      ],
+    });
+    render(<Notifications />);
+    expect(within(decisionTile()).getByText('1')).toBeInTheDocument();
+  });
+
+  it('Open goes to the request on Bookings', async () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
+    mockStreams({ status: 'ready', data: [] });
+    const onNavigate = vi.fn();
+    render(<Notifications onNavigate={onNavigate} />);
+    await openDecisions();
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(onNavigate).toHaveBeenCalledWith({
+      to: '/bookings',
+      search: { requestId: 'req_b1', requestKinfolkId: 'kf1' },
+    });
+  });
+
+  it('adds no request to an Auntie, and never asks who office notices go to', () => {
+    pendingState.current = queueHolding(WAITING_REQUEST);
+    mockStreams({ status: 'ready', data: [] });
+    render(<Notifications isAuntie />);
+    expect(within(decisionTile()).getByText('0')).toBeInTheDocument();
+    expect(listBusinessAdmins).not.toHaveBeenCalled();
+    expect(screen.queryByText('The Wrens')).toBeNull();
+  });
+
+  it('says office notices go to someone else when this account is not on the list', async () => {
+    listBusinessAdmins.mockResolvedValue(rosterOf({ uid: 'staff-9', displayName: 'Auntie Nora' }));
+    mockStreams({ status: 'ready', data: [] });
+    render(<Notifications />);
+    expect(await screen.findByText('Office notices go to Auntie Nora, not to this account.')).toBeInTheDocument();
+    expect(screen.queryByText(/this account has no notifications/i)).toBeNull();
+  });
+
+  it('never puts an email or an account id in that line', async () => {
+    listBusinessAdmins.mockResolvedValue(rosterOf({ uid: 'staff-9', displayName: 'e2e-admin@tribetails.com' }));
+    mockStreams({ status: 'ready', data: [] });
+    render(<Notifications />);
+    expect(await screen.findByText('Office notices go to another account, not to this account.')).toBeInTheDocument();
   });
 });

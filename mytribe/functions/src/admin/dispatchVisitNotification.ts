@@ -416,7 +416,9 @@ export interface PreviewVisitNotificationOutcome {
 /**
  * #1816, #1838, #2027, #1841: the household notices an admin confirm can ask
  * about by key. Each is the key the action it confirms sends: a KinTale send,
- * a cancel, a move, a kinfolk-facing note, a New visit's confirmation.
+ * a cancel, a move, a kinfolk-facing note, a New visit's confirmation, and
+ * (#2919) the answers to a household's own requests: a request booked or
+ * declined, a cancellation declined, a Kin removal archived or declined.
  */
 export const PREVIEW_NOTICE_KEYS = [
   'kintale.published',
@@ -424,6 +426,10 @@ export const PREVIEW_NOTICE_KEYS = [
   'kincare.changed',
   'kincare.note.auntie',
   'kincare.booking.confirm',
+  'kincare.request.declined',
+  'kincare.cancel.declined',
+  'kin.removal.archived',
+  'kin.removal.declined',
 ] as const;
 
 /** The answer for one key: who would be told, and how. */

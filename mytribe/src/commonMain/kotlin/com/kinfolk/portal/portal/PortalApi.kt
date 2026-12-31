@@ -1672,13 +1672,18 @@ class PortalApi(
      * IT IS ALL DEVICES. Firebase Auth has no per-device revoke — the operation is
      * uid-scoped — so signing out on the phone ends the browser's session too. For
      * a shared-device sign-out that is the safer default, but it is a real
-     * behaviour rather than an implementation detail.
+     * behaviour rather than an implementation detail. So the kinfolk is told
+     * before it happens (#2909, rememberConfirmedSignOut), and `source` lets the
+     * Activity Log say which app it was done from.
      *
      * Best effort at the call site, always: a kinfolk with no signal still has to
      * be able to get out of their account. See KinfolkPortalAppGuarded's onSignOut.
      */
     suspend fun signOutAllDevices() {
-        fns.call("signOutAllDevices", buildJsonObject { })
+        fns.call(
+            "signOutAllDevices",
+            buildJsonObject { put("source", com.kinfolk.portal.push.pushPlatform.removeSuffix("-mytribe")) },
+        )
     }
 
     // -- Booking notes (kinfolk-facing subcollection) --

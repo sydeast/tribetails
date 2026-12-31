@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.notifications
 
+import com.tribetails.auntieos.web.screens.booking.passedCount
 import com.tribetails.auntieos.web.screens.notificationHeadline
 import com.tribetails.auntieos.web.screens.notificationCategoryLabel
 import com.tribetails.auntieos.web.screens.notificationMetaLine
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -68,6 +70,13 @@ import com.tribetails.auntieos.web.ui.components.DenPanel
 import com.tribetails.auntieos.web.ui.components.DenScreenHeading
 import com.tribetails.auntieos.web.ui.components.EmptyHint
 import com.tribetails.auntieos.web.ui.components.GhostButton
+import com.tribetails.auntieos.web.ui.components.PrimaryButton
+import com.tribetails.auntieos.web.data.NO_NOTIFICATIONS
+import com.tribetails.auntieos.web.data.readOfficeNoticeLine
+import com.tribetails.auntieos.web.screens.booking.BookingSeries
+import com.tribetails.auntieos.web.screens.booking.householdLabel
+import com.tribetails.auntieos.web.screens.booking.subject
+import com.tribetails.auntieos.web.screens.booking.visitLines
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.StatCard
@@ -123,7 +132,11 @@ fun NotificationsScreen(
     // #1927: a "New message from a kinfolk" row opens that household's conversation.
     onOpenConversation: (kinfolkId: String) -> Unit = {},
     client: FirestoreClient = remember { FirestoreClient() },
+    // #2910: the signed-in account, to say when office notices do not come to it. Blank asks nothing.
+    ownUid: String = "",
 ) {
+    var officeLine by remember(ownUid) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ownUid) { if (ownUid.isNotBlank()) officeLine = readOfficeNoticeLine(ownUid) }
     val openEntry: (NotificationEntry) -> Unit = { entry ->
         when (val r = notificationOpenRoute(entry)) {
             is NotificationOpenRoute.UnappliedPayment -> onOpenUnappliedPayment(r.kinfolkId, r.paymentId)
@@ -173,6 +186,14 @@ fun NotificationsScreen(
     val pending: Set<String>? =
         if (incomingState is FirestoreResult.Data) pendingLessAnswered(pendingRequestKeys(waitingSeries), answeredHere) else null
     val zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone)
+
+    // #2907: the waiting requests whose time has gone by, by request key, with
+    // the mark that stands where Approve would be.
+    val nowMs = com.tribetails.auntieos.web.screens.booking.rememberRequestNowMs()
+    val passedMarks: Map<String, String> = waitingSeries.mapNotNull { s ->
+        com.tribetails.auntieos.web.screens.schedule.passedRequestMark(s.passedCount(nowMs, zone))
+            ?.let { visitRequestKey(s.kinfolkId, s.batchId) to it }
+    }.toMap()
 
     // Active category filter. null = "All". Selection is presentation-only; it
     // narrows the already-loaded list and never touches the data source.
@@ -271,7 +292,11 @@ fun NotificationsScreen(
                 val unreadCount = all.count { !it.isRead }
                 // #1592 / R5: the strip counts the operator's work, not the
                 // sender's. "Dispatched" was delivery-pipeline health.
-                val decisionCount = needsDecisionCount(all, pending)
+                // #2910: counted from the queue of waiting requests, not from the
+                // notices about them: an account office notices do not go to read
+                // 0 with requests waiting.
+                val decisionCount = pending?.size
+                val unannounced = requestsWithoutNotice(all, waitingSeries, pending)
 
                 Heading(unreadCount = unreadCount)
                 Spacer(Modifier.height(20.dp))
@@ -303,9 +328,9 @@ fun NotificationsScreen(
                     )
                     StatCard(
                         label = "Needs a decision",
-                        value = decisionCount.toString(),
+                        value = decisionCount?.toString() ?: "…",
                         trend = "approve or deny",
-                        tone = if (decisionCount > 0) AuntieStatusTone.Warning else AuntieStatusTone.Neutral,
+                        tone = if ((decisionCount ?: 0) > 0) AuntieStatusTone.Warning else AuntieStatusTone.Neutral,
                         modifier = Modifier.weight(1f),
                         // #1945: the tile opens the rows it counts, through the chip of the same name.
                         onClick = {
@@ -366,8 +391,9 @@ fun NotificationsScreen(
                 }
 
                 DenPanel(title = "Recent notifications") {
-                    if (all.isEmpty()) {
-                        EmptyHint("No notifications yet.")
+                    officeLine?.let { EmptyHint(it) }
+                    if (all.isEmpty() && unannounced.isEmpty() && activeFilter != NOTIF_DECISION_FILTER) {
+                        if (officeLine == null) EmptyHint(NO_NOTIFICATIONS)
                     } else {
                         // Filter chips reflect categories actually present in the
                         // feed, never an invented taxonomy. "All" + each category.
@@ -387,11 +413,29 @@ fun NotificationsScreen(
                         Spacer(Modifier.height(16.dp))
 
                         val visible = notificationsForFilter(all, activeFilter, pending)
+                        val showUnannounced = activeFilter == NOTIF_DECISION_FILTER && unannounced.isNotEmpty()
+                        if (showUnannounced) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                DaySeparator("Waiting requests")
+                                unannounced.forEach { series ->
+                                    WaitingRequestRow(
+                                        series = series,
+                                        zone = zone,
+                                        passedMark = passedMarks[visitRequestKey(series.kinfolkId, series.batchId)],
+                                        onApprove = { onBookingAction(requestAsEntry(series), "APPROVE") },
+                                        onDeny = { onBookingAction(requestAsEntry(series), "REJECT") },
+                                        onOpen = { onOpenVisitRequest(series.kinfolkId, series.batchId) },
+                                    )
+                                }
+                            }
+                        }
 
                         if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pending == null) {
                             EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
                         } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
-                            EmptyHint("Nothing is waiting on a decision.")
+                            if (!showUnannounced) EmptyHint("Nothing is waiting on a decision.")
+                        } else if (all.isEmpty()) {
+                            if (officeLine == null) EmptyHint(NO_NOTIFICATIONS)
                         } else if (visible.isEmpty()) {
                             EmptyHint("Nothing in this filter. No notifications match the selected category.")
                         } else {
@@ -408,6 +452,7 @@ fun NotificationsScreen(
                                 onArchive = onArchive,
                                 onBookingAction = onBookingAction,
                                 pending = pending,
+                                passedMarks = passedMarks,
                                 zone = zone,
                             )
                         }
@@ -429,7 +474,7 @@ fun NotificationsScreen(
             val (entry, decline) = confirming ?: return@SeriesDecisionDialog
             answering = true
             scope.launch {
-                val answer = answerBookingRequest(client, entry, approve = !decline, note = note)
+                val answer = answerBookingRequest(client, entry, approve = !decline, note = note, visitCount = confirmSeries?.visitCount ?: 0)
                 actionError = answer.error
                 actionNotice = answer.notice
                 if (answer.error == null) notificationRequestKey(entry)?.let { answeredHere.add(it) }
@@ -437,6 +482,7 @@ fun NotificationsScreen(
                 confirming = null
             }
         },
+        onDeclineInstead = { confirming = confirming?.copy(second = true) },
     )
 }
 
@@ -549,6 +595,7 @@ private fun Feed(
     onArchive: (NotificationEntry) -> Unit,
     onBookingAction: (NotificationEntry, String) -> Unit,
     pending: Set<String>?,
+    passedMarks: Map<String, String>,
     zone: kotlinx.datetime.TimeZone,
 ) {
     val newestDate = entries.firstOrNull()?.createdAt?.let { datePrefix(it) }
@@ -559,12 +606,12 @@ private fun Feed(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recentItems.isNotEmpty()) {
             DaySeparator("Recent")
-            recentItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, zone) }
+            recentItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, passedMarks, zone) }
         }
         if (earlierItems.isNotEmpty()) {
             if (recentItems.isNotEmpty()) Spacer(Modifier.height(6.dp))
             DaySeparator("Earlier")
-            earlierItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, zone) }
+            earlierItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, passedMarks, zone) }
         }
     }
 }
@@ -580,11 +627,13 @@ private fun row(
     onArchive: (NotificationEntry) -> Unit,
     onBookingAction: (NotificationEntry, String) -> Unit,
     pending: Set<String>?,
+    passedMarks: Map<String, String>,
     zone: kotlinx.datetime.TimeZone,
 ) {
     NotificationRow(
         entry = entry,
         pending = pending,
+        passedMark = notificationRequestKey(entry)?.let { passedMarks[it] },
         zone = zone,
         selected = entry._id in selectedIds,
         onToggleSelect = { checked -> onToggleSelect(entry._id, checked) },
@@ -611,6 +660,49 @@ private fun DaySeparator(label: String) {
     )
 }
 
+/** #2910: a waiting request with no notice on this list, with the same Approve and Deny a request notice carries. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WaitingRequestRow(
+    series: BookingSeries,
+    zone: kotlinx.datetime.TimeZone,
+    /** #2907: "Time passed" when the request can no longer be booked, which leaves only Deny. */
+    passedMark: String?,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val c = AuntieTheme.colors
+    val typo = AuntieTheme.typography
+    val lines = series.visitLines(zone)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.surface2)
+            .border(AuntieTheme.dims.borderHairline, SolidColor(c.accent.copy(alpha = 0.4f)), RoundedCornerShape(16.dp))
+            .padding(15.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(series.householdLabel(), style = typo.labelMedium.copy(fontWeight = FontWeight.Bold), color = c.accent)
+        Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = typo.titleMedium, color = c.textPrimary)
+        if (lines.isNotEmpty()) {
+            Text(
+                if (lines.size == 1) lines.first() else "${lines.first()} to ${lines.last()}",
+                style = typo.bodySmall,
+                color = c.textDim,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2)) {
+            if (passedMark == null) PrimaryButton(label = "Approve", onClick = onApprove)
+            else AuntieStatusPill(label = passedMark, tone = AuntieStatusTone.Warning)
+            GhostButton(label = "Deny", onClick = onDeny)
+            GhostButton(label = "Open", onClick = onOpen)
+        }
+    }
+}
+
 /**
  * A single notification row. Leads with a multi-select checkbox + an
  * [AuntieIconTile] keyed off the category, then the title and the category in
@@ -624,6 +716,8 @@ private fun DaySeparator(label: String) {
 private fun NotificationRow(
     entry: NotificationEntry,
     pending: Set<String>?,
+    /** #2907: "Time passed" when the waiting request can no longer be booked. */
+    passedMark: String?,
     zone: kotlinx.datetime.TimeZone,
     selected: Boolean,
     onToggleSelect: (Boolean) -> Unit,
@@ -638,7 +732,10 @@ private fun NotificationRow(
     val dims = AuntieTheme.dims
     val typo = AuntieTheme.typography
     val unread = !entry.isRead
-    val actions = applicableActions(entry, pending)
+    val offered = applicableActions(entry, pending)
+    // Only a request still waiting carries the mark; an answered one shows how it ended.
+    val mark = passedMark?.takeIf { NotificationAction.ApproveBooking in offered }
+    val actions = if (mark == null) offered else offered - NotificationAction.ApproveBooking
 
     val border = if (unread) c.accent.copy(alpha = 0.4f) else c.border
 
@@ -686,6 +783,7 @@ private fun NotificationRow(
                     tone = if (outcome == "Booked") AuntieStatusTone.Success else AuntieStatusTone.Neutral,
                 )
             }
+            mark?.let { AuntieStatusPill(label = it, tone = AuntieStatusTone.Warning) }
 
             // Real, fail-loud quick actions (Stage 2 Step 4). Each maps to a
             // deployed callable; the parent surfaces any error loudly.
@@ -814,7 +912,6 @@ internal fun notificationsForFilter(
         NOTIF_UNREAD_FILTER -> all.filter { !it.isRead }
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }
     }
-
 
 /**
  * Map a notification to an icon-tile tone. Keyed off the category / key family so

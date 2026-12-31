@@ -229,9 +229,10 @@ describe('#906 the real callers: { status: "sent" } still works', () => {
   });
 
   it('an incomplete draft is refused by name rather than sent', async () => {
-    seed({ kinfolkId: '3', status: 'draft', total: 0 });
+    // #2917: a missing number is no longer a refusal; the send assigns one.
+    seed({ status: 'draft', total: 0 });
     await expect(postInvoiceEventHandler(call({ status: 'sent' }))).rejects.toThrow(
-      /missing: total, invoice number/,
+      /missing: total, household\. /,
     );
   });
 });

@@ -1802,9 +1802,12 @@ describe('#1609 invoices list', () => {
       paged([
         entry({ _id: 'a', invoiceNumber: '' }),
         entry({ _id: 'b', invoiceNumber: 'INV-2027-0001' }),
+        // #2917: a '#' typed into the number is not drawn twice.
+        entry({ _id: 'c', invoiceNumber: ' #1026 ' }),
       ]),
     );
     render(<Invoices />);
+    expect(screen.getByText('#1026')).toBeInTheDocument();
     expect(screen.getByText('No number')).toBeInTheDocument();
     expect(screen.queryByText('#(none)')).toBeNull();
     expect(screen.getByText('#INV-2027-0001')).toBeInTheDocument();

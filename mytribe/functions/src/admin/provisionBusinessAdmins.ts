@@ -18,6 +18,7 @@ import {
 } from '../lib/businessAdmins';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { resolveStaffIdentities } from '../lib/staffIdentity';
+import { staffReach, type StaffReach } from '../lib/staffReach';
 
 /**
  * The write surface for `businessSettings/admins`, the roster that decides who
@@ -274,6 +275,8 @@ export interface BusinessAdminMember {
   hasStaffRecord: boolean;
   /** True when unassigned visits default to this person. */
   defaultAssignee: boolean;
+  /** #2910: whether a text or a push can reach this person. Null when unreadable. */
+  reach: StaffReach | null;
 }
 
 /** Which arm of the recipient order answered. */
@@ -353,13 +356,17 @@ export async function listBusinessAdminsHandler(
   const defaultAssigneeUid = defaultAssigneeUidFrom(settings);
   // #1564: a name, never a bare uid: the staff record's, else the sign-in
   // account's display name, else an email.
-  const identities = await resolveStaffIdentities(uids, 'listBusinessAdmins');
-  const members: BusinessAdminMember[] = identities.map((who) => ({
+  const [identities, reaches] = await Promise.all([
+    resolveStaffIdentities(uids, 'listBusinessAdmins'),
+    Promise.all(uids.map((uid) => staffReach(uid, 'listBusinessAdmins'))),
+  ]);
+  const members: BusinessAdminMember[] = identities.map((who, i) => ({
     uid: who.uid,
     displayName: who.displayName,
     email: who.email,
     hasStaffRecord: who.hasStaffRecord,
     defaultAssignee: who.uid === defaultAssigneeUid,
+    reach: reaches[i] ?? null,
   }));
 
   return {

@@ -399,7 +399,7 @@ export function Messages() {
               <div className="msgs-empty">
                 <div className="ehug">{'\u{1F44B}'}</div>
                 <h3>No messages yet</h3>
-                <p>Say hello — your Auntie will see this and reply right here.</p>
+                <p>Say hello. Your Auntie will see this and reply right here.</p>
               </div>
             ) : (
               messages.map((message, i) => {

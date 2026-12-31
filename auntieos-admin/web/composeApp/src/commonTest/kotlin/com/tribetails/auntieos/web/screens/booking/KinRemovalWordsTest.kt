@@ -78,15 +78,15 @@ class KinRemovalWordsTest {
         assertEquals("Archive Biscuit", biscuit.decisionTitle(KinRemovalDecision.ARCHIVE))
         assertEquals("Keep Biscuit", biscuit.decisionTitle(KinRemovalDecision.DECLINE))
         assertEquals(
-            "Biscuit comes off the household's profile. Visits, invoices and KinTales are kept, and the household will be told.",
+            "Biscuit comes off the household's profile. Visits, invoices and KinTales are kept.",
             biscuit.decisionLine(KinRemovalDecision.ARCHIVE),
         )
-        assertEquals("Biscuit stays on the household's profile. The household will be told.", biscuit.decisionLine(KinRemovalDecision.DECLINE))
+        assertEquals("Biscuit stays on the household's profile.", biscuit.decisionLine(KinRemovalDecision.DECLINE))
         assertEquals("Archive it", kinRemovalConfirmLabel(KinRemovalDecision.ARCHIVE))
         assertEquals("Send the decline", kinRemovalConfirmLabel(KinRemovalDecision.DECLINE))
-        assertEquals("Biscuit is archived. The household has your answer.",
-            kinRemovalResolvedMessage(KinRemovalAnswer(KinRemovalDecision.ARCHIVE, "Biscuit", true)))
-        assertEquals("Declined. The Kin stays on the profile. The message to the household did not go out, so tell them another way.",
+        assertEquals("Biscuit is archived. The Wrens was sent an email.",
+            kinRemovalResolvedMessage(KinRemovalAnswer(KinRemovalDecision.ARCHIVE, "Biscuit", true, com.tribetails.auntieos.web.screens.HouseholdNotice(true, null, "The Wrens", listOf("email")))))
+        assertEquals("Declined. The Kin stays on the profile. The notice to the household could not be sent.",
             kinRemovalResolvedMessage(KinRemovalAnswer(KinRemovalDecision.DECLINE, null, false)))
     }
 }

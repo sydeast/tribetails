@@ -1102,8 +1102,8 @@ private fun Step5Review(
             contentPadding = PaddingValues(KinfolkSpacing.l),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
-                ReviewRow("Kin", kinNames.joinToString(", ").ifBlank { "—" })
-                ReviewRow("KinCare", kinCareSummary.ifBlank { "—" })
+                ReviewRow("Kin", kinNames.joinToString(", ").ifBlank { "Not set" })
+                ReviewRow("KinCare", kinCareSummary.ifBlank { "Not set" })
                 ReviewRow("Pattern", if (pattern == BookingPattern.Individual) "Individual Dates" else "Repeating Schedule")
                 if (estimateLabel != null) ReviewRow("Estimated Price", estimateLabel)
                 ReviewRow("Extra Love & Context", notes.ifBlank { "None added" })

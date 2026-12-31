@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  draftVoiceFields,
+  draftVoiceChoice,
+  DRAFT_VOICE_KIND,
   generatedCopyOf,
-  OWN_WORDS_AT_FIELD,
-  OWN_WORDS_BY_FIELD,
-  OWN_WORDS_FIELD,
   ownWordsIn,
-  TRAINS_VOICES_FIELD,
 } from '../src/lib/draftVoice';
 
 const GENERATED =
@@ -17,9 +14,7 @@ const OWN = 'He looked up at me like he had just won the county fair.';
 
 describe('#2913 what the owner wrote into a draft', () => {
   it('pins the names ownWriting.js reads', () => {
-    expect([OWN_WORDS_FIELD, OWN_WORDS_BY_FIELD, OWN_WORDS_AT_FIELD, TRAINS_VOICES_FIELD]).toEqual([
-      'ownWords', 'ownWordsBy', 'ownWordsAtMs', 'trainsVoices',
-    ]);
+    expect(DRAFT_VOICE_KIND).toBe('generated_draft');
   });
   it('a draft sent as it was generated has none of her words', () => {
     expect(ownWordsIn(GENERATED, GENERATED)).toBe('');
@@ -45,22 +40,23 @@ describe('#2913 what the owner wrote into a draft', () => {
   });
 });
 
-describe('#2913 the fields a send leaves on its draft', () => {
+describe('#2950 the record a send keeps, apart from its draft', () => {
   const base = { draft: { generated_copy: GENERATED }, sent: `${GENERATED}\n${OWN}`, uid: 'owner-1', atMs: 5 };
   it('stores the choice, her words, who and when', () => {
-    expect(draftVoiceFields({ ...base, requested: ['laina', 'auntie'], callerIsOwner: true })).toEqual({
-      trainsVoices: ['auntie', 'laina'], ownWords: OWN, ownWordsBy: 'owner-1', ownWordsAtMs: 5,
+    expect(draftVoiceChoice({ ...base, requested: ['laina', 'auntie'], callerIsOwner: true })).toEqual({
+      kind: 'generated_draft', trainsVoices: ['auntie', 'laina'], ownWords: OWN, actorUid: 'owner-1', atMs: 5,
     });
   });
   it('starts on Auntie when no choice was sent', () => {
-    expect(draftVoiceFields({ ...base, requested: undefined, callerIsOwner: true })['trainsVoices']).toEqual(['auntie']);
+    expect(draftVoiceChoice({ ...base, requested: undefined, callerIsOwner: true })?.trainsVoices).toEqual(['auntie']);
   });
-  it('an Auntie’s send leaves nothing, whatever it asked for', () => {
-    expect(draftVoiceFields({ ...base, requested: ['auntie', 'laina'], callerIsOwner: false })).toEqual({});
+  it('an Auntie’s send keeps nothing, whatever it asked for', () => {
+    expect(draftVoiceChoice({ ...base, requested: ['auntie', 'laina'], callerIsOwner: false })).toBeNull();
+  });
+  it('a draft sent as it was generated keeps nothing: there is nothing of hers to learn', () => {
+    expect(draftVoiceChoice({ ...base, sent: GENERATED, requested: ['laina'], callerIsOwner: true })).toBeNull();
   });
   it('with no generated copy on file nothing is taken for hers', () => {
-    expect(draftVoiceFields({ ...base, draft: {}, requested: ['laina'], callerIsOwner: true })).toMatchObject({
-      trainsVoices: ['laina'], ownWords: '',
-    });
+    expect(draftVoiceChoice({ ...base, draft: {}, requested: ['laina'], callerIsOwner: true })).toBeNull();
   });
 });

@@ -247,7 +247,7 @@ describe('FormSchemas screen', () => {
     staffNames.current = new Map([['admin1', 'Syd East']]);
     listFormSchemas.mockResolvedValue([schema({})]);
     listBusinessAdmins.mockResolvedValue(
-      roster([{ uid: 'admin1', email: 'auntie@tribetails.example', displayName: null, hasStaffRecord: true, defaultAssignee: false }]),
+      roster([{ uid: 'admin1', email: 'auntie@tribetails.example', displayName: null, hasStaffRecord: true, defaultAssignee: false, reach: null }]),
     );
     render(<FormSchemas />);
     expect(await screen.findByText('Syd East')).toBeInTheDocument();
@@ -257,7 +257,7 @@ describe('FormSchemas screen', () => {
   it('loads and renders the table with a name, id, version, updated, and updated-by cell', async () => {
     listFormSchemas.mockResolvedValue([schema({})]);
     listBusinessAdmins.mockResolvedValue(
-      roster([{ uid: 'admin1', email: 'auntie@tribetails.example', displayName: null, hasStaffRecord: true, defaultAssignee: false }]),
+      roster([{ uid: 'admin1', email: 'auntie@tribetails.example', displayName: null, hasStaffRecord: true, defaultAssignee: false, reach: null }]),
     );
     render(<FormSchemas />);
     expect(await screen.findByText('Tribe Profile')).toBeInTheDocument();

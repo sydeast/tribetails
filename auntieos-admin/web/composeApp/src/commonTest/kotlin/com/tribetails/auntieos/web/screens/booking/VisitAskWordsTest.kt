@@ -58,7 +58,7 @@ class VisitAskWordsTest {
             ]}""",
         )
         assertEquals(1, moves.size, "a row with no booking id cannot be answered, so it is left out")
-        assertEquals(move.copy(kinNames = listOf("Biscuit")), moves.single())
+        assertEquals(move.copy(kinNames = listOf("Biscuit"), status = "scheduled"), moves.single())
 
         val cancels = decodeCancelAsks(
             """{"requests":[{"kinfolkId":"kf2","batchId":"b2","visitId":"v2","kinfolkName":null,"title":"Drop-in",
@@ -167,7 +167,7 @@ class VisitAskWordsTest {
         assertEquals("This visit will move from Nov 25, 2026 14:00 to Nov 26, 2026 09:30.", m.decisionLine(AskDecision.ACCEPT, chicago))
         assertEquals("Nov 26, 2026 09:30 will not be booked. The visit stays at Nov 25, 2026 14:00.", m.decisionLine(AskDecision.DECLINE, chicago))
         assertEquals("Nov 25, 2026 14:00 will be taken off the schedule and off the household's portal.", c.decisionLine(AskDecision.ACCEPT, chicago))
-        assertEquals("Nov 25, 2026 14:00 stays on the schedule. The household will be told it is going ahead.", c.decisionLine(AskDecision.DECLINE, chicago))
+        assertEquals("Nov 25, 2026 14:00 stays on the schedule.", c.decisionLine(AskDecision.DECLINE, chicago))
         assertEquals("Move it", m.confirmLabel(AskDecision.ACCEPT))
         assertEquals("Cancel it", c.confirmLabel(AskDecision.ACCEPT))
         assertEquals("Send the decline", c.confirmLabel(AskDecision.DECLINE))
@@ -177,7 +177,7 @@ class VisitAskWordsTest {
 
     @Test
     fun theOutcomeReportsWhatTheServerDid() {
-        assertEquals("Moved. The schedule and the household now show the new time.",
+        assertEquals("Moved. The schedule and the household’s portal now show the new time.",
             rescheduleAnsweredMessage(AskDecision.ACCEPT, RescheduleAskAnswer("accept", true)))
         assertEquals("Moved. This visit is still a request, so it has no schedule row to move yet.",
             rescheduleAnsweredMessage(AskDecision.ACCEPT, RescheduleAskAnswer("accept", false)))
@@ -187,8 +187,8 @@ class VisitAskWordsTest {
             cancelAnsweredMessage(AskDecision.ACCEPT, CancelAskAnswer("accept", true)))
         assertEquals("Cancelled. This visit was still a request, so it had no schedule row to take off.",
             cancelAnsweredMessage(AskDecision.ACCEPT, CancelAskAnswer("accept", false)))
-        assertEquals("Declined. The visit stays on the schedule and the household gets your answer.",
-            cancelAnsweredMessage(AskDecision.DECLINE, CancelAskAnswer("decline", false)))
+        assertEquals("Declined. The visit stays on the schedule. Nobody was told: notices to households are off in Settings.",
+            cancelAnsweredMessage(AskDecision.DECLINE, CancelAskAnswer("decline", false, com.tribetails.auntieos.web.screens.HouseholdNotice(false, "household_notices_off", null, emptyList()))))
         assertEquals("The Wrens: Declined.", VisitAsk.Reschedule(move).outcomeLine("Declined."))
     }
 

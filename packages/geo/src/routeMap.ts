@@ -91,7 +91,7 @@ export function formatDistance(meters: number): string {
 }
 
 export function formatDuration(seconds: number): string {
-  if (seconds <= 0) return '—';
+  if (seconds <= 0) return '0s';
   const h = Math.trunc(seconds / 3_600);
   const m = Math.trunc((seconds % 3_600) / 60);
   const s = seconds % 60;

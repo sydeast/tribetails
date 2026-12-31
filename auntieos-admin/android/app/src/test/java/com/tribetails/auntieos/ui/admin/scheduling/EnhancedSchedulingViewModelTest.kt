@@ -426,6 +426,7 @@ class EnhancedSchedulingViewModelTest {
             Result.success(
                 com.tribetails.auntieos.data.repository.ManageSeriesResult(
                     affectedVisits = 4, newlyConfirmed = 4, householdNotified = true,
+                    notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = true, reason = null, name = "The Rowans", channels = listOf("email")),
                 ),
             )
         val vm = buildViewModel()
@@ -434,7 +435,7 @@ class EnhancedSchedulingViewModelTest {
         advanceUntilIdle()
         val msg = vm.state.value.seriesActionMessage
         assertNotNull(msg)
-        assertTrue(msg!!.contains("told once, with every date"))
+        assertEquals("Approved Jane Doe: 4 visits. The Rowans was sent an email.", msg)
     }
     @Test
     fun `re-approving a booked request does not claim the household was told again`() =
@@ -453,7 +454,7 @@ class EnhancedSchedulingViewModelTest {
             val msg = vm.state.value.seriesActionMessage
             assertNotNull(msg)
             assertTrue(msg!!.contains("already booked"))
-            assertFalse(msg.contains("told once"))
+            assertFalse(msg.contains("sent an"))
         }
     @Test
     fun `a booking whose confirmation failed tells the operator to reach them another way`() =
@@ -473,8 +474,44 @@ class EnhancedSchedulingViewModelTest {
             advanceUntilIdle()
             val msg = vm.state.value.seriesActionMessage
             assertNotNull(msg)
-            assertTrue(msg!!.contains("did not go out"))
+            assertTrue(msg!!.contains("The notice to Jane Doe could not be sent."))
         }
+    // #2919: notices to households are off, so the send was held and nothing
+    // went out. The screen said the household had been told.
+    @Test
+    fun `booking with household notices off says nobody was told`() = runTest(testDispatcher) {
+        seedIncomingSeries()
+        coEvery { auntieRepo.manageBookingSeries("APPROVE", "kf1", "b1") } returns
+            Result.success(
+                com.tribetails.auntieos.data.repository.ManageSeriesResult(
+                    affectedVisits = 1, newlyConfirmed = 1, householdNotified = false,
+                    notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = false, reason = "household_notices_off", name = null, channels = emptyList()),
+                ),
+            )
+
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.approveSeries(vm.state.value.incomingSeries.single())
+        advanceUntilIdle()
+        assertEquals(
+            "Approved Jane Doe: 1 visit. Nobody was told: notices to households are off in Settings.",
+            vm.state.value.seriesActionMessage,
+        )
+    }
+    // #2907: the server is the backstop when this phone still had the time ahead.
+    @Test
+    fun `a request refused as past says what to do instead`() = runTest(testDispatcher) {
+        seedIncomingSeries()
+        coEvery { auntieRepo.manageBookingSeries("APPROVE", "kf1", "b1") } returns
+            Result.failure(com.tribetails.auntieos.data.repository.BookingRequestRefusedException("approve_in_past", "server words"))
+
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.approveSeries(vm.state.value.incomingSeries.single())
+        advanceUntilIdle()
+        assertEquals(com.tribetails.auntieos.domain.refusedPastAdvice(1), vm.state.value.incomingError)
+        assertEquals(1, vm.state.value.incomingSeries.size)
+    }
     // CANCEL confirms nothing, so `newlyConfirmed` is always 0 on that path. Its
     // wording must not fall into the re-approve branch and call a decline
     // "already booked".
@@ -485,6 +522,7 @@ class EnhancedSchedulingViewModelTest {
             Result.success(
                 com.tribetails.auntieos.data.repository.ManageSeriesResult(
                     affectedVisits = 4, newlyConfirmed = 0, householdNotified = true,
+                    notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = true, reason = null, name = null, channels = listOf("sms")),
                 ),
             )
         val vm = buildViewModel()
@@ -495,9 +533,9 @@ class EnhancedSchedulingViewModelTest {
         assertNotNull(msg)
         // Its OWN line: "with every date" belongs to the confirmation, which
         // enumerates the days. The decline template does not, yet.
-        assertTrue(msg!!.contains("The household has your answer."))
-        assertFalse(msg.contains("already booked"))
-        assertFalse(msg.contains("with every date"))
+        assertEquals("Cancelled Jane Doe: 4 visits. Jane Doe was sent a text.", msg)
+        assertFalse(msg!!.contains("already booked"))
+        assertFalse(msg!!.contains("with every date"))
     }
     // The optimistic state, and the client half of #536's idempotency: the screen
     // marks the batch busy for as long as the callable is in flight, so a second
@@ -517,6 +555,7 @@ class EnhancedSchedulingViewModelTest {
                 Result.success(
                     com.tribetails.auntieos.data.repository.ManageSeriesResult(
                         affectedVisits = 4, newlyConfirmed = 4, householdNotified = true,
+                    notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = true, reason = null, name = "The Rowans", channels = listOf("email")),
                     ),
                 )
             }

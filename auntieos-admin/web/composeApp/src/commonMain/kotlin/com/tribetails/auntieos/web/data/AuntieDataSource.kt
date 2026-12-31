@@ -192,7 +192,8 @@ interface AuntieDataSource {
      * write the session-side reportIds/sentReportCount. Fail-loud: a dispatch
      * error returns [WriteResult.Err] and the report is NOT flipped to SENT.
      */
-    suspend fun sendReport(report: KinCareReport, session: KinCareSession): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?>
+    // [trainsVoices] (#2932): the writing voices the KinTale teaches; null leaves it to the server (Auntie).
+    suspend fun sendReport(report: KinCareReport, session: KinCareSession, trainsVoices: List<String>? = null): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?>
 
     /**
      * #1816: who a household notice for [key] would reach, from the server's dry
@@ -225,7 +226,7 @@ interface AuntieDataSource {
     // KinTale comment thread on a SENT report. Live read + admin compose via callable.
     fun kinTaleCommentsStream(taleId: String, kinfolkId: String): Flow<FirestoreResult<List<KinTaleComment>>>
     /** Calls addKinTaleComment callable; server forces authorRole='admin'. parentCommentId for a 1-level reply. */
-    suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?): WriteResult<String>
+    suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>? = null): WriteResult<String>
 
     /**
      * Mints a read-only public share link for a SENT KinTale via the createShareLink

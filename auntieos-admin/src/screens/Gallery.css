@@ -470,3 +470,21 @@
   color: var(--color-text-dim);
   font-size: var(--type-body-sm-size);
 }
+
+/* #2905: a tile whose picture could not be drawn names the file type and says so. */
+.gallery__tile-cannot {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  padding: 6px 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+.gallery__tile-cannot-type {
+  font-family: var(--type-mono-family);
+  letter-spacing: 0.04em;
+}

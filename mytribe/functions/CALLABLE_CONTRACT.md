@@ -1139,13 +1139,15 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
   Send reminder to tell them.").
 - Refusals, all `failed-precondition` unless noted, every one before the
   household is told and with nothing written: `not-found` for an unknown
-  invoice; `invoice_archived` (#2168); not a draft; missing total, household
-  or number; and (#2168 review) `draft_visits_not_billable` when a line bills
+  invoice; `invoice_archived` (#2168); not a draft; missing total or
+  household; and (#2168 review) `draft_visits_not_billable` when a line bills
   a visit another invoice now bills, a cancelled visit or one with no record.
   That message names each visit by its America/Chicago day and the other
   invoice by its number ("another invoice" when it has none), and
   `details.visits[]` carries `{ sessionId, reason: 'on_other_invoice'|'cancelled'|'not_found', invoiceNumber }`.
   A visit linked with no line is attribution and is not judged.
+- #2917: a draft with no number is given the next one in that transaction. A
+  failed notice leaves the number on the draft, so the next try sends that one.
 - Checked in the same transaction that flips the status, so an archive, a
   claim or a second send landing first re-runs it and is refused before any
   notice. That transaction also claims a line's visit whose back-link is blank
@@ -3540,11 +3542,14 @@ Email or Text draft; none of them writes the approve or calls
 
 - `trainsVoices` (#2913, also on `publishGeneratedDraft` and
   `sendHouseholdPush`): `auntie`, `laina` or both, never empty; left out, it is
-  Auntie. Read for the owner only. When the message reaches the household the
-  draft is stamped with `trainsVoices`, `ownWordsBy`, `ownWordsAtMs` and
-  `ownWords`: the sentences in the sent copy that are not in
-  `generated_copy`. The voice reader learns from `ownWords` and from nothing
-  else on a draft. A draft sent unedited stamps `ownWords: ''`.
+  Auntie. Read for the owner only. When the message reaches the household,
+  the same write keeps `voice_choices/generated_draft__{draftId}` with
+  `trainsVoices`, `ownWords` (the sentences in the sent copy that are not in
+  `generated_copy`), `actorUid` and `atMs` (#2950). Nothing goes on the draft,
+  which an Auntie who made it can read, and no client can read the record.
+  The voice reader learns from `ownWords` and from nothing else on a draft. A
+  draft sent unedited, an Auntie's send and a send that did not reach the
+  household keep no record.
 - `outcome` is `sent` (this call sent it) or `already_sent` (it went out
   before; nothing new was sent). `channel` is `email` or `sms`,
   read from the draft's type. `recipientRedacted` and `sentAt` are blank on

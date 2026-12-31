@@ -178,6 +178,7 @@ describe('the business admin roster, resolved to people', () => {
       email: 'nora@tribetails.com',
       hasStaffRecord: true,
       defaultAssignee: false,
+      reach: null,
       ...over,
     };
   }
@@ -208,6 +209,38 @@ describe('the business admin roster, resolved to people', () => {
   it('#1564: words the business_email_unset skip', () => {
     expect(deliveryPhrase('skipped', 'business_email_unset', null).detail).toContain('business email in Settings > Business was blank');
   });
+
+  it('#2910: says which channels cannot reach a person, and nothing when that is unknown', () => {
+    const line = (reach: BusinessAdminRoster['members'][number]['reach']) =>
+      businessAdminLines(roster({ members: [member({ reach })] }))[0];
+    expect(line({ text: 'no_number', pushDevices: 0 })).toBe(
+      'Auntie Nora (no texts: no mobile number on their Account page; no push: no device set up)',
+    );
+    expect(line({ text: 'invalid_number', pushDevices: 1 })).toBe(
+      'Auntie Nora (no texts: the phone on their Account page is not a valid number)',
+    );
+    expect(line({ text: 'ready', pushDevices: 1 })).toBe('Auntie Nora');
+    expect(line(null)).toBe('Auntie Nora');
+  });
+
+  it('#2910: a refused push says who refused it, and the provider text stays off the screen', () => {
+    const words = (reason: string) => deliveryPhrase('failed', null, 'messaging/raw-code', reason).detail;
+    expect(words('push_credentials_refused')).toBe('Google did not accept our push notification setup.');
+    expect(words('push_service_unavailable')).toBe("Google's push notification service was not available.");
+    expect(words('push_refused')).toBe('Google refused the push notification.');
+  });
+
+  it('#2910: an older push failure for want of a device never prints the account id', () => {
+    const detail = deliveryPhrase('failed', null, 'recipient op-uid-1 has no registered fcm tokens').detail;
+    expect(detail).toBe('The recipient had no device set up for push notifications.');
+  });
+
+  it('#2910: the new skip codes read as words', () => {
+    for (const code of ['recipient_phone_invalid', 'recipient_no_push_device', 'recipient_push_expired']) {
+      expect(deliveryPhrase('skipped', code, null).detail).not.toMatch(/_|recipient (no|push|phone) /);
+    }
+  });
+
   it('says which of them unassigned visits default to', () => {
     const [line] = businessAdminLines(roster({ members: [member({ defaultAssignee: true })] }));
     expect(line).toContain('unassigned visits default to them');

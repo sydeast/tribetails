@@ -142,6 +142,21 @@ class BillingAccessPaysControllerTest {
         assertEquals(withdrawn, c.quoteErrorFor("q-1"))
     }
 
+    // #2919: the office notice is a separate send, so the banner cannot promise it went out.
+    @Test
+    fun `#2919 a declined quote says only that it was declined`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("denyQuote", buildJsonObject {
+            put("ok", true)
+            put("invoiceId", "q-1")
+            put("status", "quote")
+        })
+        val c = InvoicesController("kin-1", PortalApi(fake), this) { }
+        c.startQuoteDecision(invoice(id = "q-1", status = InvoiceStatus.Quote), accept = false)
+        advanceUntilIdle()
+        assertEquals("Quote declined.", c.statusBanner)
+    }
+
     @Test
     fun `a member without billing access sees the server's refusal on use credit`() = runTest {
         val fake = FakeFunctionsClient()

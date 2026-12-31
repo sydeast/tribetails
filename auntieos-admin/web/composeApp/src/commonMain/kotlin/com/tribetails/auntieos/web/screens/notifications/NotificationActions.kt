@@ -193,19 +193,35 @@ fun applicableActions(entry: NotificationEntry, pending: Set<String>? = null): L
 }
 
 /**
- * How many rows wait on a decision from the operator: the ones offered
- * Approve/Deny by [applicableActions], so the stat and the buttons can never
- * disagree. Replaces the "Dispatched" tile (#1592), as web's
- * `Notifications.tsx` "Needs a decision" did under R5. Pure; unit-tested.
+ * #2910: the waiting requests ([pending]) no notice in [entries] speaks for. A
+ * notice is addressed to one account; a request waits on the office whoever
+ * was told. "Needs a decision" counts the queue, and these are the ones its
+ * list draws from the request itself. As admin web's `requestsWithoutNotice`.
+ * Pure; unit-tested.
  */
-fun needsDecisionCount(entries: List<NotificationEntry>, pending: Set<String>? = null): Int =
-    // #2627: one per waiting REQUEST, as web counts: two notices about one
-    // request are one decision.
-    entries
+fun requestsWithoutNotice(
+    entries: List<NotificationEntry>,
+    series: List<BookingSeries>,
+    pending: Set<String>?,
+): List<BookingSeries> {
+    if (pending == null) return emptyList()
+    val told = entries
         .filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
-        .map { notificationRequestKey(it) ?: "row:${it._id}" }
+        .mapNotNull { notificationRequestKey(it) }
         .toSet()
-        .size
+    return series.filter { s -> visitRequestKey(s.kinfolkId, s.batchId).let { it in pending && it !in told } }
+}
+
+/** The request as the row its notice would be, so the confirm step answers it the same way. */
+fun requestAsEntry(series: BookingSeries): NotificationEntry = NotificationEntry(
+    _id = "request:${visitRequestKey(series.kinfolkId, series.batchId)}",
+    key = PENDING_BOOKING_REQUEST_KEY,
+    targetType = "booking",
+    targetId = series.batchId,
+    data = kotlinx.serialization.json.buildJsonObject {
+        put("kinfolkId", kotlinx.serialization.json.JsonPrimitive(series.kinfolkId))
+    },
+)
 
 /**
  * #1877: the waiting requests, less the ones answered on this screen since the
@@ -273,12 +289,22 @@ suspend fun answerBookingRequest(
     approve: Boolean,
     /** #1875 / #2030: the operator's note for the household, blank when they left none. */
     note: String = "",
+    /** #2907: how many visits the request asks for, 0 when not known. */
+    visitCount: Int = 0,
 ): RequestAnswer {
     val action = if (approve) com.tribetails.auntieos.web.data.BookingSeriesAction.APPROVE
     else com.tribetails.auntieos.web.data.BookingSeriesAction.CANCEL
     val trimmed = cutWhole(note.trim(), HOUSEHOLD_NOTE_MAX).ifEmpty { null }
     return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim(), trimmed)) {
-        is com.tribetails.auntieos.web.data.WriteResult.Err -> RequestAnswer(error = r.message, notice = null)
+        is com.tribetails.auntieos.web.data.WriteResult.Err -> RequestAnswer(
+            // #2907: refused as past while this machine still had it ahead.
+            error = if (approve && r.code == com.tribetails.auntieos.web.screens.schedule.APPROVE_IN_PAST_CODE) {
+                com.tribetails.auntieos.web.screens.schedule.refusedPastAdvice(visitCount)
+            } else {
+                r.message
+            },
+            notice = null,
+        )
         is com.tribetails.auntieos.web.data.WriteResult.Ok -> {
             val res = r.value
             if (res.failedVisits > 0) {
@@ -289,7 +315,18 @@ suspend fun answerBookingRequest(
                     notice = null,
                 )
             } else {
-                RequestAnswer(error = null, notice = if (approve) "Request approved." else "Request declined.")
+                // #2919: what became of the household's copy is the server's to say.
+                val said = if (approve && res.newlyConfirmed == 0) {
+                    "This was already booked. Nothing changed and the household was not told again."
+                } else {
+                    com.tribetails.auntieos.web.screens.withHouseholdLine(
+                        if (approve) "Request approved." else "Request declined.",
+                        com.tribetails.auntieos.web.screens.householdNoticeResultLine(
+                            com.tribetails.auntieos.web.screens.booking.answerNotice(res.notice, res.householdNotified), "",
+                        ),
+                    )
+                }
+                RequestAnswer(error = null, notice = said)
             }
         }
     }
@@ -317,6 +354,7 @@ fun sessionIdForVisit(visitId: String): String {
     val id = visitId.trim()
     return if (id.startsWith(VISIT_SESSION_PREFIX)) id else "$VISIT_SESSION_PREFIX$id"
 }
+
 /**
  * #2099: the console screen a notification's target opens. Open on a visit
  * notification used to land on the Bookings list with nothing selected: the
@@ -443,6 +481,7 @@ fun notificationOpenRoute(entry: NotificationEntry): NotificationOpenRoute {
     }
     return NotificationOpenRoute.Target(entry.targetType, entry.targetId)
 }
+
 /**
  * #1829: Open on an unread notice marks it read. The Unread tile counts notices
  * "not opened yet", and Open went to the right place but left the notice
