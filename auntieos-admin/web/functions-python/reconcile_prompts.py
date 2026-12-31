@@ -407,8 +407,21 @@ _PET_NOUN = re.compile(
 )
 
 
+_CLIENT_NOUN = re.compile(
+    r"\b(?:(the|this|that|a|an|each|every|other|another|their|our|your|these|those) )?"
+    r"clients?(?![ -]?(?:side|list|id|ids|app|portal|code)\b)(?!-)(?='s\b|\b)",
+    re.IGNORECASE,
+)
+def _kinfolk_for_client(m: "re.Match[str]") -> str:
+    lead = (m.group(1) or "").lower()
+    if lead in ("a", "an", "each", "every", "another", "other"):
+        lead = "the" if lead in ("a", "an") else lead
+    if not lead:
+        return "Kinfolk"
+    article = lead.capitalize() if m.group(0)[0].isupper() else lead
+    return f"{article} Kinfolk"
 def brand_words(text: str) -> str:
-    """The words TribeTails uses, for the two the model still slips in from an entry."""
+    """The words TribeTails uses, for the three the model still slips in from an entry."""
     if not text:
         return text
     def auntie(m: "re.Match[str]") -> str:
@@ -418,7 +431,8 @@ def brand_words(text: str) -> str:
             return word
         article = "an" if lead == "a" else lead
         return f"{article.capitalize() if m.group(0)[0].isupper() else article} {word}"
-    return _PET_NOUN.sub(lambda m: f"{m.group(1)} Kin", _SITTER.sub(auntie, text))
+    text = _PET_NOUN.sub(lambda m: f"{m.group(1)} Kin", _SITTER.sub(auntie, text))
+    return _CLIENT_NOUN.sub(_kinfolk_for_client, text)
 
 
 def is_data_commentary(text: str) -> bool:

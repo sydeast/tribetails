@@ -41,12 +41,12 @@ export const INBOX_SECTIONS: readonly InboxSectionDef[] = [
   {
     key: 'messages',
     title: 'Messages',
-    subtitle: 'Two-way threads with kinfolk. Open a thread to read and reply.',
+    subtitle: 'Two-way threads with Kinfolk. Open a thread to read and reply.',
   },
   {
     key: 'channels',
     title: 'Channels',
-    subtitle: 'Voicemails, calls, texts and email, everywhere kinfolk reach out. Open a row to answer it.',
+    subtitle: 'Voicemails, calls, texts and email, everywhere Kinfolk reach out. Open a row to answer it.',
   },
 ];
 

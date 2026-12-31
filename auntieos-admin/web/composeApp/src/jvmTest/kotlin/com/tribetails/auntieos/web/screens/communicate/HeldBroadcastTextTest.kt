@@ -39,7 +39,7 @@ class HeldBroadcastTextTest {
     @Test
     fun `NEGATIVE - other errors keep their own words and are not drawn as a hold`() {
         assertNull(heldBroadcastText("no_recipients"))
-        assertEquals("That audience has no kinfolk right now. Nothing was sent.", broadcastErrorText("no_recipients"))
+        assertEquals("That audience has no Kinfolk right now. Nothing was sent.", broadcastErrorText("no_recipients"))
         assertFalse(broadcastErrorText("broadcast_all_failed").startsWith(HELD_SEND_PREFIX))
     }
 

@@ -199,7 +199,7 @@ class KinTaleReportViewModelTest {
 
         assertFalse(vm.uiState.value.isSending)
         assertNotNull(
-            "send() must set an error when kinfolk is null - not silently return",
+            "send() must set an error when Kinfolk is null - not silently return",
             vm.uiState.value.error
         )
     }
@@ -498,7 +498,7 @@ class KinTaleReportViewModelTest {
         loadExistingReport(vm, report)
         vm.requestShareLink()
         advanceUntilIdle()
-        assertEquals("Could not share: recipient kinfolk is missing.", vm.uiState.value.shareError)
+        assertEquals("Could not share: recipient Kinfolk is missing.", vm.uiState.value.shareError)
         assertNull(vm.uiState.value.shareUrl)
     }
 
@@ -582,7 +582,7 @@ class KinTaleReportViewModelTest {
             ),
         )
         assertEquals(
-            "From Auntie for your kinfolk",
+            "From Auntie for your Kinfolk",
             kinfolkPreviewHeadline(KinCareReport(title = "", authorDisplayName = "", kinfolkName = "")),
         )
     }

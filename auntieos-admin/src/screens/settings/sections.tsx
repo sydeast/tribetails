@@ -510,11 +510,11 @@ export function BookingBehaviorSection({ data, onSave }: BookingBehaviorSectionP
         </li>
         <li className="settingsEdit__toggleRow settingsEdit__toggleRow--ruled">
           <span className="settingsEdit__toggleText">
-            <span className="settingsEdit__toggleLabel">Auto-confirm repeat kinfolk</span>
-            <span className="settingsEdit__toggleNote">Trusted kinfolk bookings skip manual approval.</span>
+            <span className="settingsEdit__toggleLabel">Auto-confirm repeat Kinfolk</span>
+            <span className="settingsEdit__toggleNote">Trusted Kinfolk bookings skip manual approval.</span>
           </span>
           <Toggle
-            label="Toggle auto-confirm repeat kinfolk"
+            label="Toggle auto-confirm repeat Kinfolk"
             checked={data.autoConfirmRepeatKinfolk}
             disabled={savingKey !== null}
             onChange={(next) => void toggle('autoConfirmRepeatKinfolk', next)}
@@ -687,7 +687,7 @@ export function PaymentOptionsSection({ data, onSave }: PaymentOptionsSectionPro
   return (
     <DenPanel
       title="Payment options"
-      subtitle="Turn on the ways kinfolk can pay you. What is on here shows up on new invoices and prints on the PDF. Invoices already sent keep the options they were sent with."
+      subtitle="Turn on the ways Kinfolk can pay you. What is on here shows up on new invoices and prints on the PDF. Invoices already sent keep the options they were sent with."
     >
       {error ? (
         <Banner tone="error" title="Save failed" className="settingsEdit__sectionBanner">
@@ -819,7 +819,7 @@ function PaymentOptionRow({
       ) : null}
       {enabled && needsInstructions ? (
         <label className="settingsEdit__field">
-          <span className="settingsEdit__fieldLabel">What kinfolk should do</span>
+          <span className="settingsEdit__fieldLabel">What Kinfolk should do</span>
           <textarea
             className="settingsEdit__input settingsEdit__textarea"
             rows={2}
@@ -835,7 +835,7 @@ function PaymentOptionRow({
         <p className="settingsEdit__hint settingsEdit__hint--warn">
           {needsHandle
             ? `Add your ${method.label} handle. Until then this stays off invoices, because a button with no handle behind it opens nothing.`
-            : `Write what kinfolk should do. Until then this stays off invoices, because a heading with nothing under it tells them nothing.`}
+            : `Write what Kinfolk should do. Until then this stays off invoices, because a heading with nothing under it tells them nothing.`}
         </p>
       ) : null}
     </li>
@@ -975,7 +975,7 @@ export function MyTribePortalSection({ data, onSave, onServerChanged, decode }: 
       <LogoUploadField
         kind="portalLogo"
         label="Portal logo"
-        help="THIS is the logo kinfolk see, in the portal header beside the MyTribe wordmark. It is separate from your admin logo, and leaving it empty is fine: the header just shows the wordmark on its own."
+        help="THIS is the logo Kinfolk see, in the portal header beside the MyTribe wordmark. It is separate from your admin logo, and leaving it empty is fine: the header just shows the wordmark on its own."
         logoUrl={portal.logoUrl}
         logoRemovedAt={portal.logoRemovedAt}
         onChanged={applyLogo}
@@ -1068,7 +1068,7 @@ export function MyTribePortalSection({ data, onSave, onServerChanged, decode }: 
           }}
         />
         <p className="settingsEdit__hint">
-          Use the arrows to reorder. Turning a section off removes it from the kinfolk portal&rsquo;s
+          Use the arrows to reorder. Turning a section off removes it from the Kinfolk portal&rsquo;s
           Home screen; the limit caps how many items it lists there, and 0 means unlimited.
         </p>
       </div>

@@ -217,8 +217,8 @@ data class ConditionSourceOption(val source: ConditionSource, val label: String)
  * Compose editor already shipped rather than adopting React's phrasing.
  */
 val conditionSourceOptions: List<ConditionSourceOption> = listOf(
-    ConditionSourceOption(ConditionSource.KIN_SPECIES,       "Pet species"),
-    ConditionSourceOption(ConditionSource.KIN_ATTRIBUTE,     "Pet attribute"),
+    ConditionSourceOption(ConditionSource.KIN_SPECIES,       "Kin species"),
+    ConditionSourceOption(ConditionSource.KIN_ATTRIBUTE,     "Kin attribute"),
     ConditionSourceOption(ConditionSource.SERVICE_TYPE,      "Service type"),
     ConditionSourceOption(ConditionSource.KINFOLK_ATTRIBUTE, "Household attribute"),
     ConditionSourceOption(ConditionSource.KINFOLK_TAG,       "Household tag"),
@@ -258,7 +258,7 @@ fun conditionSummary(c: FieldCondition): String {
     if (source == ConditionSource.KIN_ATTRIBUTE) {
         val label = attributeLabel(conditionAttributeCatalog, c.attributeKey)
         return when (op) {
-            ConditionOp.EXISTS     -> "Only show when the pet has $label"
+            ConditionOp.EXISTS     -> "Only show when the Kin has $label"
             ConditionOp.EQUALS     -> "Only show when the Kin's $label is $value"
             ConditionOp.NOT_EQUALS -> "Only show when the Kin's $label is not $value"
             ConditionOp.CONTAINS   -> "Only show when the Kin's $label contains $value"

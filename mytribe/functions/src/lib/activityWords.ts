@@ -613,13 +613,13 @@ export function kinfolkArchivedWords(archived: boolean, name: unknown, reason: u
  */
 export function secondaryKinfolkWords(action: 'added' | 'updated' | 'removed', householdName: unknown): string {
   const who = typeof householdName === 'string' && householdName.trim() !== '' ? `Kinfolk ${householdName.trim()}` : 'a Kinfolk household';
-  if (action === 'added') return `Added a secondary kinfolk to ${who}`;
-  if (action === 'updated') return `Updated a secondary kinfolk on ${who}`;
-  return `Removed a secondary kinfolk from ${who}`;
+  if (action === 'added') return `Added a secondary Kinfolk to ${who}`;
+  if (action === 'updated') return `Updated a secondary Kinfolk on ${who}`;
+  return `Removed a secondary Kinfolk from ${who}`;
 }
 /** The AI title batch. The batch id is in the payload. */
 export function aiTitlesAppliedWords(applied: number, skipped: number, errored: number): string {
-  return `Applied AI KinTale titles (${applied} applied, ${skipped} skipped, ${errored} errored)`;
+  return `Applied KinTale titles (${applied} applied, ${skipped} skipped, ${errored} errored)`;
 }
 
 /** An invite whose Auntie notice could not be sent. `missingVar` is the setting's name. */

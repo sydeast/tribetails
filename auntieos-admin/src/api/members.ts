@@ -452,7 +452,7 @@ export async function getInvite(inviteId: string): Promise<AdminInviteDetail> {
  * the email, on the line under the name.
  */
 export const UNNAMED_PRIMARY = 'Primary contact';
-export const UNNAMED_SECONDARY = 'Secondary kinfolk';
+export const UNNAMED_SECONDARY = 'Secondary Kinfolk';
 function memberName(member: HouseholdMember): string | null {
   for (const v of [member.displayName, member.secondaryLabel]) {
     if (v !== null && v.trim() !== '') return v.trim();
@@ -466,7 +466,7 @@ export function memberLabel(member: HouseholdMember): string {
 
 /** The same, as the start of a sentence: "The primary contact will be suspended". */
 export function memberSubject(member: HouseholdMember): string {
-  return memberName(member) ?? (member.role === 'PRIMARY' ? 'The primary contact' : 'This secondary kinfolk');
+  return memberName(member) ?? (member.role === 'PRIMARY' ? 'The primary contact' : 'This secondary Kinfolk');
 }
 
 /**

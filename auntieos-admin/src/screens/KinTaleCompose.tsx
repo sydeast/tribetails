@@ -1344,7 +1344,7 @@ function ComposeForm({
             )}
           </label>
           <label className="kintale-compose__field">
-            <span className="kintale-compose__label">What you&rsquo;d like the kinfolk to know</span>
+            <span className="kintale-compose__label">What you&rsquo;d like the Kinfolk to know</span>
             <textarea
               value={draft.bodyCopy}
               onChange={(e) => onBodyChange(e.target.value)}

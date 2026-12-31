@@ -712,7 +712,7 @@ function Builder({ settings }: BuilderProps) {
           </label>
         </div>
         <p className="cpb__hint">
-          Lengths and prices come from your KinCare types in Settings. A type whose name contains "overnight" prices as a
+          Lengths and prices come from your KinCare types in Settings. A KinCare type whose name contains "overnight" prices as a
           window: a 12hr overnight from 21:00 runs to 09:00, so anything before then is already covered.
         </p>
 

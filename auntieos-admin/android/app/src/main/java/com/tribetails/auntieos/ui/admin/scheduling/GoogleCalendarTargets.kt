@@ -111,7 +111,7 @@ fun writeCalendarProblem(
 ): String? {
     val value = writeCalendarId.trim()
     if (value.isEmpty()) {
-        return "Pick the calendar AuntieOS should write visits to."
+        return "Pick the calendar AuntieOS should write KinCare sessions to."
     }
     if (value.lowercase() != PRIMARY_CALENDAR_ID && !CALENDAR_ID_PATTERN.matches(value)) {
         return "\"$value\" is not a Google Calendar ID. Pick one from the list of calendars on the " +

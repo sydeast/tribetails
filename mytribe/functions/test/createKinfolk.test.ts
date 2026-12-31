@@ -185,7 +185,7 @@ describe('createKinfolk', () => {
       createKinfolkHandler(call({ kinfolk: household({ phoneNumber: '  ', email: '' }) })),
     ).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'The primary kinfolk needs a phone number or an email.',
+      message: 'The primary Kinfolk needs a phone number or an email.',
     });
     const { phoneNumber: _p, email: _e, ...neither } = household();
     await expect(createKinfolkHandler(call({ kinfolk: neither }))).rejects.toMatchObject({

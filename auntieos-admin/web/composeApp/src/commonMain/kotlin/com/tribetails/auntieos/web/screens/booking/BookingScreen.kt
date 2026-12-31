@@ -1964,7 +1964,7 @@ internal fun BookingCreateScreen(
                 onValueChange = { kinfolkAdditionalInfo = it },
                 label         = "Additional Information for Auntie",
                 // TODO(copy): kinfolk-facing placeholder; final wording author-owned.
-                placeholder   = "What should Auntie know? Visible to kinfolk; editable until 3hr before visit.",
+                placeholder   = "What should Auntie know? Visible to Kinfolk; editable until 3hr before visit.",
                 minLines      = 3,
                 modifier      = Modifier.fillMaxWidth(),
             )
@@ -1978,7 +1978,7 @@ internal fun BookingCreateScreen(
                 value         = adminInternalNotes,
                 onValueChange = { adminInternalNotes = it },
                 label         = "Internal Notes (admin only)",
-                placeholder   = "Hidden from kinfolk. Visible to staff on all KinCare sessions.",
+                placeholder   = "Hidden from Kinfolk. Visible to staff on all KinCare sessions.",
                 minLines      = 3,
                 modifier      = Modifier.fillMaxWidth(),
             )

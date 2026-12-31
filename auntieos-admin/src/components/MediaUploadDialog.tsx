@@ -86,7 +86,7 @@ function stageLabel(stage: UploadStage): string {
     case 'signing':
       return 'Requesting upload permission…';
     case 'uploading':
-      return 'Uploading to Cloudinary…';
+      return 'Uploading…';
     case 'saving':
       return 'Saving to the gallery…';
   }

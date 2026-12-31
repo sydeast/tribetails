@@ -486,7 +486,7 @@ describe('HouseholdMembers NEGATIVE', () => {
 });
 
 describe('HouseholdMembers removal (#1018 item 1)', () => {
-  it('reloads the secondary kinfolk list after a successful removal, since the person record may have just gone back to NONE', async () => {
+  it('reloads the secondary Kinfolk list after a successful removal, since the person record may have just gone back to NONE', async () => {
     const user = userEvent.setup();
     api.removeMember.mockResolvedValue({ ok: true });
     mount();
@@ -865,7 +865,7 @@ describe('HouseholdMembers mock structure', () => {
     await screen.findByText('Rae East');
     const hero = document.querySelector('.den-heading') as HTMLElement;
     expect(await within(hero).findByText('2 people · 1 primary, 1 secondary')).toBeInTheDocument();
-    const panel = (await screen.findByText('Secondary kinfolk')).closest('.den-panel') as HTMLElement;
+    const panel = (await screen.findByText('Secondary Kinfolk')).closest('.den-panel') as HTMLElement;
     expect(within(panel).getByText('1 person')).toHaveClass('den-panel-meta');
   });
 
@@ -886,20 +886,20 @@ describe('HouseholdMembers mock structure', () => {
     ]);
     mount({ members: [primary()] });
     await screen.findByText('Rae East');
-    const panel = (await screen.findByText('Secondary kinfolk')).closest('.den-panel') as HTMLElement;
+    const panel = (await screen.findByText('Secondary Kinfolk')).closest('.den-panel') as HTMLElement;
     await waitFor(() => expect(within(panel).getByText('1 person')).toBeInTheDocument());
-    expect(within(panel).queryByText(/No secondary kinfolk yet/)).toBeNull();
+    expect(within(panel).queryByText(/No secondary Kinfolk yet/)).toBeNull();
   });
 
   it('#1602: says there are none only when neither list has anybody', async () => {
     mount({ members: [primary()] });
-    const panel = (await screen.findByText('Secondary kinfolk')).closest('.den-panel') as HTMLElement;
-    expect(await within(panel).findByText(/No secondary kinfolk yet/)).toBeInTheDocument();
+    const panel = (await screen.findByText('Secondary Kinfolk')).closest('.den-panel') as HTMLElement;
+    expect(await within(panel).findByText(/No secondary Kinfolk yet/)).toBeInTheDocument();
     expect(within(panel).getByText('0 people')).toBeInTheDocument();
   });
 
-  // Q4 (operator, 2026-09-27): the panel is "Secondary kinfolk".
-  it('splits the roster by role into Primary contact and Secondary kinfolk, then Invites, with the mock meta', async () => {
+  // Q4 (operator, 2026-09-27): the panel is "Secondary Kinfolk".
+  it('splits the roster by role into Primary contact and Secondary Kinfolk, then Invites, with the mock meta', async () => {
     mount({ members: [primary(), member()] });
     await screen.findByText('marcus@example.com');
     // #1602: the count waits for the no-portal list as well.
@@ -907,7 +907,7 @@ describe('HouseholdMembers mock structure', () => {
     const titles = Array.from(document.querySelectorAll('.den-panel-title')).map(
       (el) => el.textContent,
     );
-    expect(titles).toEqual(['Primary contact', 'Secondary kinfolk', 'Invites']);
+    expect(titles).toEqual(['Primary contact', 'Secondary Kinfolk', 'Invites']);
     const metas = Array.from(document.querySelectorAll('.den-panel-meta')).map(
       (el) => el.textContent,
     );
@@ -1008,7 +1008,7 @@ describe('HouseholdMembers mock structure', () => {
     api.listHouseholdInvites.mockResolvedValue([]);
     render(<HouseholdMembers kinfolkId="fam1" kinfolkName="the Walls" onBack={() => {}} />);
     expect(await screen.findByText(/Could not load/)).toBeInTheDocument();
-    expect(screen.getByText(/Secondary kinfolk with portal access are unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/Secondary Kinfolk with portal access are unavailable/)).toBeInTheDocument();
     expect(screen.queryByText(/No secondary contacts yet/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Swap primary' })).toBeNull();
   });
@@ -1087,7 +1087,7 @@ describe('HouseholdMembers has no contacts list', () => {
  * access." The admin invites only the primary. Q4: the panel reads "Secondary
  * kinfolk".
  */
-describe('HouseholdMembers secondary kinfolk with no portal access (Q3)', () => {
+describe('HouseholdMembers secondary Kinfolk with no portal access (Q3)', () => {
   const sam = { personId: 'p1', name: 'Sam Lee', phone: '+18055550177', email: null, access: 'NONE' as const, memberUid: null };
   const jo = { personId: 'p2', name: 'Jo Park', phone: null, email: 'jo@example.com', access: 'INVITED' as const, memberUid: null };
   const active = { personId: 'p3', name: 'Ada Wall', phone: null, email: null, access: 'ACTIVE' as const, memberUid: 'u1' };
@@ -1107,7 +1107,7 @@ describe('HouseholdMembers secondary kinfolk with no portal access (Q3)', () => 
   it('adds one with a name only: no invite is sent, and the list reloads', async () => {
     api.saveSecondaryKinfolk.mockResolvedValue(undefined);
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary kinfolk' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary Kinfolk' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Sam Lee');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -1119,10 +1119,10 @@ describe('HouseholdMembers secondary kinfolk with no portal access (Q3)', () => 
   it('refuses a blank name locally, and shows a server refusal verbatim with the typing kept', async () => {
     api.saveSecondaryKinfolk.mockRejectedValue(new Error("That is the household's Emergency Contact. An Emergency Contact is someone outside the household."));
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary kinfolk' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary Kinfolk' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(within(dialog).getByText('A secondary kinfolk needs a name.')).toBeInTheDocument();
+    expect(within(dialog).getByText('A secondary Kinfolk needs a name.')).toBeInTheDocument();
     expect(api.saveSecondaryKinfolk).not.toHaveBeenCalled();
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Rae Park');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -1132,7 +1132,7 @@ describe('HouseholdMembers secondary kinfolk with no portal access (Q3)', () => 
   it('#1593: refuses a bad phone and a bad email at their fields, before any round trip', async () => {
     api.saveSecondaryKinfolk.mockResolvedValue(undefined);
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary kinfolk' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary Kinfolk' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Rae Park');
     await userEvent.type(within(dialog).getByLabelText('Phone (optional)'), '12345');
@@ -1157,7 +1157,7 @@ describe('HouseholdMembers secondary kinfolk with no portal access (Q3)', () => 
   it('#1593: a server refusal that names the phone lands on the phone field', async () => {
     api.saveSecondaryKinfolk.mockRejectedValue(new Error('Enter a 10-digit phone number, or leave it blank.'));
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary kinfolk' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary Kinfolk' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Rae Park');
     await userEvent.type(within(dialog).getByLabelText('Phone (optional)'), '512-555-0142');
@@ -1169,7 +1169,7 @@ describe('HouseholdMembers secondary kinfolk with no portal access (Q3)', () => 
   it('#1593: a doubled dot in the email is refused at the field, as the server refuses it', async () => {
     api.saveSecondaryKinfolk.mockResolvedValue(undefined);
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary kinfolk' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add secondary Kinfolk' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Rae Park');
     await userEvent.type(within(dialog).getByLabelText('Email (optional)'), 'rae..park@example.com');
@@ -1260,7 +1260,7 @@ describe('HouseholdMembers for an Auntie', () => {
     expect(api.listHouseholdInvites).not.toHaveBeenCalled();
   });
 
-  it('keeps Add and Edit on a secondary kinfolk, and no Remove', async () => {
+  it('keeps Add and Edit on a secondary Kinfolk, and no Remove', async () => {
     api.listSecondaryKinfolk.mockResolvedValue([
       { personId: 'p9', name: 'Rae East', phone: null, email: null, access: 'NONE', memberUid: null },
     ]);
@@ -1268,7 +1268,7 @@ describe('HouseholdMembers for an Auntie', () => {
     const row = (await screen.findByText('Rae East')).closest('[data-testid="secondary-kinfolk-row"]') as HTMLElement;
     expect(within(row).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(within(row).queryByRole('button', { name: 'Remove' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add secondary kinfolk' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add secondary Kinfolk' })).toBeInTheDocument();
     expect(api.removeSecondaryKinfolk).not.toHaveBeenCalled();
   });
 

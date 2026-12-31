@@ -643,7 +643,7 @@ fun BookingDetailModal(
                 // ── Kinfolk-facing note ──
                 DenPanel(
                     title = "Kinfolk-facing note",
-                    subtitle = "Visible to kinfolk. Editable until 3 hours before the visit.",
+                    subtitle = "Visible to Kinfolk. Editable until 3 hours before the visit.",
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (canReadNotes) {
@@ -670,7 +670,7 @@ fun BookingDetailModal(
                             onValueChange = { kinfolkInput = it },
                             label = "Add note",
                             // TODO(copy): kinfolk-facing placeholder example needs user-authored wording.
-                            placeholder = "Add a note for the kinfolk",
+                            placeholder = "Add a note for the Kinfolk",
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth(),
                         )

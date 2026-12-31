@@ -216,7 +216,7 @@ export function RecipientContextPanel({ kinfolkId }: RecipientContextPanelProps)
       .catch((err: unknown) => {
         if (live) {
           setRecap('');
-          setRecapError(err instanceof Error ? err.message : 'The recap call failed.');
+          setRecapError(err instanceof Error ? err.message : 'Reload to try again.');
         }
       });
     return () => {
@@ -388,7 +388,7 @@ export function RecipientContextPanel({ kinfolkId }: RecipientContextPanelProps)
 
         {recapError !== null && (
           <Banner tone="warning">
-            AI recap unavailable ({recapError}). Showing the latest message instead.
+            The summary could not be made ({recapError}). Showing the latest message instead.
           </Banner>
         )}
 
@@ -402,7 +402,7 @@ export function RecipientContextPanel({ kinfolkId }: RecipientContextPanelProps)
             </p>
             {box.disclosedFallback && recapError === null && (
               <p className="context__disclosure">
-                Showing the raw latest message (no AI recap came back).
+                Showing the latest message as it was written. The summary could not be made, so reload to try again.
               </p>
             )}
           </>

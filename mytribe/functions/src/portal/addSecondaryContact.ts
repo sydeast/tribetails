@@ -55,7 +55,7 @@ const INVITE_TTL_DAYS = 14;
  * email really went out.
  */
 /** 2026-09-27 Q3: "the admin invites only the primary; the primary invites the secondary". */
-export const ONLY_PRIMARY_INVITES_MESSAGE = 'Only the primary kinfolk can invite a secondary kinfolk to the portal.';
+export const ONLY_PRIMARY_INVITES_MESSAGE = 'Only the primary Kinfolk can invite a secondary Kinfolk to the portal.';
 export async function addSecondaryContactHandler(req: CallableRequest<unknown>): Promise<{ inviteId: string }> {
   initSentry();
   const uid = req.auth?.uid;
@@ -102,7 +102,7 @@ export async function addSecondaryContactHandler(req: CallableRequest<unknown>):
     const personSnap = await personRef.get();
     if (!personSnap.exists) throw new HttpsError('not-found', SECONDARY_KINFOLK_GONE_MESSAGE);
     if ((personSnap.data() ?? {})['access'] === 'ACTIVE') {
-      throw new HttpsError('failed-precondition', 'This secondary kinfolk already has portal access.');
+      throw new HttpsError('failed-precondition', 'This secondary Kinfolk already has portal access.');
     }
   }
 

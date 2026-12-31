@@ -475,13 +475,13 @@ describe('Settings: the mock hero, nav panel and Scheduling rows', () => {
     expect(switches.map((s) => s.getAttribute('aria-label'))).toEqual([
       'Toggle block bookings during busy events',
       'Toggle snap drag-to-reschedule to 15 min',
-      'Toggle auto-confirm repeat kinfolk',
+      'Toggle auto-confirm repeat Kinfolk',
     ]);
     const notes = [...scheduling.querySelectorAll('.settingsEdit__toggleNote')].map((n) => n.textContent);
     expect(notes).toEqual([
       'Stop new visits from landing on top of a Google Calendar block.',
       'Visits align to quarter-hour slots when dragged.',
-      'Trusted kinfolk bookings skip manual approval.',
+      'Trusted Kinfolk bookings skip manual approval.',
     ]);
     expect(scheduling.querySelectorAll('.settingsEdit__toggleRow--ruled')).toHaveLength(3);
   });

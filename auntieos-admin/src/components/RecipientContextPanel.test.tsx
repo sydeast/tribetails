@@ -330,10 +330,10 @@ describe('the last-communication box', () => {
     setup({ comms: [sms], flagOn: false });
     render(<RecipientContextPanel kinfolkId="kf1" />);
     await screen.findByText(/Running ten late\./);
-    expect(screen.queryByText(/AI recap unavailable/i)).toBeNull();
+    expect(screen.queryByText(/The summary could not be made/i)).toBeNull();
   });
 
-  it('shows the AI recap when the flag is on and one came back', async () => {
+  it('shows the summary when the flag is on and one came back', async () => {
     setup({ comms: [sms], flagOn: true });
     recapRecentComms.mockResolvedValue({ recap: 'They are asking about the long weekend.', lastAt: '', sourceCount: 3 });
     render(<RecipientContextPanel kinfolkId="kf1" />);
@@ -346,14 +346,14 @@ describe('the last-communication box', () => {
     recapRecentComms.mockResolvedValue({ recap: '   ', lastAt: '', sourceCount: 0 });
     render(<RecipientContextPanel kinfolkId="kf1" />);
     expect(await screen.findByText(/Running ten late\./)).toBeInTheDocument();
-    expect(screen.getByText(/showing the raw latest message \(no AI recap came back\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Showing the latest message as it was written\. The summary could not be made/i)).toBeInTheDocument();
   });
 
   it('names a recap failure and still shows the raw message', async () => {
     setup({ comms: [sms], flagOn: true });
     recapRecentComms.mockImplementation(() => Promise.reject(new Error('Admin only')));
     render(<RecipientContextPanel kinfolkId="kf1" />);
-    expect(await screen.findByText(/AI recap unavailable \(Admin only\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/The summary could not be made \(Admin only\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Running ten late\./)).toBeInTheDocument();
   });
 

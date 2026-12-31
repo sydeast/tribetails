@@ -197,7 +197,7 @@ export function VetSectionDialog({
       {saveError !== null && (
         <Banner tone="error" title="That vet did not save">
           <p>
-            Firestore rejected the write to household_data: {saveError}. Nothing changed, and your
+            The save did not go through: {saveError}. Nothing changed, and your
             choice is still here.
           </p>
         </Banner>

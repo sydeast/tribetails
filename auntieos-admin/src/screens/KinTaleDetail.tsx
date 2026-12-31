@@ -826,12 +826,12 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
               render only in the SENT view. */}
           {state === 'sent' && (
             <DenPanel
-              title="Share with kinfolk"
-              subtitle="Preview how the kinfolk reads this update, or create a link to share it."
+              title="Share with Kinfolk"
+              subtitle="Preview how the Kinfolk reads this update, or create a link to share it."
             >
               <div className="kintale-detail__share-actions">
                 <GhostButton
-                  label={viewAsKinfolk ? 'Hide kinfolk view' : 'View as kinfolk'}
+                  label={viewAsKinfolk ? 'Hide Kinfolk view' : 'View as Kinfolk'}
                   onClick={() => setViewAsKinfolk((on) => !on)}
                 />
                 <PrimaryButton

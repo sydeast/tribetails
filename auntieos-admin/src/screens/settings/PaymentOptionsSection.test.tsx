@@ -149,7 +149,7 @@ describe('PaymentOptionsSection fields', () => {
       />,
     );
     expect(screen.getByLabelText('Venmo handle')).toBeInTheDocument();
-    expect(screen.getByLabelText('What kinfolk should do')).toBeInTheDocument();
+    expect(screen.getByLabelText('What Kinfolk should do')).toBeInTheDocument();
   });
 
   it('gives a checkout method no box at all, because there is nothing to type', () => {
@@ -176,10 +176,10 @@ describe('PaymentOptionsSection fields', () => {
     // success.
     render(<PaymentOptionsSection data={settings()} onSave={vi.fn()} />);
     await userEvent.click(screen.getByRole('switch', { name: 'Offer Zelle' }));
-    expect(screen.getByText(/Write what kinfolk should do/)).toBeInTheDocument();
+    expect(screen.getByText(/Write what Kinfolk should do/)).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText('What kinfolk should do'), 'Zelle to 805-555-0104');
-    expect(screen.queryByText(/Write what kinfolk should do/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('What Kinfolk should do'), 'Zelle to 805-555-0104');
+    expect(screen.queryByText(/Write what Kinfolk should do/)).not.toBeInTheDocument();
   });
 
   it('shows the fee schedule for the methods that carry one, and none for the rest', () => {
@@ -228,7 +228,7 @@ describe('PaymentOptionsSection saving', () => {
         onSave={onSave}
       />,
     );
-    await userEvent.type(screen.getByLabelText('What kinfolk should do'), '  Exact change.  ');
+    await userEvent.type(screen.getByLabelText('What Kinfolk should do'), '  Exact change.  ');
     await userEvent.click(screen.getByRole('button', { name: /save payment options/i }));
     expect(savedPatch(onSave).paymentOptions?.cash?.instructions).toBe('Exact change.');
   });

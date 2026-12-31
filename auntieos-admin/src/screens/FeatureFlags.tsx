@@ -31,9 +31,9 @@ export interface FlagMeta {
 export const FLAGS: readonly FlagMeta[] = [
   {
     key: KEY_COMMUNICATE_COMMS_RECAP,
-    label: 'Communicate: comms recap',
+    label: 'Communicate: conversation summary',
     detail:
-      'OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them. It shows the next time Communicate is opened.',
+      'OFF (the default): no summary. ON: Communicate shows a one or two sentence summary of recent messages with the household you are writing to, in the panel beside them. It shows the next time Communicate is opened.',
   },
   {
     key: KEY_INBOX_WAITING_SECTIONS,

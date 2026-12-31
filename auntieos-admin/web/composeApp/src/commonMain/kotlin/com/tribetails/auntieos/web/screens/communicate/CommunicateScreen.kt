@@ -152,7 +152,7 @@ private enum class Length(val key: String, val label: String) {
  * once, not addressed to a kinfolk (spec 19 item 2), so the recipient is omitted.
  */
 internal enum class MessageType(val label: String, val type: CommunicationType, val needsRecipient: Boolean) {
-    Visit("Visit report", CommunicationType.VISIT_REPORT, true),
+    Visit("KinTale", CommunicationType.VISIT_REPORT, true),
     Text("Text", CommunicationType.SMS, true),
     Email("Email", CommunicationType.EMAIL, true),
     // #2294: a Push goes to the household's phone and notifications list.
@@ -1934,12 +1934,12 @@ private fun RecipientPicker(
             AuntieSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Search kinfolk by name or email",
+                placeholder = "Search Kinfolk by name or email",
                 leadingIcon = Lucide.Search,
                 onClear = { query = "" },
             )
             when (kinfolkState) {
-                is FirestoreResult.Loading -> EmptyHint("Loading kinfolk…")
+                is FirestoreResult.Loading -> EmptyHint("Loading Kinfolk…")
                 is FirestoreResult.Error ->
                     EmptyHint("Couldn't load Kinfolk: ${kinfolkState.message}", error = true)
                 is FirestoreResult.Data -> {
@@ -1952,7 +1952,7 @@ private fun RecipientPicker(
                         }
                         .sortedBy { it.displayName.lowercase() }
                     if (matches.isEmpty()) {
-                        EmptyHint("No kinfolk match \"$query\".")
+                        EmptyHint("No Kinfolk match \"$query\".")
                     } else {
                         Column(
                             modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
@@ -2332,7 +2332,7 @@ private fun LastCommunicationBox(
         recapError?.let { msg ->
             AuntieBanner(tone = AuntieBannerTone.Warning, icon = Lucide.TriangleAlert) {
                 Text(
-                    "AI recap unavailable ($msg). Showing the latest message instead.",
+                    "The summary could not be made ($msg). Showing the latest message instead.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textPrimary,
                 )
@@ -2353,7 +2353,7 @@ private fun LastCommunicationBox(
                 )
                 if (state.disclosedFallback) {
                     Text(
-                        "Showing the raw latest message (AI recap unavailable).",
+                        "Showing the latest message as it was written. The summary could not be made, so reload to try again.",
                         style = AuntieTheme.typography.labelSmall,
                         color = c.textDim,
                     )
@@ -2400,7 +2400,7 @@ private fun PreviewPanel(
     val dims = AuntieTheme.dims
     DenPanel(
         title = "Live preview",
-        subtitle = "How kinfolk see it",
+        subtitle = "How Kinfolk see it",
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
@@ -2545,7 +2545,7 @@ internal fun ExternalSendPanel(
 
     DenPanel(
         title = "Send outside the tribe",
-        subtitle = "A one-off email or text to someone who is not a kinfolk. You write the message; I send it and log it.",
+        subtitle = "A one-off email or text to someone who is not a Kinfolk. You write the message; I send it and log it.",
         modifier = Modifier.fillMaxWidth(),
         collapsible = collapsible,
         initiallyExpanded = initiallyExpanded,
@@ -2871,7 +2871,7 @@ private fun TemplateBankPanel(
                                 AuntieEntityRow(
                                     title = t.name.ifBlank { t._id },
                                     subtitle = t.description.ifBlank {
-                                        t.serviceTypeKeys.joinToString(", ").ifBlank { "visit recap" }
+                                        t.serviceTypeKeys.joinToString(", ").ifBlank { "KinTale" }
                                     },
                                     leading = {
                                         AuntieIconTile(

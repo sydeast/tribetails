@@ -292,7 +292,7 @@ internal enum class SettingsSection(
     // nav, which is the `Navigation` section above). Reorder, show/hide, and
     // cap each section on `business_settings.mytribePortal.home.sections` —
     // the array a kinfolk's Home screen actually renders.
-    PortalHomeLayout("Home layout", "Reorder the kinfolk portal's Home sections", Lucide.ClipboardList),
+    PortalHomeLayout("Home layout", "Reorder the Kinfolk portal's Home sections", Lucide.ClipboardList),
     VetClinics("Vet clinics", "The shared vet clinic bank", Lucide.Stethoscope),
 }
 
@@ -1174,7 +1174,7 @@ internal fun PaymentOptionsPanel(
     val handleProblems = paymentHandleProblems(draft, saved)
     DenPanel(
         title = "Payment options",
-        subtitle = "Turn on the ways kinfolk can pay you. What is on here shows up on new invoices and prints on the PDF. Invoices already sent keep the options they were sent with.",
+        subtitle = "Turn on the ways Kinfolk can pay you. What is on here shows up on new invoices and prints on the PDF. Invoices already sent keep the options they were sent with.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PAYMENT_METHOD_CATALOGUE.forEachIndexed { index, method ->
@@ -1218,7 +1218,7 @@ internal fun PaymentOptionsPanel(
                                         (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                 )
                             },
-                            label = "What kinfolk should do",
+                            label = "What Kinfolk should do",
                             placeholder = method.instructionsPlaceholderFor(settings.businessName),
                             singleLine = false,
                             minLines = 2,
@@ -1278,7 +1278,7 @@ internal fun paymentBlankWarning(method: PaymentMethodRow, option: PaymentOption
             "Add your ${method.label} handle. Until then this stays off invoices, because a button with no handle behind it opens nothing."
         } else null
         PaymentMethodKind.INSTRUCTIONS -> if (option.instructions.isBlank()) {
-            "Write what kinfolk should do. Until then this stays off invoices, because a heading with nothing under it tells them nothing."
+            "Write what Kinfolk should do. Until then this stays off invoices, because a heading with nothing under it tells them nothing."
         } else null
         PaymentMethodKind.CHECKOUT -> null
     }
@@ -2059,8 +2059,8 @@ private fun BookingBehaviorPanel(
                 },
             )
             AuntieSettingRow(
-                title = "Auto-confirm repeat kinfolk",
-                description = "Trusted kinfolk bookings skip manual approval.",
+                title = "Auto-confirm repeat Kinfolk",
+                description = "Trusted Kinfolk bookings skip manual approval.",
                 showDivider = false,
                 trailing = {
                     AuntieToggle(
@@ -2140,7 +2140,7 @@ private fun HomeLayoutPanel(
 
     DenPanel(
         title = "Home layout",
-        subtitle = "Reorder, show or hide, and cap how many items each Home section lists for kinfolk. A limit of 0 is unlimited.",
+        subtitle = "Reorder, show or hide, and cap how many items each Home section lists for Kinfolk. A limit of 0 is unlimited.",
     ) {
         Column {
             Row(
@@ -3487,7 +3487,7 @@ internal fun TagVocabularyPanel(
 
         TagVocabSection(
             title = "Household tags",
-            subtitle = "Label a household (a kinfolk), e.g. VIP or Slow pay. Used by broadcasts and KinTale rules.",
+            subtitle = "Label a household (a Kinfolk), e.g. VIP or Slow pay. Used by broadcasts and KinTale rules.",
             scopeNoun = "household",
             tags = household,
             enabled = !isLoading && !removeBusy && !saveBusy && !renameBusy,
@@ -3728,7 +3728,7 @@ private fun VetClinicsPanel(
             kicker = railKicker(RailScreen.SETTINGS),
             title = "Vet",
             accentTail = "clinics",
-            subtitle = "The shared bank every household and the kinfolk portal pick from. " +
+            subtitle = "The shared bank every household and the Kinfolk portal pick from. " +
                 "Correcting a clinic here rewrites the copy stored on every household linked to it, " +
                 "so the number on file at a doorstep changes with it.",
             trailing = {
@@ -3846,7 +3846,7 @@ private fun VetClinicsPanel(
         if (retired.isNotEmpty()) {
             DenPanel(
                 title = "Retired",
-                subtitle = "Retired clinics are hidden from every picker and from the kinfolk portal. " +
+                subtitle = "Retired clinics are hidden from every picker and from the Kinfolk portal. " +
                     "They are kept, not deleted: a household already on one still reads the name, " +
                     "phone and address it always did, and restoring one puts it back in the bank.",
                 meta = "${retired.size} out of the bank",

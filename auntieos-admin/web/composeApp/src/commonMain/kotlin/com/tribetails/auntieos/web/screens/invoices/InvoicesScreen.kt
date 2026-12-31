@@ -610,7 +610,7 @@ internal fun unreadableDueOpenCount(invoices: List<Invoice>): Int =
 internal fun overdueCaptionFor(invoices: List<Invoice>, todayIso: String): String {
     val worst = invoicesForSummaryTiles(invoices).filter { invoiceIsOverdue(it, todayIso) }.maxByOrNull { daysOverdue(it, todayIso) ?: 0 }
     val worstLine = worst?.let {
-        val who = it.kinfolkName.ifBlank { it.client.ifBlank { "a kinfolk" } }
+        val who = it.kinfolkName.ifBlank { it.client.ifBlank { "a Kinfolk" } }
         val days = daysOverdue(it, todayIso)
         if (days != null) "$who, $days days past" else who
     }
@@ -711,7 +711,7 @@ private fun FilterRow(
         AuntieSearchField(
             value         = query,
             onValueChange = onQueryChange,
-            placeholder   = "Search invoice #, kinfolk, or amount...",
+            placeholder   = "Search invoice #, Kinfolk, or amount...",
             onClear       = { onQueryChange("") },
             modifier      = Modifier.weight(1f).widthIn(min = 160.dp),
         )

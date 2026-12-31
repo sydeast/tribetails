@@ -779,7 +779,7 @@ private fun KinTaleComposerBody(
                                 bodyCopy = it
                                 report = report.copy(bodyCopy = it)
                             },
-                            label    = "What you'd like the kinfolk to know",
+                            label    = "What you'd like the Kinfolk to know",
                             placeholder = notePlaceholder(canAskAuntie),
                             minLines = 6,
                         )
@@ -1321,7 +1321,7 @@ private fun MomentsBlock(
         }
 
         Text(
-            text  = "Unchecked items don't appear in the kinfolk's KinTale",
+            text  = "Unchecked items don't appear in the Kinfolk's KinTale",
             style = AuntieTheme.typography.labelSmall,
             color = c.textFaint,
         )
@@ -1365,7 +1365,7 @@ private fun ChecklistNoteRow(
                 value         = notes,
                 onValueChange = onNotes,
                 label         = "Note for ${item.text}",
-                placeholder   = "Anything specific the kinfolk should know about ${item.text.lowercase()}…",
+                placeholder   = "Anything specific the Kinfolk should know about ${item.text.lowercase()}…",
                 minLines      = 2,
             )
             GhostButton(

@@ -233,7 +233,7 @@ class DirectoryViewModelExtTest {
         vm.saveKinfolk()
         advanceUntilIdle()
 
-        assertEquals("The primary kinfolk needs a phone number or an email.", vm.addKinfolkState.value.error)
+        assertEquals("The primary Kinfolk needs a phone number or an email.", vm.addKinfolkState.value.error)
         assertEquals(PRIMARY_CONTACT_REQUIRED, vm.addKinfolkState.value.error)
         coVerify(exactly = 0) { mockRepo.createKinfolkComplete(any(), any(), any()) }
         coVerify(exactly = 0) { mockRepo.saveEmergencyContacts(any(), any()) }

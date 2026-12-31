@@ -3617,7 +3617,7 @@ class AuntieRepository(
             .call(mapOf("mapboxId" to mapboxId, "sessionToken" to sessionToken))
             .awaitCallable().data as? Map<String, Any?>
             ?: error("mapboxRetrieve: non-map payload")
-        val feature = raw["feature"] as? Map<*, *> ?: error("Mapbox returned no address for that suggestion.")
+        val feature = raw["feature"] as? Map<*, *> ?: error("No address came back for that suggestion. Pick another or type the address.")
         val props = feature["properties"] as? Map<*, *>
         val geometry = feature["geometry"] as? Map<*, *>
         val coords = geometry?.get("coordinates") as? List<*>
@@ -3628,7 +3628,7 @@ class AuntieRepository(
             longitude = (coords?.getOrNull(0) as? Number)?.toDouble() ?: 0.0,
             latitude = (coords?.getOrNull(1) as? Number)?.toDouble() ?: 0.0,
         )
-        if (parsed.resolvedAddress.isBlank()) error("Mapbox returned no address for that suggestion.")
+        if (parsed.resolvedAddress.isBlank()) error("No address came back for that suggestion. Pick another or type the address.")
         parsed
     }.onFailure { AuntieLog.e("mapboxRetrieve failed", it) }
 

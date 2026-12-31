@@ -585,7 +585,7 @@ export function MarketingBlasts() {
                           disabled={busy}
                           onChange={() => setCriteriaKind('all')}
                         />
-                        All active kinfolk
+                        All active Kinfolk
                       </label>
                       <label className="blasts__radio">
                         <input

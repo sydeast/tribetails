@@ -91,7 +91,7 @@ describe('ActivityLog actor names (#1592)', () => {
       ],
     });
     render(<ActivityLog />);
-    expect(screen.getByText('signed in · Primary kinfolk')).toBeInTheDocument();
+    expect(screen.getByText('signed in · Primary Kinfolk')).toBeInTheDocument();
     expect(screen.getByText('signed in again · Staff')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/gone-uid|@tribetails\.com/);
   });
@@ -693,7 +693,7 @@ describe('ActivityLog against its mock', () => {
 });
 
 /**
- * #1820. The owner's own clock taps opened to ACTOR ROLE "Primary kinfolk",
+ * #1820. The owner's own clock taps opened to ACTOR ROLE "Primary Kinfolk",
  * while the lines the server wrote for the same account in the same minute
  * read "Staff" and the page header read "Operator".
  */
@@ -711,7 +711,7 @@ describe('ActivityLog actor role (#1820)', () => {
   it('a tap line already stored as a household role reads Operator for the owner', async () => {
     staffRoles.current = new Map([['u1', 'owner']]);
     expect(await openedRole(entry({ actionType: 'VISIT_ARRIVED', actorRole: 'PRIMARY' }))).toBe('Operator');
-    expect(screen.queryByText('Primary kinfolk')).toBeNull();
+    expect(screen.queryByText('Primary Kinfolk')).toBeNull();
   });
 
   it('the server line for the same account reads Operator too, not Staff', async () => {
@@ -727,7 +727,7 @@ describe('ActivityLog actor role (#1820)', () => {
   it('a Kinfolk keeps the household role', async () => {
     staffRoles.current = new Map([['owner-uid', 'owner']]);
     expect(await openedRole(entry({ actionType: 'AUTH_LOGIN_SUCCESS', actorId: 'kf-uid', actorRole: 'PRIMARY' }))).toBe(
-      'Primary kinfolk',
+      'Primary Kinfolk',
     );
   });
 

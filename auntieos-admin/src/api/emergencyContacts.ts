@@ -38,7 +38,7 @@ export const EMERGENCY_CONTACT_PHONE_SHAPE = "An Emergency Contact's phone needs
  */
 export const EMERGENCY_CONTACTS_OVER_LIMIT = 'This household has two Emergency Contacts on file. A household has only one now, so remove one of them.';
 /** The tip beside the Emergency Contacts title on every client. */
-export const EMERGENCY_CONTACT_WHO_GETS_CALLED = 'Called only when no kinfolk can be reached.';
+export const EMERGENCY_CONTACT_WHO_GETS_CALLED = 'Called only when no Kinfolk can be reached.';
 
 export interface EmergencyContact {
   name: string;

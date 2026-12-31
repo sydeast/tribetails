@@ -282,7 +282,7 @@ export async function googleOAuthCallbackHandler(req: Request, res: Response): P
       callbackPage(
         'Google Calendar connected',
         // #1991: the account is not named by its email on screen.
-        'AuntieOS can now write visits to your Google Calendar. Pick which calendar in Settings.',
+        'AuntieOS can now write KinCare sessions to your Google Calendar. Pick which calendar in Settings.',
       ),
     );
   } catch (err) {

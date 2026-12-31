@@ -22,8 +22,8 @@ internal const val AUNTIE_ROLE_LABEL = "Auntie"
 internal fun actorRoleLabel(role: String): String = when (val key = role.trim().uppercase()) {
     "" -> ""
     "AUNTIE" -> "Staff"
-    "PRIMARY" -> "Primary kinfolk"
-    "SECONDARY" -> "Secondary kinfolk"
+    "PRIMARY" -> "Primary Kinfolk"
+    "SECONDARY" -> "Secondary Kinfolk"
     "SYSTEM" -> "System"
     else -> key.lowercase().split('_', ' ').filter { it.isNotEmpty() }.joinToString(" ")
         .replaceFirstChar { it.uppercaseChar() }

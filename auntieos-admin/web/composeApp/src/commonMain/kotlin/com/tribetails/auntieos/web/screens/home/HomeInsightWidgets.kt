@@ -226,11 +226,11 @@ internal fun PetBreakdownWidget(kinState: FirestoreResult<List<Kin>>) {
     ) {
         when (kinState) {
             is FirestoreResult.Loading -> EmptyHint("Loading the pack…")
-            is FirestoreResult.Error -> EmptyHint("Couldn't load pets: ${kinState.message}", error = true)
+            is FirestoreResult.Error -> EmptyHint("Couldn't load Kin: ${kinState.message}", error = true)
             is FirestoreResult.Data -> {
                 val slices = speciesBreakdown(kinState.value)
                 if (slices.isEmpty()) {
-                    EmptyHint("No active kin yet. Add your first pet to see the mix.")
+                    EmptyHint("No active kin yet. Add your first Kin to see the mix.")
                 } else {
                     val c = AuntieTheme.colors
                     val palette = remember(c) {
@@ -384,7 +384,7 @@ internal fun FrequentFlyersWidget(sessionsState: FirestoreResult<List<KinCareSes
 internal fun HolidayRunwayWidget(sessionsState: FirestoreResult<List<KinCareSession>>, todayIso: String) {
     DenPanel(
         title = "Holiday runway",
-        subtitle = "The next big pet-care holidays and what's already booked.",
+        subtitle = "The next big holidays for Kin care and what's already booked.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
     ) {

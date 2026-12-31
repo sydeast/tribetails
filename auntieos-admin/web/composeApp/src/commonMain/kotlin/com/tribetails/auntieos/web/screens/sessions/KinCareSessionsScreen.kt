@@ -542,7 +542,7 @@ internal fun AuntieTimeListScreen(
                     (allKinState as? FirestoreResult.Error)?.let { err ->
                         AuntieBanner(
                             tone  = AuntieBannerTone.Error,
-                            title = "Couldn't load pet avatars",
+                            title = "Couldn't load Kin photos",
                         ) {
                             Text(err.message, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
                         }

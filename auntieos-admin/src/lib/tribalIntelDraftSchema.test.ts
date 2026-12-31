@@ -159,7 +159,7 @@ describe('tribalIntelDraftSchema', () => {
 // ── the three targets (issue #393) ────────────────────────────────────────
 
 describe('Tribal Intel targets', () => {
-  it('offers exactly household, kinfolk and kin, widest first', () => {
+  it('offers exactly household, Kinfolk and kin, widest first', () => {
     expect([...TRIBAL_INTEL_TARGET_TYPES]).toEqual(['HOUSEHOLD', 'KINFOLK', 'KIN']);
   });
 
@@ -188,7 +188,7 @@ describe('Tribal Intel targets', () => {
     expect('targetKinId' in args).toBe(false);
   });
 
-  it('builds a kinfolk payload that names one human client and no animal', () => {
+  it('builds a Kinfolk payload that names one human client and no animal', () => {
     const args = tribalIntelCallableArgs(draft({ targetType: 'KINFOLK' }));
     expect(args.targetType).toBe('KINFOLK');
     expect(args.targetKinfolkId).toBe('kf1');
@@ -243,7 +243,7 @@ describe('tribalIntelStaleTargetMessage', () => {
     expect(msg).toContain('Pick the right household');
   });
   it('uses the noun the picker uses for each target', () => {
-    expect(tribalIntelStaleTargetMessage('x', roster, 'kinfolk')).toContain('kinfolk on the roster');
+    expect(tribalIntelStaleTargetMessage('x', roster, 'kinfolk')).toContain('Kinfolk on the roster');
     expect(tribalIntelStaleTargetMessage('x', roster, 'kin')).toContain('Kin on the roster');
   });
   it('labels the stale option with the value itself', () => {

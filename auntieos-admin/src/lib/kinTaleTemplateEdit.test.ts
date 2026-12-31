@@ -245,7 +245,7 @@ describe('new-template drafts', () => {
     // The built-in default is Android's `DefaultKinTaleTemplate` ("Standard
     // Visit", 10 items); see `lib/kinTale/model.ts` for why Android and not the
     // Compose desktop.
-    expect(d.name).toBe('Standard Visit');
+    expect(d.name).toBe('Standard KinCare');
     expect(d.isDefault).toBe(true);
     expect(d.checklistItems).toHaveLength(10);
   });

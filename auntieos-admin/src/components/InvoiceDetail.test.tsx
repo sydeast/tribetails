@@ -429,7 +429,7 @@ describe('InvoiceDetail', () => {
     expect(screen.getByText('Amount due').nextElementSibling).toHaveTextContent('$25.00');
   });
 
-  it('#1955 the household name opens its kinfolk profile', () => {
+  it('#1955 the household name opens its Kinfolk profile', () => {
     render(<InvoiceDetail invoice={entry({ kinfolkId: 'kf7' })} onClose={vi.fn()} />);
     const link = screen.getByRole('link', { name: 'The Whitfields' });
     expect(link).toHaveAttribute('href', '/directory/kf7');
@@ -1395,7 +1395,7 @@ describe('InvoiceDetail editing the household, client, address and discount note
       />,
     );
     await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
-    expect(screen.getByText(/client, address and\s+discount note can still be corrected/i)).toBeInTheDocument();
+    expect(screen.getByText(/Kinfolk, address and\s+discount note can still be corrected/i)).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Invoice Kinfolk'));
     await userEvent.type(screen.getByLabelText('Invoice Kinfolk'), 'Ana Rivera');
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }));

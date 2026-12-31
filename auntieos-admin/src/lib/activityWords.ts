@@ -326,7 +326,7 @@ const ID_SHAPES: readonly (readonly [RegExp, (m: RegExpExecArray) => string])[] 
   [/^Synced visit \S+ to Google Calendar \((\w+)\)$/, (m) => `Synced a visit to Google Calendar (${m[1]})`],
   [
     /^AI tale titles applied from batch \S+ \((\d+) applied, (\d+) skipped, (\d+) errored\)$/,
-    (m) => `Applied AI KinTale titles (${m[1]} applied, ${m[2]} skipped, ${m[3]} errored)`,
+    (m) => `Applied KinTale titles (${m[1]} applied, ${m[2]} skipped, ${m[3]} errored)`,
   ],
   [
     /^Invite \S+ was sent, but the Auntie notice was not: (.*)$/,

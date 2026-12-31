@@ -374,7 +374,7 @@ describe('settings', () => {
     it('#713 the Directory shows a tag filter', () => {
       cy.signIn();
       cy.visit('/directory');
-      cy.get('[aria-label="Filter kinfolk by tag"]', { timeout: 10_000 })
+      cy.get('[aria-label="Filter Kinfolk by tag"]', { timeout: 10_000 })
         .should('exist')
         .find('option')
         .should('contain.text', TAG_NAME);

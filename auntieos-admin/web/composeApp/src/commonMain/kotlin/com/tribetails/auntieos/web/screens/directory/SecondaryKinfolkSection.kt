@@ -124,7 +124,7 @@ fun SecondaryKinfolkSection(client: FirestoreClient, kinfolkId: String, househol
     removeTarget?.let { target ->
         AuntieDialog(
             visible = true,
-            title = "Remove this secondary kinfolk?",
+            title = "Remove this secondary Kinfolk?",
             onDismiss = { if (!removing) removeTarget = null },
             maxWidth = 520.dp,
             footer = {
@@ -171,11 +171,11 @@ fun SecondaryKinfolkContent(
                 Text(loadError, style = AuntieTheme.typography.bodySmall, color = c.error)
                 GhostButton(label = "Retry", onClick = onRetry)
             }
-            people == null -> Text("Loading secondary kinfolk…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
-            people.isEmpty() -> Text("No secondary kinfolk on this household yet.", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            people == null -> Text("Loading secondary Kinfolk…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            people.isEmpty() -> Text("No secondary Kinfolk on this household yet.", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             else -> people.forEach { p -> SecondaryPersonRow(p, onEdit = { onEdit(p) }, onRemove = { onRemove(p) }) }
         }
-        GhostButton(label = "Add secondary kinfolk", onClick = onAdd)
+        GhostButton(label = "Add secondary Kinfolk", onClick = onAdd)
     }
 }
 
@@ -216,7 +216,7 @@ fun SecondaryKinfolkDialog(
 ) {
     AuntieDialog(
         visible = true,
-        title = if (draft.personId == null) "Add secondary kinfolk" else "Edit secondary kinfolk",
+        title = if (draft.personId == null) "Add secondary Kinfolk" else "Edit secondary Kinfolk",
         onDismiss = onCancel,
         maxWidth = 520.dp,
         hint = "No invite is sent. Only their primary can give them portal access.",

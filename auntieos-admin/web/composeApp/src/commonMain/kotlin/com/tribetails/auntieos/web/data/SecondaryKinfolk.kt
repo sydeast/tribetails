@@ -28,7 +28,7 @@ data class SecondaryPersonDraft(
 )
 const val SECONDARY_KINFOLK_NAME_MAX = 80
 /** The server's refusal, word for word. */
-const val SECONDARY_KINFOLK_NAME_REQUIRED = "A secondary kinfolk needs a name."
+const val SECONDARY_KINFOLK_NAME_REQUIRED = "A secondary Kinfolk needs a name."
 const val SECONDARY_PHONE_INVALID = "Enter a 10-digit phone number, or leave it blank."
 const val SECONDARY_EMAIL_INVALID = "Enter an email like name@example.com, or leave it blank."
 /**

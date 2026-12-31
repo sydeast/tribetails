@@ -402,7 +402,7 @@ fun KinTaleTemplateEditorScreen(onClose: () -> Unit) {
                 onValueChange = { v ->
                     draft = current.copy(name = v); dirty = true
                 },
-                placeholder = "Default Pet Care Report",
+                placeholder = "Default KinTale",
             )
             Spacer(Modifier.height(8.dp))
             MultilineField(
@@ -416,7 +416,7 @@ fun KinTaleTemplateEditorScreen(onClose: () -> Unit) {
             MultilineField(
                 value = current.defaultEmailMessage,
                 onValueChange = { v -> draft = current.copy(defaultEmailMessage = v); dirty = true },
-                label    = "Default message to kinfolk",
+                label    = "Default message to Kinfolk",
                 placeholder = "I had a wonderful time caring for your furry friends!",
                 minLines = 3,
             )
@@ -453,13 +453,13 @@ fun KinTaleTemplateEditorScreen(onClose: () -> Unit) {
             )
             ToggleRow(
                 label = "Visit notes",
-                description = "Free-text notes from Auntie to the kinfolk.",
+                description = "Free-text notes from Auntie to the Kinfolk.",
                 checked = current.visitNotesEnabled,
                 onCheckedChange = { v -> draft = current.copy(visitNotesEnabled = v); dirty = true },
             )
             ToggleRow(
                 label = "Next appointment",
-                description = "Show the kinfolk's next booking with a Book Now nudge.",
+                description = "Show the Kinfolk's next booking with a Book Now nudge.",
                 checked = current.nextAppointmentEnabled,
                 onCheckedChange = { v -> draft = current.copy(nextAppointmentEnabled = v); dirty = true },
             )
@@ -476,7 +476,7 @@ fun KinTaleTemplateEditorScreen(onClose: () -> Unit) {
             // shared model (Android-only previously). Wires to draft.
             ToggleRow(
                 label = "Review booster",
-                description = "Embeds a review request section to encourage kinfolk to leave reviews.",
+                description = "Embeds a review request section to encourage Kinfolk to leave reviews.",
                 checked = current.reviewBoosterEnabled,
                 onCheckedChange = { v -> draft = current.copy(reviewBoosterEnabled = v); dirty = true },
                 suggestion = true,
@@ -900,7 +900,7 @@ private fun ChecklistItemRow(
         )
         ToggleRow(
             label = "Show even when unchecked",
-            description = "Off (default): unchecked items are hidden in the kinfolk's KinTale. On: shown with a 'no' marker.",
+            description = "Off (default): unchecked items are hidden in the Kinfolk's KinTale. On: shown with a 'no' marker.",
             checked = item.showWhenUnchecked,
             compact = true,
             divider = false,

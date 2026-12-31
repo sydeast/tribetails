@@ -35,7 +35,7 @@ describe('previewBroadcastAudience (#1610)', () => {
     const res = await previewBroadcastAudienceHandler(req({ criteria: { kind: 'all' } }));
     expect(res).toEqual({
       ok: true,
-      description: 'All active kinfolk',
+      description: 'All active Kinfolk',
       targeted: 3,
       withEmail: 2,
       withPhone: 2,

@@ -29,8 +29,8 @@ class OperatorWordsTest {
 
     @Test fun `actor roles read as words, staff never as AUNTIE`() {
         assertEquals("Staff", actorRoleLabel("AUNTIE"))
-        assertEquals("Primary kinfolk", actorRoleLabel("PRIMARY"))
-        assertEquals("Secondary kinfolk", actorRoleLabel("SECONDARY"))
+        assertEquals("Primary Kinfolk", actorRoleLabel("PRIMARY"))
+        assertEquals("Secondary Kinfolk", actorRoleLabel("SECONDARY"))
         assertEquals("System", actorRoleLabel("SYSTEM"))
         assertEquals("", actorRoleLabel(""))
         assertEquals("Some new role", actorRoleLabel("SOME_NEW_ROLE"))

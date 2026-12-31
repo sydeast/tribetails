@@ -58,7 +58,7 @@ import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
  */
 
 export const SECONDARY_KINFOLK_NAME_MAX = 80;
-export const SECONDARY_KINFOLK_NAME_REQUIRED_MESSAGE = 'A secondary kinfolk needs a name.';
+export const SECONDARY_KINFOLK_NAME_REQUIRED_MESSAGE = 'A secondary Kinfolk needs a name.';
 // #1593: the admin clients' own sentences and the admin clients' own rules
 // (`lib/contactShape.ts`), so a number or address a client lets through is never
 // refused here four seconds later, and the server never takes one a client refuses.
@@ -81,12 +81,12 @@ export function secondaryPhoneE164(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   return `+1${digits.length === 11 ? digits.slice(1) : digits}`;
 }
-export const SECONDARY_KINFOLK_IS_PRIMARY_MESSAGE = 'That is the primary kinfolk. A secondary kinfolk is someone else in the household.';
+export const SECONDARY_KINFOLK_IS_PRIMARY_MESSAGE = 'That is the primary Kinfolk. A secondary Kinfolk is someone else in the household.';
 export const SECONDARY_KINFOLK_IS_EMERGENCY_CONTACT_MESSAGE =
   "That is the household's Emergency Contact. An Emergency Contact is someone outside the household.";
-export const SECONDARY_KINFOLK_GONE_MESSAGE = 'That secondary kinfolk is no longer on this household.';
+export const SECONDARY_KINFOLK_GONE_MESSAGE = 'That secondary Kinfolk is no longer on this household.';
 export const SECONDARY_KINFOLK_HAS_ACCESS_MESSAGE =
-  'This secondary kinfolk has portal access. Remove them from the portal first.';
+  'This secondary Kinfolk has portal access. Remove them from the portal first.';
 
 export type SecondaryKinfolkAccess = 'NONE' | 'INVITED' | 'ACTIVE';
 

@@ -147,7 +147,7 @@ export function HouseholdSectionDialog({ section, kinfolkName, record, onClose, 
         <Banner tone="error" title="That section did not save">
           {/* Persistent, not a toast: an operator who walked away still finds out. */}
           <p>
-            Firestore rejected the write to household_data: {saveError}. Your edits are still here,
+            The save did not go through: {saveError}. Your edits are still here,
             nothing was lost.
           </p>
         </Banner>

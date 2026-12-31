@@ -68,7 +68,7 @@ class TribalIntelTargetTest {
     fun `is case- and whitespace-insensitive about the stored text`() {
         assertEquals(
             TribalIntelTargetKind.KINFOLK,
-            tribalIntelTarget(doc(targetType = " kinfolk ", targetKinfolkId = "kf1")).kind,
+            tribalIntelTarget(doc(targetType = " Kinfolk ", targetKinfolkId = "kf1")).kind,
         )
         assertEquals(
             TribalIntelTargetKind.KIN,
@@ -236,7 +236,7 @@ class TribalIntelTargetTest {
         assertEquals(
             true,
             tribalIntelStaleTargetMessage("x", rosterIds, TribalIntelTargetNoun.KINFOLK)!!
-                .contains("kinfolk on the roster"),
+                .contains("Kinfolk on the roster"),
         )
         assertEquals(
             true,

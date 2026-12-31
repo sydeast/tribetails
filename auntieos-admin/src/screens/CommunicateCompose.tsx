@@ -64,7 +64,7 @@ export function toggleStatus(statusesRaw: string, status: string, on: boolean): 
 
 /** "12 kinfolk" / "1 kinfolk": Kinfolk is both singular and plural. Pure. */
 export function reachLine(p: BroadcastAudiencePreview): string {
-  const base = `${String(p.targeted)} kinfolk match this audience (${String(p.withEmail)} with an email address, ${String(p.withPhone)} with a phone number, ${String(p.withApp)} with the app).`;
+  const base = `${String(p.targeted)} Kinfolk match this audience (${String(p.withEmail)} with an email address, ${String(p.withPhone)} with a phone number, ${String(p.withApp)} with the app).`;
   if (p.withoutFirstName === 0) return base;
   const who = p.withoutFirstName === 1 ? '1 has' : `${String(p.withoutFirstName)} have`;
   return `${base} ${who} no first name on file and will read "${KINFOLK_NAME_STAND_IN}" where you wrote {{firstName}}.`;
@@ -431,7 +431,7 @@ export function CommunicateCompose() {
                     disabled={sending}
                     onChange={() => setAudienceKind('all')}
                   />
-                  All active kinfolk
+                  All active Kinfolk
                 </label>
                 <label className="compose__radio">
                   <input
@@ -699,7 +699,7 @@ export function CommunicateCompose() {
 /** Maps a callable rejection to a readable message, naming the documented backend failure codes honestly. */
 export function friendlySendError(err: unknown): string {
   const message = err instanceof Error ? err.message : 'Send failed';
-  if (message.includes('no_recipients')) return 'No kinfolk match this audience. Nothing was sent.';
+  if (message.includes('no_recipients')) return 'No Kinfolk match this audience. Nothing was sent.';
   // #1834: held while notices to households are off, or broadcasts are turned off.
   const held = heldSendText(message, 'broadcast');
   if (held !== null) return held;
@@ -751,8 +751,8 @@ function reachSentence(result: SendBroadcastResult): string {
     return 'You already sent this message. Nothing went out twice.';
   }
   const reach = reachOf(result);
-  if (!reach) return `Sent to ${result.recipientCount} kinfolk.`;
-  const base = `Reached ${reach.reached} of ${reach.targeted} kinfolk.`;
+  if (!reach) return `Sent to ${result.recipientCount} Kinfolk.`;
+  const base = `Reached ${reach.reached} of ${reach.targeted} Kinfolk.`;
   if (reach.suppressedByPrefs === 0) return base;
   const households = reach.suppressedByPrefs === 1 ? 'household has' : 'households have';
   return `${base} ${reach.suppressedByPrefs} ${households} broadcasts switched off.`;

@@ -453,7 +453,7 @@ internal fun shareLinkPreflightError(report: KinCareReport): String? = when {
     report._id.isBlank() ->
         "Cannot share: this KinTale has not been saved yet."
     report.kinfolkId.isBlank() ->
-        "Cannot share: this KinTale has no kinfolk to route the link to."
+        "Cannot share: this KinTale has no Kinfolk to route the link to."
     else -> null
 }
 

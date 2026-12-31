@@ -244,7 +244,7 @@ describe('scheduleMarketingBlast blast row', () => {
     const created = ctx.writes.find((w) => w.path.startsWith('marketingBlasts/') && w.data.key !== undefined);
     expect(created).toBeDefined();
     expect(created!.data.title).toBe('June newsletter');
-    expect(created!.data.audienceDescription).toBe('All active kinfolk');
+    expect(created!.data.audienceDescription).toBe('All active Kinfolk');
     expect(created!.data.cancelledAt).toBeNull();
     for (const call of mocks.enqueue.mock.calls) {
       expect(call[0].data.blastId).toBe(res.blastId);
@@ -273,7 +273,7 @@ describe('scheduleMarketingBlast blast row', () => {
     expect(writeAuditEntry).toHaveBeenCalledTimes(1);
     const entry = (writeAuditEntry as any).mock.calls[0][0];
     expect(entry.event).toBe('MARKETING_BLAST_SCHEDULED');
-    expect(entry.description).toContain('All active kinfolk');
+    expect(entry.description).toContain('All active Kinfolk');
   });
 });
 
@@ -295,7 +295,7 @@ describe('previewMarketingBlastAudience', () => {
 
     expect(res).toMatchObject({
       ok: true,
-      description: 'All active kinfolk',
+      description: 'All active Kinfolk',
       matched: 3,
       noLinkedAccount: 1,
       suppressedByPrefs: 1,

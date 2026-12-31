@@ -990,7 +990,7 @@ function BasicSettingsStep({
       </label>
 
       <label className="ktt__field">
-        <span className="ktt__label">Default message to kinfolk</span>
+        <span className="ktt__label">Default message to Kinfolk</span>
         <textarea
           className="ktt__textarea"
           value={draft.defaultEmailMessage}
@@ -1084,13 +1084,13 @@ function DisplaySectionsStep({ draft, patch }: StepBodyProps) {
       />
       <ToggleRow
         label="Visit notes"
-        description="A free-text note from Auntie to the kinfolk."
+        description="A free-text note from Auntie to the Kinfolk."
         checked={draft.visitNotesEnabled}
         onChange={(v) => patch({ visitNotesEnabled: v })}
       />
       <ToggleRow
         label="Next appointment"
-        description="Show the kinfolk's next booking with a gentle nudge to book again."
+        description="Show the Kinfolk's next booking with a gentle nudge to book again."
         checked={draft.nextAppointmentEnabled}
         onChange={(v) => patch({ nextAppointmentEnabled: v })}
       />
@@ -1102,7 +1102,7 @@ function DisplaySectionsStep({ draft, patch }: StepBodyProps) {
       />
       <ToggleRow
         label="Review booster"
-        description="Add a section inviting the kinfolk to leave a review."
+        description="Add a section inviting the Kinfolk to leave a review."
         checked={draft.reviewBoosterEnabled}
         onChange={(v) => patch({ reviewBoosterEnabled: v })}
       />
@@ -1354,7 +1354,7 @@ function ChecklistItemCard({
         />
         <ToggleRow
           label="Show even when unchecked"
-          description="Off: unchecked items are hidden from the kinfolk. On: shown with a 'no' marker."
+          description="Off: unchecked items are hidden from the Kinfolk. On: shown with a 'no' marker."
           checked={item.showWhenUnchecked}
           onChange={(v) => update({ showWhenUnchecked: v })}
         />

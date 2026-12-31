@@ -208,7 +208,7 @@ private fun PortalLogoCard(
     val c = AuntieTheme.colors
     DenPanel(
         title = "Portal logo",
-        subtitle = "Shown beside the MyTribe wordmark in your kinfolk portal. Leave blank for the wordmark only.",
+        subtitle = "Shown beside the MyTribe wordmark in your Kinfolk portal. Leave blank for the wordmark only.",
         trailing = { AuntieStatusPill(label = "MyTribe", tone = AuntieStatusTone.Purple, mono = true) },
     ) {
         Column {
@@ -266,7 +266,7 @@ private fun PortalThemeCard(
 ) {
     DenPanel(
         title = "Theme",
-        subtitle = "The color set kinfolk see across the portal. Midnight is a dark theme.",
+        subtitle = "The color set Kinfolk see across the portal. Midnight is a dark theme.",
     ) {
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -314,7 +314,7 @@ private fun bannerPreviewTone(tone: String): AuntieBannerTone = when (tone) {
 
 private fun dismissModeLabel(mode: String): String = when (mode) {
     "perDevice" -> "Per device"
-    "perUser" -> "Per kinfolk"
+    "perUser" -> "Per Kinfolk"
     else -> "Not dismissible"
 }
 
@@ -326,12 +326,12 @@ private fun PortalBannerCard(
     val c = AuntieTheme.colors
     DenPanel(
         title = "Banner",
-        subtitle = "A message bar at the top of the portal. Edit the message to re-show it to kinfolk who dismissed an earlier one.",
+        subtitle = "A message bar at the top of the portal. Edit the message to re-show it to Kinfolk who dismissed an earlier one.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuntieSettingRow(
                 title = "Show banner",
-                description = "Display the message bar to all kinfolk.",
+                description = "Display the message bar to all Kinfolk.",
                 showDivider = false,
                 trailing = {
                     AuntieToggle(
@@ -367,7 +367,7 @@ private fun PortalBannerCard(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Dismissible", style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
                 Text(
-                    "Whether kinfolk can close the banner, and whether that sticks per device or per person.",
+                    "Whether Kinfolk can close the banner, and whether that sticks per device or per person.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -464,7 +464,7 @@ private fun PortalHomeCard(
     val sections = effectiveSections(home)
     DenPanel(
         title = "Home layout",
-        subtitle = "Reorder, show or hide, and limit the sections on the kinfolk Home screen.",
+        subtitle = "Reorder, show or hide, and limit the sections on the Kinfolk Home screen.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             sections.forEachIndexed { index, cfg ->
@@ -605,7 +605,7 @@ private fun PortalChatCard(
     val c = AuntieTheme.colors
     DenPanel(
         title = "Message Auntie chat",
-        subtitle = "Whether kinfolk can message you from the portal, plus availability and limits.",
+        subtitle = "Whether Kinfolk can message you from the portal, plus availability and limits.",
         trailing = { Icon(Lucide.MessageCircle, contentDescription = null, tint = c.textDim, modifier = Modifier.size(18.dp)) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -628,7 +628,7 @@ private fun PortalChatCard(
 
             AuntieSettingRow(
                 title = "Set messaging hours",
-                description = "Outside these hours, kinfolk see your away message.",
+                description = "Outside these hours, Kinfolk see your away message.",
                 showDivider = false,
                 trailing = {
                     AuntieToggle(

@@ -38,7 +38,7 @@ private val HOUSEHOLD_FIELDS: List<HField> = listOf(
     HField("groomerPhone", "Groomer phone") { it.groomerPhone },
     HField("trainerName", "Trainer name") { it.trainerName },
     HField("trainerPhone", "Trainer phone") { it.trainerPhone },
-    HField("petSitterBackup", "Backup pet sitter") { it.petSitterBackup },
+    HField("petSitterBackup", "Backup Auntie") { it.petSitterBackup },
     HField("dogWalkerBackup", "Backup dog walker") { it.dogWalkerBackup },
 )
 

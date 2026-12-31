@@ -80,7 +80,7 @@ export interface UngatedSend {
  * cover the same set of resolvers.
  */
 export const RECIPIENT_SENTENCES: Record<RecipientResolver, string> = {
-  kinfolkAcct: "The household's own portal account: the kinfolk the event is about.",
+  kinfolkAcct: "The household's own portal account: the Kinfolk the event is about.",
   specificUid: 'One named person, chosen by whatever fired it.',
   businessAdmins:
     'Every business admin on the roster, one copy each.',
@@ -455,7 +455,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       // #1884: this row picks the channels. The Booking rules switch decides whether the check runs.
       trigger:
-        'The hourly check finds a visit starting in 24 to 48 hours. It runs only while "Remind kinfolk 24 to 48 hours before a visit" is on in Booking rules.',
+        'The hourly check finds a visit starting in 24 to 48 hours. It runs only while "Remind Kinfolk 24 to 48 hours before a visit" is on in Booking rules.',
       source: 'src/scheduled/kincareReminderCron.ts',
       dataKeys: ['kinfolkId', 'bookingId', 'serviceName', 'startTimeMs', 'timeBlockId', 'serviceId'],
     },
@@ -582,7 +582,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
       // canonicalizes it onto this row. So an Auntie sending the visit report
       // fires kintale.published, and a reader who only looked for the literal
       // string in the source would never find this third trigger.
-      trigger: 'An Auntie sends the visit report from an app that still uses the old visit-report message.',
+      trigger: 'An Auntie sends a KinTale from an app that still uses the old report message.',
       source: 'src/admin/dispatchVisitNotification.ts',
       dataKeys: [
         'familyId',
@@ -862,7 +862,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'auth.failedLogin.attempts': [
     {
       trigger:
-        'Failed sign-ins on one account cross the warning threshold. This copy goes to that person only; business admins get "Repeated failed sign-ins on a kinfolk account".',
+        'Failed sign-ins on one account cross the warning threshold. This copy goes to that person only; business admins get "Repeated failed sign-ins on a Kinfolk account".',
       source: 'src/auth/loginSecurity.ts',
       dataKeys: ['email', 'attemptsInWindow'],
     },
@@ -870,7 +870,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'security.failedLogin.attempts.operator': [
     {
       trigger:
-        'Failed sign-ins on a kinfolk account cross the warning threshold (5 in 10 minutes). One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings).',
+        'Failed sign-ins on a Kinfolk account cross the warning threshold (5 in 10 minutes). One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings).',
       source: 'src/auth/loginSecurity.ts',
       dataKeys: ['kinfolkUid', 'kinfolkEmail', 'kinfolkName', 'attemptsInWindow', 'warnStartedAtMs'],
       dataNote:
@@ -891,7 +891,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'security.account.locked.operator': [
     {
       trigger:
-        'Failed sign-ins lock a kinfolk account. One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings).',
+        'Failed sign-ins lock a Kinfolk account. One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings).',
       source: 'src/auth/loginSecurity.ts',
       dataKeys: ['kinfolkUid', 'kinfolkEmail', 'kinfolkName', 'lockStartedAtMs'],
       dataNote:
@@ -903,7 +903,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'security.failedLogin.budgetExhausted.operator': [
     {
       trigger:
-        'The sign-in guard stops counting failed sign-ins for a real kinfolk account that has reached 15 for the day. One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings). Addresses that are not accounts never alert.',
+        'The sign-in guard stops counting failed sign-ins for a real Kinfolk account that has reached 15 for the day. One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings). Addresses that are not accounts never alert.',
       source: 'src/auth/loginSecurity.ts',
       dataKeys: ['kinfolkUid', 'kinfolkEmail', 'kinfolkName', 'reportLimit', 'budgetExhaustedAtMs'],
       dataNote:
@@ -915,7 +915,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'security.account.locked.spike.operator': [
     {
       trigger:
-        '3 or more distinct kinfolk accounts lock within 30 minutes. One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings).',
+        '3 or more distinct Kinfolk accounts lock within 30 minutes. One copy goes to each business admin on the roster (while the roster is empty, the operators named in the server settings).',
       source: 'src/auth/loginSecurity.ts',
       dataKeys: ['lockedAccounts', 'windowMinutes', 'spikeStartedAtMs'],
       dataNote:

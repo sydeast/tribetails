@@ -50,13 +50,13 @@ describe('uploadEmailImage', () => {
 
   it('refuses a URL outside the image delivery path rather than inserting something the server will strip', async () => {
     m.uploadToCloudinary.mockResolvedValue({ secureUrl: 'https://res.cloudinary.com/tribetails/raw/upload/x.png', publicId: 'p', resourceType: 'raw', format: '', bytes: 1 });
-    await expect(uploadEmailImage(png())).rejects.toThrow('Cloudinary did not store this file as an image.');
+    await expect(uploadEmailImage(png())).rejects.toThrow('This file was not stored as an image.');
     expect(m.writeMediaFileDoc).not.toHaveBeenCalled();
   });
 
   it('refuses a URL from a different cloud than the one that just signed the upload', async () => {
     m.uploadToCloudinary.mockResolvedValue({ secureUrl: 'https://res.cloudinary.com/someone-else/image/upload/v1/x.png', publicId: 'p', resourceType: 'image', format: 'png', bytes: 1 });
-    await expect(uploadEmailImage(png())).rejects.toThrow('Cloudinary did not store this file as an image.');
+    await expect(uploadEmailImage(png())).rejects.toThrow('This file was not stored as an image.');
     expect(m.writeMediaFileDoc).not.toHaveBeenCalled();
   });
 });

@@ -641,7 +641,7 @@ private fun ReportCover(
     val author = state.report.authorDisplayName.ifBlank { "Auntie" }
     val recipient = state.report.kinfolkName
         .ifBlank { state.kinfolk?.displayName.orEmpty() }
-        .ifBlank { "your kinfolk" }
+        .ifBlank { "your Kinfolk" }
     val hasTitle = state.report.title.isNotBlank()
     Box(
         modifier = Modifier
@@ -727,7 +727,7 @@ private fun NarrativeSection(
 ) {
     DenPanel(
         title = "KinTale Narrative",
-        subtitle = "This narrative is what your kinfolk reads first.",
+        subtitle = "This narrative is what your Kinfolk reads first.",
     ) {
         AuntieField(
             value = bodyCopy,
@@ -1275,7 +1275,7 @@ private fun CommentThreadSection(
             AuntieField(
                 value = state.commentDraft,
                 onValueChange = onDraftChange,
-                placeholder = "Write a note back to the kinfolk...",
+                placeholder = "Write a note back to the Kinfolk...",
                 singleLine = false,
                 minLines = 3,
                 isError = state.commentError != null,
@@ -1513,7 +1513,7 @@ internal fun kinfolkPreviewBody(report: KinCareReport): String =
 internal fun kinfolkPreviewHeadline(report: KinCareReport): String {
     if (report.title.isNotBlank()) return report.title
     val author = report.authorDisplayName.ifBlank { "Auntie" }
-    val recipient = report.kinfolkName.ifBlank { "your kinfolk" }
+    val recipient = report.kinfolkName.ifBlank { "your Kinfolk" }
     return "From $author for $recipient"
 }
 
@@ -1534,13 +1534,13 @@ private fun ShareSection(
     val c = AuntieTheme.colors
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     DenPanel(
-        title = "Share with kinfolk",
-        subtitle = "Preview how the kinfolk reads this update, or create a link to share it.",
+        title = "Share with Kinfolk",
+        subtitle = "Preview how the Kinfolk reads this update, or create a link to share it.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 GhostButton(
-                    label = if (state.viewAsKinfolk) "Hide kinfolk view" else "View as kinfolk",
+                    label = if (state.viewAsKinfolk) "Hide Kinfolk view" else "View as Kinfolk",
                     onClick = onToggleView,
                     modifier = Modifier.weight(1f),
                 )

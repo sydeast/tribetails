@@ -68,7 +68,7 @@ fun ReviewBoosterEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "When a kinfolk marks a KinTale as loved, the booster invites them to " +
+                        "When a Kinfolk marks a KinTale as loved, the booster invites them to " +
                             "leave a review on the sites you enable below.",
                         style = AuntieTheme.typography.bodySmall,
                         color = AuntieTheme.colors.textDim,

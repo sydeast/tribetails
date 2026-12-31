@@ -94,7 +94,7 @@ describe('assertCloudinaryUrlInFolder', () => {
   it('rejects a non-Cloudinary host (e.g. an attacker-controlled URL)', () => {
     expect(() =>
       assertCloudinaryUrlInFolder('https://evil.example/photo.jpg', cloudName, folder),
-    ).toThrow(/not a Cloudinary asset/);
+    ).toThrow(/not stored by the upload service/);
   });
 
   it('rejects http (non-https)', () => {
@@ -104,7 +104,7 @@ describe('assertCloudinaryUrlInFolder', () => {
         cloudName,
         folder,
       ),
-    ).toThrow(/not a Cloudinary asset/);
+    ).toThrow(/not stored by the upload service/);
   });
 
   it('rejects a URL belonging to a DIFFERENT Cloudinary account (cloud name mismatch)', () => {
@@ -114,7 +114,7 @@ describe('assertCloudinaryUrlInFolder', () => {
         cloudName,
         folder,
       ),
-    ).toThrow(/does not match this Cloudinary account/);
+    ).toThrow(/belongs to a different upload account/);
   });
 
   it('rejects a URL in a DIFFERENT folder within the same account (cross-kin write attempt)', () => {
@@ -158,7 +158,7 @@ describe('assertCloudinaryUrlInFolder', () => {
         cloudName,
         folder,
       ),
-    ).toThrow(/not a Cloudinary asset/);
+    ).toThrow(/not stored by the upload service/);
   });
 
   it('rejects a userinfo-smuggling URL (https://res.cloudinary.com@evil.example/...)', () => {
@@ -168,7 +168,7 @@ describe('assertCloudinaryUrlInFolder', () => {
         cloudName,
         folder,
       ),
-    ).toThrow(/not a Cloudinary asset/);
+    ).toThrow(/not stored by the upload service/);
   });
 });
 

@@ -39,7 +39,7 @@ class ActivityIdWordsTest {
         "Vet clinic archive refused: 'vc_12' not found" to "Vet clinic archive refused: the clinic was not found",
         "Edited session s_9fK2: serviceType, kinIds, kinNames" to "Edited a visit: service, kin",
         "Synced visit s_9fK2 to Google Calendar (updated)" to "Synced a visit to Google Calendar (updated)",
-        "AI tale titles applied from batch b_1 (3 applied, 1 skipped, 0 errored)" to "Applied AI KinTale titles (3 applied, 1 skipped, 0 errored)",
+        "AI tale titles applied from batch b_1 (3 applied, 1 skipped, 0 errored)" to "Applied KinTale titles (3 applied, 1 skipped, 0 errored)",
         "Invite inv_k2 was sent, but the Auntie notice was not: ADMIN_ORIGIN is not configured." to "An invite was sent, but the Auntie notice was not: ADMIN_ORIGIN is not configured.",
         "Payment notification for invoice inv_3Qp was not delivered after 5 retries" to "A payment notification was not delivered after 5 retries",
         // #2458: invoice and payment lines stored before #2453.

@@ -186,13 +186,13 @@ class ActivityDetailTest {
     fun detailNamesTheActorRoleInWords() {
         fun role(r: String) = activityDetailRows(entry(actorRole = r)).first { it.first == "Actor role" }.second
         assertEquals("Staff", role("AUNTIE"))
-        assertEquals("Primary kinfolk", role("PRIMARY"))
-        assertEquals("Secondary kinfolk", role("SECONDARY"))
+        assertEquals("Primary Kinfolk", role("PRIMARY"))
+        assertEquals("Secondary Kinfolk", role("SECONDARY"))
     }
 
     /**
      * #1820: the opened row reads the role from the roster, so the owner's tap
-     * lines that were stored as a household role no longer read "Primary kinfolk".
+     * lines that were stored as a household role no longer read "Primary Kinfolk".
      */
     @Test
     fun detailNamesTheOwnerAndAnAuntieFromTheRoster() {
@@ -203,7 +203,7 @@ class ActivityDetailTest {
         assertEquals("Operator", role("PRIMARY", "owner-uid"))
         assertEquals("Operator", role("AUNTIE", "owner-uid"))
         assertEquals("Auntie", role("PRIMARY", "auntie-uid"))
-        assertEquals("Primary kinfolk", role("PRIMARY", "kf-uid"))
+        assertEquals("Primary Kinfolk", role("PRIMARY", "kf-uid"))
         assertEquals("Operator", role("AUNTIE", "gone", mapOf("admin" to true, "staffRole" to null)))
     }
 

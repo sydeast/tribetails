@@ -24,7 +24,7 @@ describe('communicateWrite api', () => {
       const args = {
         criteria: { kind: 'all' as const },
         channels: ['email' as const],
-        subject: 'Hi kinfolk',
+        subject: 'Hi Kinfolk',
         body: 'The Den has news.',
         idempotencyKey: BROADCAST_KEY,
       };
@@ -71,8 +71,8 @@ describe('communicateWrite api', () => {
   });
 
   describe('describeAudience', () => {
-    it('describes "all" as every active kinfolk', () => {
-      expect(describeAudience({ kind: 'all' })).toBe('All active kinfolk');
+    it('describes "all" as every active Kinfolk', () => {
+      expect(describeAudience({ kind: 'all' })).toBe('All active Kinfolk');
     });
 
     it('describes a status criteria with its joined status list', () => {

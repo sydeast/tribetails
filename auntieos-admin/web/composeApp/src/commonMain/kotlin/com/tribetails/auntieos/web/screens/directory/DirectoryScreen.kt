@@ -246,7 +246,7 @@ internal fun DirectoryListScreen(
         val all = (uiState.allKinfolk as? FirestoreResult.Data)?.value.orEmpty()
         val withEmail = all.filter { it.email.isNotBlank() }
         if (withEmail.isEmpty()) {
-            bulkToast = "No kinfolk have an email on file" to ToastKind.Error
+            bulkToast = "No Kinfolk have an email on file" to ToastKind.Error
             return
         }
         bulkInviting = true
@@ -311,7 +311,7 @@ internal fun DirectoryListScreen(
         DenScreenHeading(
             kicker     = navKicker(Destination.Directory),
             title      = "Your",
-            accentTail = "kinfolk",
+            accentTail = "Kinfolk",
             trailing = {
                 if (activeTab == "Kinfolk") {
                     Row(
@@ -324,7 +324,7 @@ internal fun DirectoryListScreen(
                             onClick = { inviteAllKinfolk() },
                         )
                         PrimaryButton(
-                            label   = "Add kinfolk",
+                            label   = "Add Kinfolk",
                             onClick = onAddKinfolk,
                             leading = {
                                 androidx.compose.material3.Icon(

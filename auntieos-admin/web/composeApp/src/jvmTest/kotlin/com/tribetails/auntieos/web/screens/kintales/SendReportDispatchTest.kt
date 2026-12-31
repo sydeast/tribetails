@@ -62,7 +62,7 @@ class SendReportDispatchTest {
         // fail differently. The guard returns its own message synchronously.
         val r = FirestoreClient().sendReport(report(), session(kinfolkId = ""))
         assertTrue(r is WriteResult.Err)
-        assertTrue((r as WriteResult.Err).message.contains("kinfolk"))
+        assertTrue((r as WriteResult.Err).message.contains("Kinfolk"))
     }
 
     @Test

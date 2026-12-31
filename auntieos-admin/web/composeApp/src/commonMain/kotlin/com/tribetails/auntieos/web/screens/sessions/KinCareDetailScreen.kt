@@ -212,7 +212,7 @@ fun KinCareDetailScreen(
                 tag    = listOfNotNull(
                     "visible to",
                     session.kinfolkName.takeIf { it.isNotBlank() },
-                ).joinToString(" ").ifBlank { "visible to the kinfolk" },
+                ).joinToString(" ").ifBlank { "visible to the Kinfolk" },
                 tone   = AuntieStatusTone.Purple,
             )
             Spacer(Modifier.height(10.dp))
@@ -618,7 +618,7 @@ private fun CutoffHint(session: KinCareSession) {
     ) {
         Icon(Lucide.Clock, contentDescription = null, tint = c.textFaint, modifier = Modifier.size(14.dp))
         Text(
-            text  = "Editable until 3h before the visit. You can edit on the kinfolk's behalf.",
+            text  = "Editable until 3h before the visit. You can edit on the Kinfolk's behalf.",
             style = AuntieTheme.typography.bodySmall,
             color = c.textDim,
         )

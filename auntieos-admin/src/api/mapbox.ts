@@ -102,6 +102,6 @@ export async function mapboxRetrieve(mapboxId: string, sessionToken: string): Pr
   });
   const props = res.feature?.properties;
   const resolved = str(props?.full_address).trim() || str(props?.name).trim();
-  if (resolved === '') throw new Error('Mapbox returned no address for that suggestion.');
+  if (resolved === '') throw new Error('No address came back for that suggestion. Pick another or type the address.');
   return resolved;
 }

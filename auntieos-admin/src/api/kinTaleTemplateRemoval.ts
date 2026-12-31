@@ -73,7 +73,7 @@ export function archiveImpact(template: { isDefault: boolean }): string[] {
     'You can restore it from the archive, or delete it for good there.',
   ];
   if (template.isDefault) {
-    lines.push('It is the default template, so visits with no matching service type use the built-in Standard Visit until it is restored or another template is made the default.');
+    lines.push('It is the default template, so visits with no matching service type use the built-in Standard KinCare until it is restored or another template is made the default.');
   }
   return lines;
 }

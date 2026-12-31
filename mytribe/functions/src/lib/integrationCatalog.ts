@@ -88,9 +88,9 @@ export const INTEGRATION_CATALOG: readonly CatalogEntry[] = [
   {
     key: 'stripe',
     name: 'Stripe',
-    purpose: 'Card payments on kinfolk invoices, and the webhook that marks them paid.',
+    purpose: 'Card payments on Kinfolk invoices, and the webhook that marks them paid.',
     secrets: [
-      { name: 'STRIPE_SECRET_KEY', required: true, purpose: 'Creates the payment intent when a kinfolk pays an invoice.' },
+      { name: 'STRIPE_SECRET_KEY', required: true, purpose: 'Creates the payment intent when a Kinfolk pays an invoice.' },
       {
         name: 'STRIPE_WEBHOOK_SECRET',
         required: true,
@@ -115,7 +115,7 @@ export const INTEGRATION_CATALOG: readonly CatalogEntry[] = [
     secrets: [
       { name: 'TWILIO_ACCOUNT_SID', required: true, purpose: 'Identifies the Twilio account messages are sent from.' },
       { name: 'TWILIO_AUTH_TOKEN', required: true, purpose: 'Signs sends, and verifies the delivery-status callback.' },
-      { name: 'TWILIO_FROM_NUMBER', required: true, purpose: 'The number kinfolk see. A send with no from number fails.' },
+      { name: 'TWILIO_FROM_NUMBER', required: true, purpose: 'The number Kinfolk see. A send with no from number fails.' },
       // The Voice SDK set. Not required for SMS, so an unset one must not read
       // as an outage on that half of Twilio. `mintVoiceAccessToken.ts` is the
       // authority on which of these four the admin app's voice calling actually
@@ -176,7 +176,7 @@ export const INTEGRATION_CATALOG: readonly CatalogEntry[] = [
     purpose: 'Email to kinfolk: invites, invoices, password recovery, and broadcasts.',
     secrets: [
       { name: 'SMTP2GO_API_KEY', required: true, purpose: 'The restricted send key. Every email goes through it.' },
-      { name: 'EMAIL_FROM', required: true, purpose: 'The verified sender address kinfolk see and reply to.' },
+      { name: 'EMAIL_FROM', required: true, purpose: 'The verified sender address Kinfolk see and reply to.' },
     ],
     externalStep:
       'Open and click tracking needs a webhook pointing at smtp2goEventWebhook, added under ' +

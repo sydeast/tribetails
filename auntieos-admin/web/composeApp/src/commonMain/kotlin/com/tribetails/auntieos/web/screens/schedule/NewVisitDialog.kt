@@ -185,9 +185,9 @@ fun NewVisitDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         ReadStatusBanner(kinfolkRead, "Kinfolk")
                         when {
-                            kinfolkRead.snapshot.loading -> Text("Loading kinfolk...", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                            kinfolkRead.snapshot.loading -> Text("Loading Kinfolk...", style = AuntieTheme.typography.bodySmall, color = c.textDim)
                             kinfolkRead.snapshot.failed -> Unit // ReadStatusBanner above already says why
-                            kinfolk.isEmpty() -> Text("No kinfolk on file to schedule for.", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                            kinfolk.isEmpty() -> Text("No Kinfolk on file to schedule for.", style = AuntieTheme.typography.bodySmall, color = c.textDim)
                             else -> AuntieSelectField(
                                 label = "Kinfolk *",
                                 options = kinfolk,
@@ -282,7 +282,7 @@ fun NewVisitDialog(
                         val times = buildRescheduleTimes(date, time, durationMinutes, localZone)
                         val sendTiming = times?.let { timingOf(it, localZone, nowMs()) }
                         if (kf == null || times == null) {
-                            error = "Pick a kinfolk and enter a valid date (YYYY-MM-DD), time (HH:MM), and duration."
+                            error = "Pick a Kinfolk and enter a valid date (YYYY-MM-DD), time (HH:MM), and duration."
                         } else if (sendTiming == VisitWindowTiming.UNDERWAY) {
                             error = VISIT_UNDERWAY_MESSAGE
                         } else {

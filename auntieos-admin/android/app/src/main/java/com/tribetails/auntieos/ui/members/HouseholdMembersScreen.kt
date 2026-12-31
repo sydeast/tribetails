@@ -331,7 +331,7 @@ fun HouseholdMembersBody(
             DenPanel(
                 // Operator ruling 2026-09-27 (Q4): "Secondary kinfolk", the
                 // ruling's own term, in place of the mock's "Secondary contacts".
-                title = "Secondary kinfolk",
+                title = "Secondary Kinfolk",
                 meta = secondaryMeta(state),
                 // 2026-09-11 ruling: a tooltip at most, one sentence. DenPanel
                 // already renders this behind the info button, never as copy
@@ -344,11 +344,11 @@ fun HouseholdMembersBody(
                         // The failure is named once, in the panel above. This one
                         // only says it is unknown.
                         state.membersError != null -> EmptyHint(
-                            "Secondary kinfolk unavailable while the member list is failing.",
+                            "Secondary Kinfolk unavailable while the member list is failing.",
                             error = true,
                         )
                         state.membersLoading && !state.membersLoaded ->
-                            LoadingHint("Loading secondary kinfolk…")
+                            LoadingHint("Loading secondary Kinfolk…")
                         else -> secondaries.forEach { member ->
                             MemberBlock(
                                 member = member,
@@ -366,7 +366,7 @@ fun HouseholdMembersBody(
                             EmptyHint(state.peopleError!!, error = true)
                             GhostButton(label = "Retry", onClick = { viewModel.loadPeople() })
                         }
-                        state.peopleLoading && !state.peopleLoaded -> LoadingHint("Loading secondary kinfolk…")
+                        state.peopleLoading && !state.peopleLoaded -> LoadingHint("Loading secondary Kinfolk…")
                         else -> noAccess.forEach { person ->
                             SecondaryPersonRow(
                                 person = person,
@@ -376,10 +376,10 @@ fun HouseholdMembersBody(
                         }
                     }
                     if (state.membersLoaded && state.peopleLoaded && secondaries.isEmpty() && noAccess.isEmpty()) {
-                        EmptyHint("No secondary kinfolk on this household yet.")
+                        EmptyHint("No secondary Kinfolk on this household yet.")
                     }
                     GhostButton(
-                        label = "Add secondary kinfolk",
+                        label = "Add secondary Kinfolk",
                         onClick = { viewModel.startPersonEdit(null) },
                     )
                 }
@@ -495,7 +495,7 @@ fun HouseholdMembersBody(
         val busy = state.removingPersonId == target.personId
         AuntieDialog(
             visible = true,
-            title = "Remove this secondary kinfolk?",
+            title = "Remove this secondary Kinfolk?",
             onDismiss = { if (!busy) removePersonTarget = null },
             maxWidth = 520.dp,
             footer = {
@@ -1091,7 +1091,7 @@ private fun SecondaryPersonDialog(
     }
     AuntieDialog(
         visible = true,
-        title = if (draft.personId == null) "Add secondary kinfolk" else "Edit secondary kinfolk",
+        title = if (draft.personId == null) "Add secondary Kinfolk" else "Edit secondary Kinfolk",
         onDismiss = { if (!saving) onCancel() },
         maxWidth = 520.dp,
         hint = "No invite is sent. Only their primary can give them portal access.",

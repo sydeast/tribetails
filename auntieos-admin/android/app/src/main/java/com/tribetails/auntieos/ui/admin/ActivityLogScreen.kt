@@ -864,7 +864,7 @@ private fun EmptyState() {
         AuntieIconTile(icon = Lucide.History, tone = AuntieStatusTone.Muted, size = 48.dp)
         Text("The audit trail is quiet", style = AuntieTheme.typography.headlineSmall, color = c.textPrimary)
         Text(
-            text  = "Events will appear here once audit hooks start writing: logins, kinfolk edits, settings changes, reconcile runs. An empty collection means nothing has been sealed yet, not that anything is broken.",
+            text  = "Events will appear here once audit hooks start writing: logins, Kinfolk edits, settings changes, reconcile runs. An empty collection means nothing has been sealed yet, not that anything is broken.",
             style = AuntieTheme.typography.bodyMedium,
             color = c.textDim,
         )

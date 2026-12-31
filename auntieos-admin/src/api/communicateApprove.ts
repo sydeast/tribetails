@@ -82,7 +82,7 @@ export async function approveGeneratedDraft(args: ApproveDraftArgs): Promise<App
     });
   } catch (err) {
     throw new ApproveDraftError(
-      `Approve failed, the draft was not promoted: ${err instanceof Error ? err.message : 'Firestore rejected the write'}`,
+      `Approve failed, the draft was not promoted: ${err instanceof Error ? err.message : 'the save was refused'}`,
     );
   }
 

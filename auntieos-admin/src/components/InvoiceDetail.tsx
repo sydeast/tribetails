@@ -82,6 +82,7 @@ import { HeldButton } from './HeldButton';
 import { Banner } from './Banner';
 import {
   invoiceTermsDefs,
+  householdTermsWords,
   invoiceTermsWords,
   parseInvoiceTermsCode,
   type InvoiceTermsCode,
@@ -2385,7 +2386,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             {!editing.moneyEditable && (
               <Banner tone="warning" title="Money is locked">
                 A payment has already been recorded against this invoice, so its line items and
-                discounts cannot change. The number, dates, terms, household, client, address and
+                discounts cannot change. The number, dates, terms, household, Kinfolk, address and
                 discount note can still be corrected.
               </Banner>
             )}
@@ -2450,7 +2451,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                 >
                   {parseInvoiceTermsCode(invoice.termsCode) === null && (
                     <option value={KEPT_TERMS}>
-                      {(invoice.terms ?? '').trim() === '' ? 'Not set' : `As stored: ${(invoice.terms ?? '').trim()}`}
+                      {(invoice.terms ?? '').trim() === '' ? 'Not set' : `As stored: ${householdTermsWords((invoice.terms ?? '').trim())}`}
                     </option>
                   )}
                   {invoiceTermsDefs().map((def) => (

@@ -54,6 +54,7 @@ import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.Payment
 import com.tribetails.auntieos.domain.InvoiceAction
 import com.tribetails.auntieos.domain.draftPanelLine
+import com.tribetails.auntieos.domain.householdTermsWords
 import com.tribetails.auntieos.domain.invoiceDocTitle
 import com.tribetails.auntieos.domain.InvoiceEditScope
 import com.tribetails.auntieos.domain.invoiceEditScopeOf
@@ -964,7 +965,7 @@ private fun invoiceDetailBody(
                         heldAtMs = invoice.reminderHeldAtMs,
                     ),
                 )
-                if (invoice.terms.isNotBlank()) DetailRow("Terms", invoice.terms)
+                if (invoice.terms.isNotBlank()) DetailRow("Terms", householdTermsWords(invoice.terms))
                 invoiceBillingFacts(invoice.kinfolkName, invoice.client, invoice.address, invoice.discount)
                     .forEach { (label, value) -> DetailRow(label, value) }
             }
@@ -2350,7 +2351,7 @@ private fun LinkSessionsDialog(
         }
         if (available.isEmpty()) {
             Text(
-                text  = "No sessions found for this kinfolk.",
+                text  = "No sessions found for this Kinfolk.",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )

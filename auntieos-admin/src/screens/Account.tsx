@@ -349,7 +349,7 @@ export function Account({ onOpenNotifications }: AccountProps) {
 
               <div className="account__cols">
                 <div className="account__col">
-                  <DenPanel title="Profile" subtitle="What kinfolk see on your KinTales and replies.">
+                  <DenPanel title="Profile" subtitle="What Kinfolk see on your KinTales and replies.">
                     <div className="account__fields">
                       <div className="account__frow">
                         <TextField

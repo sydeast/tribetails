@@ -63,7 +63,7 @@ describe('settings tags (real callable)', () => {
     // Precondition, from the UI: the household really carries the tag, so its
     // absence at the end is the callable's doing and not a seed that never had it.
     cy.visit('/directory');
-    cy.get('[aria-label="Filter kinfolk by tag"]', { timeout: BUDGET_MS.RENDER })
+    cy.get('[aria-label="Filter Kinfolk by tag"]', { timeout: BUDGET_MS.RENDER })
       .find('option')
       .should('contain.text', TAG_NAME);
 
@@ -100,7 +100,7 @@ describe('settings tags (real callable)', () => {
     cy.visit('/directory');
     cy.contains('.directory__card', 'Wanda Thorne', { timeout: BUDGET_MS.RENDER }).should('exist');
     cy.get('body').then(($body) => {
-      const offered = $body.find('[aria-label="Filter kinfolk by tag"] option').text();
+      const offered = $body.find('[aria-label="Filter Kinfolk by tag"] option').text();
       expect(offered, 'tags the Directory filter offers').not.to.contain(TAG_NAME);
     });
   });

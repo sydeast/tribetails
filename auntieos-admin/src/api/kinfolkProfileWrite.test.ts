@@ -232,7 +232,7 @@ describe('changedKinfolkEditFields', () => {
   });
 
   it('fails loud on a blank id rather than writing to a bad path', async () => {
-    await expect(updateKinfolkProfile('  ', patch())).rejects.toThrow(/requires a kinfolk id/);
+    await expect(updateKinfolkProfile('  ', patch())).rejects.toThrow(/requires a Kinfolk id/);
     expect(updateDoc).not.toHaveBeenCalled();
   });
 
@@ -272,7 +272,7 @@ describe('archiveKinfolk (#2161)', () => {
   });
 
   it('fails loud on a blank id', async () => {
-    await expect(archiveKinfolk('', 'why')).rejects.toThrow(/requires a kinfolk id/);
+    await expect(archiveKinfolk('', 'why')).rejects.toThrow(/requires a Kinfolk id/);
     expect(call).not.toHaveBeenCalled();
   });
 });
@@ -292,7 +292,7 @@ describe('unarchiveKinfolk (#2161)', () => {
   });
 
   it('fails loud on a blank id', async () => {
-    await expect(unarchiveKinfolk('   ')).rejects.toThrow(/requires a kinfolk id/);
+    await expect(unarchiveKinfolk('   ')).rejects.toThrow(/requires a Kinfolk id/);
     expect(call).not.toHaveBeenCalled();
   });
 });

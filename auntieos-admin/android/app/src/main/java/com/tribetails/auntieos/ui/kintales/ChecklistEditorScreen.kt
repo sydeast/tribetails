@@ -135,7 +135,7 @@ fun ChecklistEditorScreen(
                     }
 
                     ChecklistGroup(
-                        heading = "Per Pet Items",
+                        heading = "Per Kin Items",
                         count = perPet.size,
                         helperText = "These items will appear once for each Kin in the service",
                         icon = Lucide.User,
@@ -157,7 +157,7 @@ fun ChecklistEditorScreen(
                     ChecklistGroup(
                         heading = "Per Visit Items",
                         count = perVisit.size,
-                        helperText = "These items will appear once per visit, regardless of how many pets are in the service",
+                        helperText = "These items will appear once per visit, regardless of how many Kin are in the service",
                         icon = Lucide.ListPlus,
                         items = perVisit,
                         bankAvailable = bankItemsNotInChecklist(bank, state.template.checklistItems)
@@ -459,7 +459,7 @@ private fun ChecklistLimitNote() {
 }
 
 private fun scopeLabel(scope: String): String = when (scope) {
-    ChecklistScope.PER_PET.name -> "Once per pet"
+    ChecklistScope.PER_PET.name -> "Once per Kin"
     ChecklistScope.PER_VISIT.name -> "Once per visit"
     else -> scope
 }

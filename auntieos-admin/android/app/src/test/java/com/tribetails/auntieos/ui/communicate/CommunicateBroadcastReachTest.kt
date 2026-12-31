@@ -65,7 +65,7 @@ class CommunicateBroadcastReachTest {
         val s = vm.uiState.value
         assertTrue(s.bcConfirmOpen)
         assertEquals(BroadcastReachState.Ready(preview), s.bcReach)
-        assertTrue(reachLine(preview).startsWith("12 kinfolk match this audience"))
+        assertTrue(reachLine(preview).startsWith("12 Kinfolk match this audience"))
         assertTrue(reachLine(preview).contains("2 have no first name on file and will read \"Kinfolk\""))
         coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) }
     }
@@ -150,7 +150,7 @@ class CommunicateBroadcastReachTest {
 
     @Test fun `#2066 a broadcast that went out reloads Recent, so its row shows without Reload`() = runTest(testDispatcher) {
         val row = com.tribetails.auntieos.domain.RecentSend(
-            id = "broadcast_b1", kind = "broadcast", channel = "broadcast", recipientRedacted = "All active kinfolk",
+            id = "broadcast_b1", kind = "broadcast", channel = "broadcast", recipientRedacted = "All active Kinfolk",
             subject = "Hi", sentAtMs = 1L, counts = SendCounts(), lastEvent = null,
         )
         coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.success(preview)
@@ -199,14 +199,14 @@ class CommunicateBroadcastReachTest {
         val sends = decodeRecentSends(
             mapOf(
                 "sends" to listOf(
-                    mapOf("id" to "broadcast_b1", "kind" to "broadcast", "channel" to "broadcast", "recipientRedacted" to "All active kinfolk",
+                    mapOf("id" to "broadcast_b1", "kind" to "broadcast", "channel" to "broadcast", "recipientRedacted" to "All active Kinfolk",
                         "subject" to "Holiday hours", "sentAtMs" to 300L, "recipientCount" to 12, "channels" to listOf("email", "sms")),
                     mapOf("id" to "reply_kf1", "kind" to "reply", "channel" to "message", "recipientRedacted" to "Dre East",
                         "sentAtMs" to 200L, "preview" to "See you Tuesday"),
                 ),
             ),
         )
-        assertEquals("12 kinfolk · Email, Text", broadcastSummaryLine(sends[0]))
+        assertEquals("12 Kinfolk · Email, Text", broadcastSummaryLine(sends[0]))
         assertEquals("Broadcast", channelLabel(sends[0].channel))
         assertEquals("Inbox reply", channelLabel(sends[1].channel))
         assertEquals("See you Tuesday", sends[1].preview)

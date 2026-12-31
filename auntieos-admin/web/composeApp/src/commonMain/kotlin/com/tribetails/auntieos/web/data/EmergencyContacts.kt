@@ -34,7 +34,7 @@ const val EMERGENCY_CONTACT_RELATIONSHIP_TOO_LONG = "A relationship can be at mo
 const val EMERGENCY_CONTACTS_TOO_MANY = "A household can have only one Emergency Contact."
 /** Above the contacts when a household still has two on file (2026-09-27 Q2). */
 const val EMERGENCY_CONTACTS_OVER_LIMIT = "This household has two Emergency Contacts on file. A household has only one now, so remove one of them."
-const val EMERGENCY_CONTACT_WHO_GETS_CALLED = "Called only when no kinfolk can be reached."
+const val EMERGENCY_CONTACT_WHO_GETS_CALLED = "Called only when no Kinfolk can be reached."
 /** The flag a household with none shows (Directory card, profile, edit form). A flag, never a block on other edits. */
 const val NO_EMERGENCY_CONTACT = "No Emergency Contact"
 

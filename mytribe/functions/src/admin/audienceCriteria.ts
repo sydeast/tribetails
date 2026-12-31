@@ -104,7 +104,7 @@ export function resolveRecipientsFromKinfolk(all: KinfolkLike[], criteria: Crite
 export function describeCriteria(criteria: Criteria): string {
   switch (criteria.kind) {
     case 'all':
-      return 'All active kinfolk';
+      return 'All active Kinfolk';
     case 'status':
       return `Status: ${(criteria.statuses ?? []).join(', ')}`;
     case 'tags':

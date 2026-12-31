@@ -142,8 +142,8 @@ describe('activityDetailRows', () => {
     const role = (actorRole: string) =>
       activityDetailRows(entry({ actorRole })).find((r) => r.label === 'Actor role')?.value;
     expect(role('AUNTIE')).toBe('Staff');
-    expect(role('PRIMARY')).toBe('Primary kinfolk');
-    expect(role('SECONDARY')).toBe('Secondary kinfolk');
+    expect(role('PRIMARY')).toBe('Primary Kinfolk');
+    expect(role('SECONDARY')).toBe('Secondary Kinfolk');
     expect(role('SYSTEM')).toBe('System');
     expect(actorRoleLabel('auntie')).toBe('Staff');
     // A role this list does not know yet still reads as a word.
@@ -523,7 +523,7 @@ describe('EMERGENCY_CONTACT_SAVE_REFUSED (#1049)', () => {
 });
 
 /**
- * #1820. One signed-in owner read "Primary kinfolk" on the lines her own taps
+ * #1820. One signed-in owner read "Primary Kinfolk" on the lines her own taps
  * wrote, "Staff" on the lines the server wrote, and "Operator" in the header.
  */
 describe('actorRoleFor (#1820)', () => {
@@ -554,12 +554,12 @@ describe('actorRoleFor (#1820)', () => {
   });
 
   it('never reads a stamp off a household line', () => {
-    expect(role({ actorRole: 'PRIMARY', actorId: 'kf-uid', payload: { admin: true } })).toBe('Primary kinfolk');
+    expect(role({ actorRole: 'PRIMARY', actorId: 'kf-uid', payload: { admin: true } })).toBe('Primary Kinfolk');
   });
 
   it('keeps a Kinfolk as a Kinfolk', () => {
-    expect(role({ actorRole: 'PRIMARY', actorId: 'kf-uid' })).toBe('Primary kinfolk');
-    expect(role({ actorRole: 'SECONDARY', actorId: 'sk-uid' })).toBe('Secondary kinfolk');
+    expect(role({ actorRole: 'PRIMARY', actorId: 'kf-uid' })).toBe('Primary Kinfolk');
+    expect(role({ actorRole: 'SECONDARY', actorId: 'sk-uid' })).toBe('Secondary Kinfolk');
   });
 
   it('never relabels a System line, even when its actor is on the roster', () => {
@@ -569,7 +569,7 @@ describe('actorRoleFor (#1820)', () => {
   it('guesses nothing when the roster has not answered or does not hold the actor', () => {
     expect(role({ actorRole: 'AUNTIE' }, new Map())).toBe('Staff');
     expect(role({ actorRole: 'AUNTIE', actorId: 'gone' })).toBe('Staff');
-    expect(role({ actorRole: 'PRIMARY' }, new Map())).toBe('Primary kinfolk');
+    expect(role({ actorRole: 'PRIMARY' }, new Map())).toBe('Primary Kinfolk');
     expect(role({ actorRole: '' }, new Map())).toBe('');
   });
 

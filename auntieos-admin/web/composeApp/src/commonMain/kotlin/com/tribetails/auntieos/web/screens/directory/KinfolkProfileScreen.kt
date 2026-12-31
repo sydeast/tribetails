@@ -532,7 +532,7 @@ fun KinfolkProfileScreen(
             // People in the household with no portal account yet. Added here
             // with no invite; only the household's primary can invite one.
             Spacer(Modifier.height(18.dp))
-            Panel(title = "Secondary kinfolk", icon = Lucide.Users, tone = AuntieStatusTone.Teal) {
+            Panel(title = "Secondary Kinfolk", icon = Lucide.Users, tone = AuntieStatusTone.Teal) {
                 SecondaryKinfolkSection(client = client, kinfolkId = kinfolkId, householdName = kinfolk.displayName)
             }
             // ---- Vet Clinic (household-level) ----
@@ -663,7 +663,7 @@ fun KinfolkProfileScreen(
                 FeedState(reportsState) { all ->
                     val tales = recentTalesFor(all, kinfolkId)
                     if (tales.isEmpty()) {
-                        EmptyKin("No KinTales sent to this kinfolk yet.")
+                        EmptyKin("No KinTales sent to this Kinfolk yet.")
                     } else {
                         tales.forEachIndexed { i, r ->
                             AuntieKeyValueRow(
@@ -743,7 +743,7 @@ fun KinfolkProfileScreen(
                 FeedState(invoicesState) { all ->
                     val invs = invoicesForKinfolk(all, kinfolkId)
                     if (invs.isEmpty()) {
-                        EmptyKin("No invoices for this kinfolk yet.")
+                        EmptyKin("No invoices for this Kinfolk yet.")
                     } else {
                         invs.forEachIndexed { i, inv ->
                             AuntieKeyValueRow(
@@ -806,7 +806,7 @@ private fun heroWhere(k: Kinfolk): String {
     // else stored says it needs fixing, blank says nothing.
     val since = when {
         k.joinDate.isBlank() -> null
-        else -> profileJoinDateLabel(k.joinDate, localToday())?.let { "kinfolk since $it" } ?: JOIN_DATE_NEEDS_FIXING
+        else -> profileJoinDateLabel(k.joinDate, localToday())?.let { "Kinfolk since $it" } ?: JOIN_DATE_NEEDS_FIXING
     }
     return listOfNotNull(household, k.serviceAddress.takeIf { it.isNotBlank() }, since)
         .joinToString(" · ")
@@ -1045,7 +1045,7 @@ private fun DossierBody(dossier: FirestoreResult<Dossier?>) {
             val d = dossier.value
             if (d == null || d.needsMoreSamples) {
                 NeedsMoreSamplesBanner(
-                    "Not enough comms history yet to summarize this kinfolk. Send/receive a few more messages.",
+                    "Not enough comms history yet to summarize this Kinfolk. Send/receive a few more messages.",
                 )
             } else if (d.rawSummary.isBlank()) {
                 Text(

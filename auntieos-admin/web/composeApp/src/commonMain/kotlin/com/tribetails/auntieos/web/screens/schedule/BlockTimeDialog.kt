@@ -75,7 +75,7 @@ fun BlockTimeDialog(
     AuntieDialog(
         visible = true,
         title = if (editing != null) "Edit blocked time" else "Block time",
-        hint = "Mark a window unavailable so kinfolk can't book it.",
+        hint = "Mark a window unavailable so Kinfolk can't book it.",
         onDismiss = onDismiss,
         maxWidth = 420.dp,
         footer = {

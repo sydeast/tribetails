@@ -119,7 +119,7 @@ export function emergencyContactPhoneProblem(phones: readonly string[] | undefin
  * exist with neither keep saving, the same way a missing Emergency Contact
  * never blocks an edit.
  */
-export const PRIMARY_CONTACT_REQUIRED_MESSAGE = 'The primary kinfolk needs a phone number or an email.';
+export const PRIMARY_CONTACT_REQUIRED_MESSAGE = 'The primary Kinfolk needs a phone number or an email.';
 
 /** The keys that count as a way to reach the primary. */
 export const PRIMARY_CONTACT_KEYS: readonly string[] = ['phoneNumber', 'secondaryPhone', 'email'];

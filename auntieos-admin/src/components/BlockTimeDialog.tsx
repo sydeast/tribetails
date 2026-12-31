@@ -149,7 +149,7 @@ export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked,
         </>
       }
     >
-      <p className="block-time__hint">Mark a window unavailable so kinfolk can&rsquo;t book it.</p>
+      <p className="block-time__hint">Mark a window unavailable so Kinfolk can&rsquo;t book it.</p>
 
       <fieldset className="block-time__fields" disabled={saving}>
         <legend className="block-time__legend">Blocked window</legend>

@@ -142,6 +142,10 @@ def test_a_note_filed_on_the_kin_is_kept_when_it_does_not_name_the_kin():
     ("Rex wants you to pet him.", "Rex wants you to pet him."),
     ("Rex uses the pet door.", "Rex uses the pet door."),
     ("The house sitter walks Rex.", "The house sitter walks Rex."),
+    ("The client asked for a walk.", "The Kinfolk asked for a walk."),
+    ("Their client last wrote on Monday.", "Their Kinfolk last wrote on Monday."),
+    ("Clients call in.", "Kinfolk call in."),
+    ("This is a client-side bug.", "This is a client-side bug."),
 ])
 def test_brand_words(before, after):
     assert rp.brand_words(before) == after

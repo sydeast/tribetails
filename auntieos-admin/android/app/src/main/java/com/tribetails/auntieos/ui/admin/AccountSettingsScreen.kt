@@ -371,7 +371,7 @@ internal fun ProfilePanel(
     onProfileField: ((UserProfile) -> UserProfile) -> Unit,
 ) {
     val dims = AuntieTheme.dims
-    DenPanel(title = "Profile", subtitle = "What kinfolk see on your KinTales and replies.") {
+    DenPanel(title = "Profile", subtitle = "What Kinfolk see on your KinTales and replies.") {
         Row(horizontalArrangement = Arrangement.spacedBy(dims.space4), modifier = Modifier.fillMaxWidth()) {
             BottomBorderField(
                 value = profile.firstName,

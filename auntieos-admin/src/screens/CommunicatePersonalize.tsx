@@ -529,11 +529,11 @@ export function CommunicatePersonalize({
   return (
     <AsyncRegion
       state={kinfolkState}
-      what="kinfolk"
+      what="Kinfolk"
       isEmpty={(rows) => rows.length === 0}
       empty={
         <Banner tone="warning">
-          No kinfolk on file yet. Add one in Directory before personalizing a message.
+          No Kinfolk on file yet. Add one in Directory before personalizing a message.
         </Banner>
       }
     >
@@ -633,7 +633,7 @@ export function CommunicatePersonalize({
                     {pickerOpen && (
                       <div className="personalize__picker">
                         <label className="personalize__field" htmlFor={searchId}>
-                          <span className="personalize__field-label">Search kinfolk by name or email</span>
+                          <span className="personalize__field-label">Search Kinfolk by name or email</span>
                           <input
                             id={searchId}
                             type="search"
@@ -646,7 +646,7 @@ export function CommunicatePersonalize({
                         </label>
 
                         {matches.length === 0 ? (
-                          <EmptyHint>No kinfolk match that search.</EmptyHint>
+                          <EmptyHint>No Kinfolk match that search.</EmptyHint>
                         ) : (
                           <ul className="personalize__picker-list">
                             {matches.map((row) => (

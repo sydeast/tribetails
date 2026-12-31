@@ -33,7 +33,7 @@ class MessageTypeTest {
 
     @Test
     fun `#1592 the draft line names who and what, never the model or the draft id`() {
-        assertEquals("for Dana Reyes · Visit report", draftCalloutLine("Dana Reyes", "visit_report"))
+        assertEquals("for Dana Reyes · KinTale", draftCalloutLine("Dana Reyes", "visit_report"))
         assertEquals("Text", draftCalloutLine(null, "sms"))
         assertEquals("Social", draftCalloutLine("  ", "social_post"))
         assertEquals("for Dana Reyes", draftCalloutLine("Dana Reyes", ""))

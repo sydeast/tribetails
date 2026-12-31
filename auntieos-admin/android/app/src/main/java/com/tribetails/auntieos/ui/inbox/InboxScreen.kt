@@ -152,7 +152,7 @@ fun InboxScreen(
                         kicker   = railKicker(RailScreen.INBOX),
                         title    = "Inbox",
                         // Operator-facing UI chrome (no kinfolk-facing copy).
-                        subtitle = "Voicemails, calls, SMS, and emails, everywhere kinfolk reach out.",
+                        subtitle = "Voicemails, calls, SMS, and emails, everywhere Kinfolk reach out.",
                     )
                 }
 
@@ -202,7 +202,7 @@ fun InboxScreen(
                     // for a thread.
                     DenPanel(
                         title = "Channels",
-                        subtitle = "Voicemails, calls, texts and email, everywhere kinfolk reach out. Open a row to answer it.",
+                        subtitle = "Voicemails, calls, texts and email, everywhere Kinfolk reach out. Open a row to answer it.",
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             AuntieSearchField(
@@ -543,13 +543,13 @@ private fun InboxNoMatch(query: String, filterLabel: String?, onClear: () -> Uni
 private fun EmptyState(filter: Channel) {
     val (title, body) = when (filter) {
         Channel.All       -> "Inbox is quiet right now" to
-            "Twilio's public-facing inbound flow comes online once the rest of AuntieOS is wired up. Until then, the only thing landing here is the occasional spam voicemail."
+            "Nothing has come in yet. Calls, voicemails, texts and emails from Kinfolk show up here once the phone line is connected."
         Channel.Voicemail -> "No voicemails" to
-            "Once the public Twilio flow goes live, missed-call voicemails (and the spam) will show up here for triage."
+            "Missed-call voicemails show up here once the phone line is connected."
         Channel.Call      -> "No call activity" to
             "Call records, incoming, outgoing, missed, will show up here once the call pipeline is wired through."
         Channel.Sms       -> "No SMS yet" to
-            "Text threads with kinfolk land here. SMS/MMS/RCS comes online with the public Twilio flow."
+            "Text threads with Kinfolk land here once the phone line is connected."
         Channel.Email     -> "No emails yet" to
             "Email threads land here once the email ingestion pipeline is wired up."
     }
@@ -758,7 +758,7 @@ private fun MessagesSection(
     val shown = conversations.filter { it.matchesInboxSearch(search) }
     DenPanel(
         title = "Messages",
-        subtitle = "Two-way threads with kinfolk. Open a thread to read and reply.",
+        subtitle = "Two-way threads with Kinfolk. Open a thread to read and reply.",
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
@@ -795,7 +795,7 @@ private fun MessagesSection(
                     Text("Loading messages…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
                 conversations.isEmpty() ->
                     Text(
-                        "No messages yet. When a kinfolk messages you from MyTribe, the thread shows up here.",
+                        "No messages yet. When a Kinfolk messages you from MyTribe, the thread shows up here.",
                         style = AuntieTheme.typography.bodyMedium,
                         color = c.textDim,
                     )
@@ -893,7 +893,7 @@ private fun MessagesSection(
                                 value = reply,
                                 onValueChange = { reply = it },
                                 label = "Reply",
-                                placeholder = "Write a reply to this kinfolk.",
+                                placeholder = "Write a reply to this Kinfolk.",
                                 singleLine = false,
                                 minLines = 2,
                                 modifier = Modifier.fillMaxWidth(),

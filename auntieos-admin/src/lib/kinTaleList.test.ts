@@ -74,7 +74,7 @@ describe('reading a generated_drafts doc, which has two writers', () => {
     const d = draft();
     expect(draftHousehold(d)).toBe('The Whitfields');
     expect(draftBody(d)).toBe('Biscuit napped in the sun for an hour.');
-    expect(draftTypeLabel(d)).toBe('visit report');
+    expect(draftTypeLabel(d)).toBe('KinTale');
     expect(draftCreatedAt(d)).toBe('2026-07-16T12:00:00.000Z');
   });
 
@@ -83,7 +83,7 @@ describe('reading a generated_drafts doc, which has two writers', () => {
     expect(draftHousehold(d)).toBe('The Okafors');
     expect(draftBody(d)).toBe('Mabel ate every crumb.');
     expect(draftTitle(d)).toBe('A clean bowl');
-    expect(draftTypeLabel(d)).toBe('visit report');
+    expect(draftTypeLabel(d)).toBe('KinTale');
     expect(draftKinfolkId(d)).toBe('kf2');
     expect(draftCreatedAt(d)).toBe('2026-07-16T12:00:00.000Z');
   });
@@ -130,7 +130,7 @@ describe('a draft as a list row', () => {
     expect(row.kinfolkName).toBe('The Whitfields');
     expect(row.bodyCopy).toBe('Biscuit napped in the sun for an hour.');
     expect(row.createdAt).toBe('2026-07-16T12:00:00.000Z');
-    expect(row.draftType).toBe('visit report');
+    expect(row.draftType).toBe('KinTale');
   });
 
   it('namespaces the id, so a draft and a report sharing a document id are two rows', () => {

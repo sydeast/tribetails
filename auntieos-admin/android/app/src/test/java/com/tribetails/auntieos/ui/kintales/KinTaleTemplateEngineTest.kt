@@ -152,7 +152,7 @@ class KinTaleTemplateEngineTest {
     @Test
     fun conditionSummary_attributeExists_readable() {
         assertEquals(
-            "Only show when the pet has Medication / health notes",
+            "Only show when the Kin has Medication / health notes",
             conditionSummary(FieldCondition(source = "KIN_ATTRIBUTE", op = "EXISTS", attributeKey = "medicationHealthNotes")),
         )
     }
@@ -440,7 +440,7 @@ class KinTaleTemplateEngineTest {
             conditionSourceOptions.map { it.source.name },
         )
         assertEquals(
-            listOf("Pet species", "Pet attribute", "Service type", "Household attribute", "Household tag"),
+            listOf("Kin species", "Kin attribute", "Service type", "Household attribute", "Household tag"),
             conditionSourceOptions.map { it.label },
         )
     }

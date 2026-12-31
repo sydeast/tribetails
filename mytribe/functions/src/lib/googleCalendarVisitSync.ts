@@ -153,13 +153,13 @@ export interface CalendarEventBody {
  * the world to share by accident.
  */
 export function buildEventBody(session: SessionLike, endTime: string): CalendarEventBody {
-  const service = session.serviceType.trim() === '' ? 'Visit' : session.serviceType.trim();
+  const service = session.serviceType.trim() === '' ? 'KinCare' : session.serviceType.trim();
   const summary =
     session.kinfolkId.trim() === '' ? service : `${service} for ${session.kinfolkId.trim()}`;
   const noteLine = session.notes.trim() === '' ? '' : `${session.notes.trim()}\n\n`;
   return {
     summary,
-    description: `${noteLine}Booked in AuntieOS. Visit ${session.id}.`,
+    description: `${noteLine}Booked in AuntieOS. KinCare session ${session.id}.`,
     start: { dateTime: session.startTime },
     end: { dateTime: endTime },
     extendedProperties: { private: { tribetailsSessionId: session.id } },

@@ -180,7 +180,7 @@ fun InboxScreen(
             kicker     = navKicker(Destination.Inbox),
             title      = "Inbox",
             // Operator-facing UI chrome (no kinfolk-facing copy).
-            subtitle   = "Voicemails, calls, SMS, and emails, everywhere kinfolk reach out.",
+            subtitle   = "Voicemails, calls, SMS, and emails, everywhere Kinfolk reach out.",
         )
         Spacer(Modifier.height(20.dp))
 
@@ -545,7 +545,7 @@ private fun MessagesPanel(
 
     DenPanel(
         title = "Messages",
-        subtitle = "Two-way threads with kinfolk. Open a thread to read and reply.",
+        subtitle = "Two-way threads with Kinfolk. Open a thread to read and reply.",
     ) {
         listError?.let { msg ->
             AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load messages", icon = Lucide.Inbox) {
@@ -574,7 +574,7 @@ private fun MessagesPanel(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { repeat(3) { ShimmerCard(height = 64.dp) } }
             conversations.isNullOrEmpty() && listError == null ->
                 Text(
-                    text = "No messages yet. When a kinfolk messages you from MyTribe, the thread shows up here.",
+                    text = "No messages yet. When a Kinfolk messages you from MyTribe, the thread shows up here.",
                     style = AuntieTheme.typography.bodyMedium,
                     color = c.textDim,
                 )
@@ -689,7 +689,7 @@ private fun ThreadView(
             value = reply,
             onValueChange = onReply,
             label = "Reply",
-            placeholder = "Write a reply to this kinfolk.",
+            placeholder = "Write a reply to this Kinfolk.",
             minLines = 2,
         )
         com.tribetails.auntieos.web.screens.communicate.VoiceChoice(
@@ -1060,13 +1060,13 @@ private fun InboxNoMatch(query: String, filterLabel: String?, onClear: () -> Uni
 private fun EmptyState(filter: Channel) {
     val (title, body) = when (filter) {
         Channel.All       -> "Inbox is quiet right now" to
-            "Twilio's public-facing inbound flow comes online once the rest of AuntieOS is wired up. Until then, the only thing landing here is the occasional spam voicemail."
+            "Nothing has come in yet. Calls, voicemails, texts and emails from Kinfolk show up here once the phone line is connected."
         Channel.Voicemail -> "No voicemails" to
-            "When the public Twilio flow goes live, missed-call voicemails (and the spam) will show up here for triage."
+            "Missed-call voicemails show up here once the phone line is connected."
         Channel.Call      -> "No call activity" to
             "Call records, incoming, outgoing, missed, will show up here once the call pipeline is wired through."
         Channel.Sms       -> "No SMS yet" to
-            "Text threads with kinfolk land here. SMS/MMS/RCS comes online with the public Twilio flow."
+            "Text threads with Kinfolk land here once the phone line is connected."
         Channel.Email     -> "No emails yet" to
             "Email threads land here once the email ingestion pipeline is wired up."
     }

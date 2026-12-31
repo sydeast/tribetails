@@ -62,7 +62,7 @@ class SecondaryKinfolkClientTest {
     fun aBlankNameIsRefusedWithTheServerWordingAndNoCall() = runBlocking {
         val r = FirestoreClient().saveSecondaryKinfolk("kf1", SecondaryPersonDraft(name = "  "))
         assertTrue(r is WriteResult.Err)
-        assertEquals("A secondary kinfolk needs a name.", r.message)
+        assertEquals("A secondary Kinfolk needs a name.", r.message)
         assertNull(JvmFirestoreFixtures.lastCallableName)
     }
     @Test

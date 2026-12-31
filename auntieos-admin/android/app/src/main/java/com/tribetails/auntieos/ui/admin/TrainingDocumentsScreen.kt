@@ -633,7 +633,7 @@ private fun AddDocumentForm(
                 // #2071: the name on the household's Directory card.
                 else kinfolkDisplayName(it)
             },
-            placeholder = if (targetType == "KINFOLK") "Select a kinfolk..." else "Select a household...",
+            placeholder = if (targetType == "KINFOLK") "Select a Kinfolk..." else "Select a household...",
             modifier = Modifier.fillMaxWidth(),
         )
 

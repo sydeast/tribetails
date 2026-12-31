@@ -204,7 +204,7 @@ describe('Directory screen, Kinfolk tab', () => {
     expect(screen.queryByText('Gravy')).toBeNull();
   });
 
-  it('a kinfolk load failure is surfaced, never rendered as an empty or "Unnamed" list', () => {
+  it('a Kinfolk load failure is surfaced, never rendered as an empty or "Unnamed" list', () => {
     kinfolkAsync = { status: 'error', message: 'permission-denied' };
     render(<Directory />);
     expect(screen.getByText(/permission-denied/i)).toBeInTheDocument();
@@ -230,7 +230,7 @@ describe('Directory screen, Kinfolk tab', () => {
     expect(screen.getByText(/no kinfolk on file yet/i)).toBeInTheDocument();
   });
 
-  it('search filters kinfolk by name, phone, or email', async () => {
+  it('search filters Kinfolk by name, phone, or email', async () => {
     kinfolkAsync = {
       status: 'ready',
       data: [kinfolkRow({ _id: 'a', firstName: 'Jamie' }), kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', email: 'amy@x.com' })],
@@ -408,7 +408,7 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     const active = screen.getByRole('button', { name: /Jamie Halbrook/i });
     expect(active.querySelector('.directory__badge')).toBeNull();
     // #1957: an archived household is only on the Archived list.
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter Kinfolk by status' }), 'archived');
     const archived = screen.getByRole('button', { name: /Amy Adams/i });
     const badge = archived.querySelector('.directory__badge .den-statuspill');
     expect(badge).not.toBeNull();
@@ -451,7 +451,7 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     expect(screen.queryByRole('button', { name: /Amy Adams/i })).toBeNull();
     const kinfolkTab = screen.getByRole('tab', { name: /^kinfolk/i });
     expect(kinfolkTab.querySelector('.directory__tab-count')?.textContent).toBe('1');
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter Kinfolk by status' }), 'archived');
     expect(screen.getByRole('button', { name: /Amy Adams/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Jamie Halbrook/i })).toBeNull();
   });
@@ -463,8 +463,8 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
   it('#1957 an archived list with nothing on it says so', async () => {
     kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'a' })] };
     render(<Directory />);
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
-    expect(screen.getByText('No archived kinfolk.')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter Kinfolk by status' }), 'archived');
+    expect(screen.getByText('No archived Kinfolk.')).toBeInTheDocument();
   });
   it('#1960 writes every card phone one way, however it was stored', () => {
     kinfolkAsync = {
@@ -697,14 +697,14 @@ describe('Directory screen, Kin tab', () => {
   });
 });
 
-describe('Directory screen, Add kinfolk / Add kin (the deferred create flows)', () => {
-  it('the "Add kinfolk" header button opens the Add kinfolk dialog', async () => {
+describe('Directory screen, Add Kinfolk / Add kin (the deferred create flows)', () => {
+  it('the "Add Kinfolk" header button opens the Add Kinfolk dialog', async () => {
     render(<Directory />);
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
     expect(screen.getByRole('dialog', { name: /^add kinfolk$/i })).toBeInTheDocument();
   });
 
-  it('Cancel closes the Add kinfolk dialog without creating anything', async () => {
+  it('Cancel closes the Add Kinfolk dialog without creating anything', async () => {
     render(<Directory />);
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
     await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
@@ -779,7 +779,7 @@ describe('Directory screen, tag filter', () => {
     render(<Directory />);
     expect(screen.getByText('Amy Adams')).toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByLabelText('Filter kinfolk by tag'), 'VIP');
+    await userEvent.selectOptions(screen.getByLabelText('Filter Kinfolk by tag'), 'VIP');
 
     expect(screen.getByText('Jamie Halbrook')).toBeInTheDocument();
     expect(screen.queryByText('Amy Adams')).toBeNull();
@@ -809,7 +809,7 @@ describe('Directory screen, tag filter', () => {
     kinAsync = { status: 'ready', data: [kinRow({ _id: 'k1', tags: ['Reactive'] })] };
     render(<Directory />);
 
-    const householdFilter = screen.getByLabelText('Filter kinfolk by tag');
+    const householdFilter = screen.getByLabelText('Filter Kinfolk by tag');
     expect(within(householdFilter).getByRole('option', { name: 'VIP' })).toBeInTheDocument();
     expect(within(householdFilter).queryByRole('option', { name: 'Reactive' })).toBeNull();
 
@@ -828,7 +828,7 @@ describe('Directory screen, tag filter', () => {
       ],
     };
     render(<Directory />);
-    await userEvent.selectOptions(screen.getByLabelText('Filter kinfolk by tag'), 'VIP');
+    await userEvent.selectOptions(screen.getByLabelText('Filter Kinfolk by tag'), 'VIP');
     await userEvent.type(screen.getByLabelText(/search kinfolk/i), 'Amy');
 
     expect(screen.getByText('No matches for "Amy" tagged "VIP".')).toBeInTheDocument();
@@ -837,7 +837,7 @@ describe('Directory screen, tag filter', () => {
   it('hides the filter entirely when nothing on the tab carries a tag', () => {
     kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'kf1' })] };
     render(<Directory />);
-    expect(screen.queryByLabelText('Filter kinfolk by tag')).toBeNull();
+    expect(screen.queryByLabelText('Filter Kinfolk by tag')).toBeNull();
   });
 
   /**
@@ -855,7 +855,7 @@ describe('Directory screen, tag filter', () => {
       ],
     };
     const { rerender } = render(<Directory />);
-    await userEvent.selectOptions(screen.getByLabelText('Filter kinfolk by tag'), 'VIP');
+    await userEvent.selectOptions(screen.getByLabelText('Filter Kinfolk by tag'), 'VIP');
     expect(screen.queryByText('Amy Adams')).toBeNull();
 
     // The cascade lands: no household carries "VIP" any more.
@@ -868,7 +868,7 @@ describe('Directory screen, tag filter', () => {
     };
     rerender(<Directory />);
 
-    expect(screen.queryByLabelText('Filter kinfolk by tag')).toBeNull();
+    expect(screen.queryByLabelText('Filter Kinfolk by tag')).toBeNull();
     expect(screen.getByText('Jamie Halbrook')).toBeInTheDocument();
     expect(screen.getByText('Amy Adams')).toBeInTheDocument();
   });
@@ -880,17 +880,17 @@ describe('Directory screen, tag filter', () => {
  * refused. She gets no button. Add kin stays, because the rules let her
  * create a Kin.
  */
-describe('Directory screen, an Auntie gets no Add kinfolk', () => {
-  it('draws her Add kin and no Add kinfolk', () => {
+describe('Directory screen, an Auntie gets no Add Kinfolk', () => {
+  it('draws her Add kin and no Add Kinfolk', () => {
     render(<Directory isAuntie />);
-    expect(screen.queryByRole('button', { name: 'Add kinfolk' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add Kinfolk' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Add Kin' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('keeps both for the owner', () => {
     render(<Directory />);
-    expect(screen.getByRole('button', { name: 'Add kinfolk' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Kinfolk' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add Kin' })).toBeInTheDocument();
   });
 });

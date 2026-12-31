@@ -46,7 +46,7 @@ describe('heldSendText', () => {
 
   it('the broadcast error mapper answers a hold with the held sentence', () => {
     expect(friendlySendError(new Error('held_household_notices_off'))).toMatch(/^Held\. Notices to households are switched off\./);
-    expect(friendlySendError(new Error('no_recipients'))).toBe('No kinfolk match this audience. Nothing was sent.');
+    expect(friendlySendError(new Error('no_recipients'))).toBe('No Kinfolk match this audience. Nothing was sent.');
   });
 });
 

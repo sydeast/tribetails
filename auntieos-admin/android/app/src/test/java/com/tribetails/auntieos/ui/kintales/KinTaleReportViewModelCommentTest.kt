@@ -160,7 +160,7 @@ class KinTaleReportViewModelCommentTest {
         vm.postComment("t1", "")
         advanceUntilIdle()
 
-        assertTrue(vm.uiState.value.commentError!!.contains("kinfolk"))
+        assertTrue(vm.uiState.value.commentError!!.contains("Kinfolk"))
         coVerify(exactly = 0) { mockComments.addComment(any(), any(), any(), any(), any()) }
     }
 }

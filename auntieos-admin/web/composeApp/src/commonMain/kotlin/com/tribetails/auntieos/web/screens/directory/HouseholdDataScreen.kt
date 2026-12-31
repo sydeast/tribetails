@@ -254,7 +254,7 @@ fun HouseholdDataScreen(
     ScreenScaffold {
         SectionHeader(
             title    = "$resolvedName Household",
-            subtitle = "Shared dossier across all pets in this home - vet, locations, routines",
+            subtitle = "Shared dossier across all Kin in this home - vet, locations, routines",
             icon     = Lucide.House,
             breadcrumbs = listOf("Directory", "Kinfolk", resolvedName, "Household"),
         )
@@ -282,7 +282,7 @@ fun HouseholdDataScreen(
             pillLabel = "Suggestion",
         ) {
             Text(
-                text = "Not enough comms history yet to summarize this kinfolk. Send/receive a few more messages.",
+                text = "Not enough comms history yet to summarize this Kinfolk. Send/receive a few more messages.",
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textPrimary,
             )
@@ -396,7 +396,7 @@ fun HouseholdDataScreen(
                 BottomBorderField(trainerPhone, { trainerPhone = it }, label = fieldLabel("Trainer phone", trainerPhone), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
-            BottomBorderField(petSitterBackup, { petSitterBackup = it }, label = fieldLabel("Backup pet sitter", petSitterBackup), modifier = Modifier.fillMaxWidth())
+            BottomBorderField(petSitterBackup, { petSitterBackup = it }, label = fieldLabel("Backup Auntie", petSitterBackup), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
             BottomBorderField(dogWalkerBackup, { dogWalkerBackup = it }, label = fieldLabel("Backup dog walker", dogWalkerBackup), modifier = Modifier.fillMaxWidth())
         }

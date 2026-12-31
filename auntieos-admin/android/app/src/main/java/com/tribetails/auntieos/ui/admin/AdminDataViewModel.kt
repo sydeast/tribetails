@@ -1350,7 +1350,7 @@ class AdminDataViewModel(
         if (kinfolkId.isBlank()) { _kinForSelectedKinfolk.value = emptyList(); return }
         viewModelScope.launch {
             repository.getKin(kinfolkId).onSuccess { _kinForSelectedKinfolk.value = it }
-                .onFailure { _error.value = it.message ?: "Failed to load pets" }
+                .onFailure { _error.value = it.message ?: "Failed to load Kin" }
         }
     }
 
@@ -1504,7 +1504,7 @@ class AdminDataViewModel(
             repository.getKinfolk().onSuccess { list ->
                 _kinfolkDirectory.value = list.sortedBy { "${it.firstName} ${it.lastName}".trim().lowercase() }
             }.onFailure { t ->
-                _error.value = t.message ?: "Failed to load kinfolk directory"
+                _error.value = t.message ?: "Failed to load Kinfolk directory"
             }
         }
     }
@@ -1539,7 +1539,7 @@ class AdminDataViewModel(
                     loadKinCareReports()
                 }
                 .onFailure { t ->
-                    _triageResult.value = TriageResult(false, t.message ?: "Failed to assign kinfolk")
+                    _triageResult.value = TriageResult(false, t.message ?: "Failed to assign Kinfolk")
                     _isLoading.value = false
                 }
         }

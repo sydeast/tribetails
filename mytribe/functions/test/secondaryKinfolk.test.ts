@@ -239,7 +239,7 @@ describe('#1959 every secondary kinfolk change leaves one Activity Log line', ()
     expect(line).toMatchObject({
       status: 'SUCCESS',
       event: 'SECONDARY_KINFOLK_SAVED',
-      description: 'Added a secondary kinfolk to Kinfolk Dana Mercer',
+      description: 'Added a secondary Kinfolk to Kinfolk Dana Mercer',
       targetCollection: 'kinfolk',
       familyId: 'fam1',
       actorUid: 'primary-uid',
@@ -253,7 +253,7 @@ describe('#1959 every secondary kinfolk change leaves one Activity Log line', ()
     await saveSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', personId: 'p1', name: 'Sam Leigh' }));
     expect(auditLine()).toMatchObject({
       event: 'SECONDARY_KINFOLK_SAVED',
-      description: 'Updated a secondary kinfolk on Kinfolk Dana Mercer',
+      description: 'Updated a secondary Kinfolk on Kinfolk Dana Mercer',
       payload: expect.objectContaining({ personId: 'p1', action: 'updated' }),
     });
   });
@@ -264,7 +264,7 @@ describe('#1959 every secondary kinfolk change leaves one Activity Log line', ()
     await removeSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', personId: 'p1' }));
     expect(auditLine()).toMatchObject({
       event: 'SECONDARY_KINFOLK_REMOVED',
-      description: 'Removed a secondary kinfolk from Kinfolk Dana Mercer',
+      description: 'Removed a secondary Kinfolk from Kinfolk Dana Mercer',
     });
   });
   it('a refused change writes no line', async () => {

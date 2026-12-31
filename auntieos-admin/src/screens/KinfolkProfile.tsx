@@ -795,7 +795,7 @@ export function KinfolkProfile({
             {kinNotesFailed && (
               <p className="kprofile__hint" role="status">
                 Some kin notes couldn&rsquo;t be read, so a row may be missing its
-                line about the pet.
+                line about the Kin.
               </p>
             )}
           </DenPanel>

@@ -240,7 +240,7 @@ private val ID_SHAPES: List<Pair<Regex, (List<String>) -> String>> = listOf(
     Regex("""^Edited session \S+: (.*)$""") to { g -> editedFields(g[1]) },
     Regex("""^Synced visit \S+ to Google Calendar \((\w+)\)$""") to { g -> "Synced a visit to Google Calendar (${g[1]})" },
     Regex("""^AI tale titles applied from batch \S+ \((\d+) applied, (\d+) skipped, (\d+) errored\)$""") to
-        { g -> "Applied AI KinTale titles (${g[1]} applied, ${g[2]} skipped, ${g[3]} errored)" },
+        { g -> "Applied KinTale titles (${g[1]} applied, ${g[2]} skipped, ${g[3]} errored)" },
     Regex("""^Invite \S+ was sent, but the Auntie notice was not: (.*)$""") to
         { g -> "An invite was sent, but the Auntie notice was not: ${g[1]}" },
     Regex("""^Payment notification for invoice \S+ was not delivered after (\d+) retries$""") to

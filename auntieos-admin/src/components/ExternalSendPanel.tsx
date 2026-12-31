@@ -153,7 +153,7 @@ export function ExternalSendPanel({
   return (
     <DenPanel
       title="Send outside the tribe"
-      subtitle="A one-off email or text to someone who is not a kinfolk. You write it, Auntie sends it and logs it."
+      subtitle="A one-off email or text to someone who is not a Kinfolk. You write it, Auntie sends it and logs it."
       collapsible={collapsible}
       initiallyExpanded={initiallyExpanded}
       {...(className !== undefined ? { className } : {})}

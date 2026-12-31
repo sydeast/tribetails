@@ -160,7 +160,7 @@ fun DirectoryScreen(
                         DenScreenHeading(
                             kicker = railKicker(RailScreen.DIRECTORY),
                             title = "Your",
-                            accentTail = "kinfolk",
+                            accentTail = "Kinfolk",
                             trailing = if (selectedTab == 0) {
                                 {
                                     Row(
@@ -173,7 +173,7 @@ fun DirectoryScreen(
                                             onClick = { viewModel.inviteAllKinfolk() },
                                         )
                                         PrimaryButton(
-                                            label = "Add kinfolk",
+                                            label = "Add Kinfolk",
                                             onClick = onAddKinfolk,
                                             leading = {
                                                 Icon(

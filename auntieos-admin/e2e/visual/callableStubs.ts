@@ -658,7 +658,7 @@ const HANDLERS: Readonly<Record<string, CallableHandler>> = {
     const rows = [
       {
         key: 'invite.primary',
-        label: 'Portal invite to a primary kinfolk',
+        label: 'Portal invite to a primary Kinfolk',
         category: null,
         audience: null,
         source: 'direct-send',

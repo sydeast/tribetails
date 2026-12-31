@@ -64,13 +64,13 @@ describe('ConvertCompare', () => {
     render(
       <ConvertCompare
         old={OLD}
-        converted={{ ...CONVERTED, warnings: ['Removed an image that is not from your Cloudinary library.'] }}
+        converted={{ ...CONVERTED, warnings: ['Removed an image that is not from your gallery.'] }}
         catalogKey={null}
         onUse={onUse}
         onBack={vi.fn()}
       />,
     );
-    expect(screen.getByText('Removed an image that is not from your Cloudinary library.')).toBeInTheDocument();
+    expect(screen.getByText('Removed an image that is not from your gallery.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Use the converted version' }));
     expect(onUse).toHaveBeenCalledTimes(1);
   });

@@ -134,7 +134,7 @@ export function BusinessProfileSection({ data, onSave }: BusinessProfileSectionP
   return (
     <DenPanel
       title="Business profile"
-      subtitle="Who kinfolk and invoices contact, the area the Home weather widgets cover, and the clock the business runs on."
+      subtitle="Who Kinfolk and invoices contact, the area the Home weather widgets cover, and the clock the business runs on."
     >
       {error ? (
         <Banner tone="error" title="Save failed" className="settingsEdit__sectionBanner">

@@ -186,7 +186,7 @@ export function Communicate({ draftId, onOpenKinTale, isAuntie = false, onOpenKi
         <DenScreenHeading
           kicker={navKicker('communicate')}
           title="Talk to your"
-          accentTail="kinfolk"
+          accentTail="Kinfolk"
           subtitle={AUNTIE_SUBTITLE}
         />
         <div className="communicate__cols">
@@ -206,7 +206,7 @@ export function Communicate({ draftId, onOpenKinTale, isAuntie = false, onOpenKi
       <DenScreenHeading
         kicker={navKicker('communicate')}
         title="Talk to your"
-        accentTail="kinfolk"
+        accentTail="Kinfolk"
         subtitle={active.subtitle}
         trailing={
           <div className="communicate__modes" role="tablist" aria-label="Communicate mode">
@@ -400,7 +400,7 @@ interface SendRowProps {
 
 /** "12 kinfolk · Email, Text" for a broadcast row (#1610). Pure. */
 export function broadcastSummaryLine(row: RecentSend): string {
-  const who = `${String(row.recipientCount ?? 0)} kinfolk`;
+  const who = `${String(row.recipientCount ?? 0)} Kinfolk`;
   const via = (row.channels ?? []).map((c) => channelLabel(c)).join(', ');
   return via !== '' ? `${who} · ${via}` : who;
 }

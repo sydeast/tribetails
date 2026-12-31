@@ -321,15 +321,15 @@ describe('display helpers', () => {
     };
     // #1853: the email is not a name.
     expect(memberLabel({ ...base, secondaryLabel: 'Spouse', invitedEmail: 'a@b.com' })).toBe('Spouse');
-    expect(memberLabel({ ...base, secondaryLabel: null, invitedEmail: 'a@b.com' })).toBe('Secondary kinfolk');
+    expect(memberLabel({ ...base, secondaryLabel: null, invitedEmail: 'a@b.com' })).toBe('Secondary Kinfolk');
     expect(
       memberLabel({ ...base, role: 'PRIMARY', secondaryLabel: null, invitedEmail: 'lost@example.com' }),
     ).toBe('Primary contact');
     expect(memberLabel({ ...base, displayName: '  ', secondaryLabel: null, invitedEmail: null })).toBe(
-      'Secondary kinfolk',
+      'Secondary Kinfolk',
     );
     // #1589: never the database id.
-    expect(memberLabel({ ...base, secondaryLabel: null, invitedEmail: null })).toBe('Secondary kinfolk');
+    expect(memberLabel({ ...base, secondaryLabel: null, invitedEmail: null })).toBe('Secondary Kinfolk');
     expect(
       memberSubject({ ...base, role: 'PRIMARY', secondaryLabel: null, invitedEmail: 'lost@example.com' }),
     ).toBe('The primary contact');

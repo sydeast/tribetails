@@ -162,7 +162,7 @@ function photoInput() {
 /** Scoped to the personal Profile panel: "Phone" is a label in two panels. */
 function profilePanel() {
   const panel = screen
-    .getByText('What kinfolk see on your KinTales and replies.')
+    .getByText('What Kinfolk see on your KinTales and replies.')
     .closest('section') as HTMLElement;
   return within(panel);
 }

@@ -469,9 +469,9 @@ export function VisitsTrackingSection({ data, onSave }: VisitsTrackingSectionPro
             />
           </li>
           <li className="settingsEdit__toggleRow">
-            <span className="settingsEdit__toggleLabel">Let kinfolk see visit locations</span>
+            <span className="settingsEdit__toggleLabel">Let Kinfolk see visit locations</span>
             <Toggle
-              label="Toggle kinfolk location sharing"
+              label="Toggle Kinfolk location sharing"
               checked={draft.allowClientLocationSharing}
               disabled={busy}
               onChange={(next) => edit({ allowClientLocationSharing: next })}
@@ -486,7 +486,7 @@ export function VisitsTrackingSection({ data, onSave }: VisitsTrackingSectionPro
           <div className="settingsEdit__fieldGroup">
             <div className="settingsEdit__field">
               <span className="settingsEdit__fieldLabel settingsEdit__fieldLabel--tip">
-                <label htmlFor="arrivalRadius-input">Arrival must be within (metres)</label>
+                <label htmlFor="arrivalRadius-input">Arrival must be within (meters)</label>
                 <InfoTip id="arrivalRadius-hint" text={ARRIVAL_RADIUS_NOTE} />
               </span>
               <input

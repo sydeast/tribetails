@@ -272,7 +272,7 @@ fun CommunicateScreen(
                 DenScreenHeading(
                     kicker = railKicker(RailScreen.COMMUNICATE),
                     title = "Talk to your",
-                    accentTail = "kinfolk",
+                    accentTail = "Kinfolk",
                     subtitle = if (mode == ComposeMode.Broadcast)
                         "Send to a saved audience or one you build here, across in-app, email, text, and push."
                     else
@@ -1285,7 +1285,7 @@ private fun ExternalSendSection(state: CommunicateUiState, viewModel: Communicat
 
     DenPanel(
         title = "Send outside the tribe",
-        subtitle = "A one-off email or text to someone who is not a kinfolk yet.",
+        subtitle = "A one-off email or text to someone who is not a Kinfolk yet.",
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space4)) {
@@ -1473,11 +1473,11 @@ private fun RecipientPicker(
             AuntieSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Search kinfolk by name or email",
+                placeholder = "Search Kinfolk by name or email",
                 onClear = { query = "" },
             )
             when {
-                loading -> EmptyHint("Loading kinfolk…")
+                loading -> EmptyHint("Loading Kinfolk…")
                 else -> {
                     val matches = kinfolkList
                         .filter { !it.isArchived }
@@ -1489,8 +1489,8 @@ private fun RecipientPicker(
                         .sortedBy { it.displayName.lowercase() }
                     if (matches.isEmpty()) {
                         EmptyHint(
-                            if (query.isBlank()) "No kinfolk on file yet."
-                            else "No kinfolk match \"$query\".",
+                            if (query.isBlank()) "No Kinfolk on file yet."
+                            else "No Kinfolk match \"$query\".",
                         )
                     } else {
                         Column(
@@ -1581,7 +1581,7 @@ private fun PreviewPanel(
     val dims = AuntieTheme.dims
     DenPanel(
         title = "Live preview",
-        subtitle = "How kinfolk see it",
+        subtitle = "How Kinfolk see it",
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
@@ -1646,7 +1646,7 @@ private fun LastCommunicationBox(state: CommunicateUiState, viewModel: Communica
                     dashed = true,
                 ) {
                     Text(
-                        text = "AI recap unavailable ($msg). Showing the latest message instead.",
+                        text = "The summary could not be made ($msg). Showing the latest message instead.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textPrimary,
                     )
@@ -1669,7 +1669,7 @@ private fun LastCommunicationBox(state: CommunicateUiState, viewModel: Communica
                         )
                         if (cb.disclosedFallback) {
                             Text(
-                                text = "Showing the raw latest message; the AI recap was not available.",
+                                text = "Showing the latest message as it was written. The summary could not be made, so reload to try again.",
                                 style = AuntieTheme.typography.labelSmall,
                                 color = c.textDim,
                             )

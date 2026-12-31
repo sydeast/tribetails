@@ -100,7 +100,7 @@ class HouseholdMembersScreenUiTest {
         // The panel title, and the nameless primary's heading (#1853: never the email).
         assertEquals(2, composeRule.onAllNodesWithText("Primary contact").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("role:", substring = true).fetchSemanticsNodes().size)
-        composeRule.onNodeWithText("Secondary kinfolk").assertIsDisplayed()
+        composeRule.onNodeWithText("Secondary Kinfolk").assertIsDisplayed()
         composeRule.onNodeWithText("1 person").assertIsDisplayed()
         composeRule.onNodeWithText("Invites").assertIsDisplayed()
         // The old single Members panel and its "on file" pill are gone.
@@ -182,7 +182,7 @@ class HouseholdMembersScreenUiTest {
         composeRule.waitForIdle()
 
         assertEquals(1, composeRule.onAllNodesWithText("permission-denied", substring = true).fetchSemanticsNodes().size)
-        composeRule.onNodeWithText("Secondary kinfolk unavailable", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Secondary Kinfolk unavailable", substring = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Nobody has claimed", substring = true).fetchSemanticsNodes().size)
         assertEquals(
             0,
@@ -214,7 +214,7 @@ class HouseholdMembersScreenUiTest {
     }
 
     /**
-     * Operator rulings 2026-09-27. Q4: the panel is "Secondary kinfolk". Q3:
+     * Operator rulings 2026-09-27. Q4: the panel is "Secondary Kinfolk". Q3:
      * the admin adds a secondary kinfolk with no invite and no portal access,
      * and never invites one.
      */
@@ -228,9 +228,9 @@ class HouseholdMembersScreenUiTest {
                 MembersRepository.SecondaryPerson("p3", "Ann Doe", null, null, MembersRepository.PersonAccess.ACTIVE, "u9"),
             ),
         )
-        composeRule.onNodeWithText("Secondary kinfolk").assertIsDisplayed()
+        composeRule.onNodeWithText("Secondary Kinfolk").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Secondary contacts", substring = true).fetchSemanticsNodes().size)
-        composeRule.onNode(hasText("Add secondary kinfolk") and hasClickAction()).assertIsDisplayed()
+        composeRule.onNode(hasText("Add secondary Kinfolk") and hasClickAction()).assertIsDisplayed()
         composeRule.onNodeWithText("Sam Lee").assertIsDisplayed()
         composeRule.onNodeWithText("No portal access").assertIsDisplayed()
         composeRule.onNodeWithText("Jo Park").assertIsDisplayed()
@@ -245,7 +245,7 @@ class HouseholdMembersScreenUiTest {
     @Test
     fun `Q3 Add opens the dialog with Name, Phone (optional) and Email (optional)`() {
         setContent(members = emptyList())
-        composeRule.onNode(hasText("Add secondary kinfolk") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("Add secondary Kinfolk") and hasClickAction()).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("No invite is sent. Only their primary can give them portal access.").assertIsDisplayed()
         composeRule.onNodeWithText("PHONE (OPTIONAL)").assertExists()

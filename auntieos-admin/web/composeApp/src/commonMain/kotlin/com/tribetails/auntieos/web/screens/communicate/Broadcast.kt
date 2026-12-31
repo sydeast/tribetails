@@ -36,7 +36,7 @@ enum class BroadcastChannel(val wire: String, val label: String) {
 
 /** How a saved segment selects kinfolk. Wire value matches the criteria schema. */
 enum class SegmentKind(val wire: String, val label: String) {
-    All("all", "All active kinfolk"),
+    All("all", "All active Kinfolk"),
     Status("status", "By status"),
     Tags("tags", "By tag"),
 }
@@ -217,7 +217,7 @@ fun broadcastErrorText(message: String): String = when {
     isBroadcastTimeout(message) ->
         "The send may still be running. Press Send again without changing anything to see its status."
     message.contains("no_recipients", ignoreCase = true) ->
-        "That audience has no kinfolk right now. Nothing was sent."
+        "That audience has no Kinfolk right now. Nothing was sent."
     message.contains("broadcast_all_failed", ignoreCase = true) ->
         "Every send failed. Nothing reached anyone. Check the provider settings and try again."
     // #823's two, from stopBroadcast. Both mean the stop was a no-op and both
@@ -264,7 +264,7 @@ fun broadcastSignature(
 fun broadcastEditWarning(timedOutSignature: String?, currentSignature: String): String? =
     if (timedOutSignature != null && timedOutSignature != currentSignature) {
         "The last send timed out and may still be going out. You changed the message or audience since then, " +
-            "so Send now starts a separate broadcast and some kinfolk could get both."
+            "so Send now starts a separate broadcast and some Kinfolk could get both."
     } else null
 
 /**
@@ -286,9 +286,9 @@ fun broadcastSummary(result: BroadcastResult): String {
         .filter { it.value.sent > 0 || it.value.failed > 0 || it.value.skipped > 0 }
         .map { (ch, c) -> "$ch: ${c.sent} sent" + (if (c.skipped > 0) ", ${c.skipped} skipped" else "") + (if (c.failed > 0) ", ${c.failed} failed" else "") }
     val head = if (result.pending) {
-        "Still sending: ${result.sent} of ${result.recipientCount} kinfolk so far. It carries on in the background."
+        "Still sending: ${result.sent} of ${result.recipientCount} Kinfolk so far. It carries on in the background."
     } else {
-        "Reached ${result.recipientCount} kinfolk."
+        "Reached ${result.recipientCount} Kinfolk."
     }
     return "$head " + parts.joinToString("; ")
 }

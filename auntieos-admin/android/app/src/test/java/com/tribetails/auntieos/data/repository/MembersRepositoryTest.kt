@@ -430,17 +430,17 @@ class MembersRepositoryTest {
             status = MembersRepository.MemberStatus.ACTIVE,
             permissions = MembersRepository.MemberPermissions(), invitedEmail = null,
         )
-        assertEquals("Secondary kinfolk", base.label)
+        assertEquals("Secondary Kinfolk", base.label)
         assertEquals("Spouse", base.copy(secondaryLabel = "Spouse").label)
         assertEquals("Dre East", base.copy(displayName = "Dre East", invitedEmail = "a@b.com").label)
         // #1853: never the email in place of a name.
         assertEquals("Spouse", base.copy(secondaryLabel = "Spouse", invitedEmail = "a@b.com").label)
-        assertEquals("Secondary kinfolk", base.copy(invitedEmail = "a@b.com").label)
+        assertEquals("Secondary Kinfolk", base.copy(invitedEmail = "a@b.com").label)
         val primary = base.copy(role = MembersRepository.MemberRole.PRIMARY, invitedEmail = "lost@example.com")
         assertEquals("Primary contact", primary.label)
         assertEquals("The primary contact", primary.subject)
         assertEquals("Dre East", primary.copy(displayName = "Dre East").subject)
-        assertEquals("Secondary kinfolk", base.copy(displayName = "   ").label)
+        assertEquals("Secondary Kinfolk", base.copy(displayName = "   ").label)
     }
 
     @Test
@@ -515,7 +515,7 @@ class MembersRepositoryTest {
         val functions = mockk<FirebaseFunctions>()
         val result = repoWith(functions).saveSecondaryKinfolk("fam1", MembersRepository.SecondaryPersonDraft(name = "  "))
         assertTrue(result.isFailure)
-        assertEquals("A secondary kinfolk needs a name.", result.exceptionOrNull()?.message)
+        assertEquals("A secondary Kinfolk needs a name.", result.exceptionOrNull()?.message)
         io.mockk.verify(exactly = 0) { functions.getHttpsCallable(any()) }
     }
     @Test

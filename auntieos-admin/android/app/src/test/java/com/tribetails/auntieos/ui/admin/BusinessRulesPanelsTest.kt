@@ -443,7 +443,7 @@ class BusinessRulesPanelsTest {
 
     @Test
     fun `booking rules and notifications state the same reminder timing`() {
-        assertEquals("Remind kinfolk 24 to 48 hours before a visit", VISIT_REMINDER_TOGGLE_TITLE)
+        assertEquals("Remind Kinfolk 24 to 48 hours before a visit", VISIT_REMINDER_TOGGLE_TITLE)
         assertTrue(VISIT_REMINDER_NOTE.contains("$VISIT_REMINDER_TIMING each visit"))
         assertFalse(VISIT_REMINDER_TOGGLE_DESCRIPTION.contains("day before"))
         // #1884: the switch says it decides, and what the other one is for.
@@ -452,7 +452,7 @@ class BusinessRulesPanelsTest {
 
     @Test
     fun `the long Settings notes keep their words as tips (#1946)`() {
-        assertTrue(TIME_BLOCKS_NOTE.startsWith("The windows kinfolk book into."))
+        assertTrue(TIME_BLOCKS_NOTE.startsWith("The windows Kinfolk book into."))
         assertTrue(ROUTE_DAYS_NOTE.contains("deleted nightly"))
     }
 

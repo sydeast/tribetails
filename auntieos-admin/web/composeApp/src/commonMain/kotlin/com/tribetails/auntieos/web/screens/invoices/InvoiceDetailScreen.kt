@@ -907,7 +907,7 @@ private fun InvoiceDetailBody(
                     },
                 )
                 DetailRow("Last reminder", lastReminderLabel(lastReminderAtMs, appOnly = lastReminderAppOnly, heldAtMs = invoice.reminderHeldAtMs))
-                if (invoice.terms.isNotBlank()) DetailRow("Terms", invoice.terms)
+                if (invoice.terms.isNotBlank()) DetailRow("Terms", householdTermsWords(invoice.terms))
                 invoiceBillingFacts(invoice.kinfolkName, invoice.client, invoice.address, invoice.discount)
                     .forEach { (label, value) -> DetailRow(label, value) }
             }
@@ -1545,7 +1545,7 @@ private fun LinkSessionsDialog(
             is FirestoreResult.Data -> {
                 if (s.value.isEmpty()) {
                     Text(
-                        "No sessions found for this kinfolk.",
+                        "No sessions found for this Kinfolk.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )

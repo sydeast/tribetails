@@ -570,9 +570,9 @@ export function actorRoleLabel(role: string): string {
     case 'AUNTIE':
       return 'Staff';
     case 'PRIMARY':
-      return 'Primary kinfolk';
+      return 'Primary Kinfolk';
     case 'SECONDARY':
-      return 'Secondary kinfolk';
+      return 'Secondary Kinfolk';
     case 'SYSTEM':
       return 'System';
     default: {

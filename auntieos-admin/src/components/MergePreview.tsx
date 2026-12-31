@@ -98,7 +98,7 @@ export function MergePreview({
         <div className="merge-preview__paper">
           {isEmpty ? (
             <p className="merge-preview__empty">
-              Nothing to preview yet. Type a subject or a body and it appears here as a kinfolk
+              Nothing to preview yet. Type a subject or a body and it appears here as a Kinfolk
               receives it.
             </p>
           ) : (

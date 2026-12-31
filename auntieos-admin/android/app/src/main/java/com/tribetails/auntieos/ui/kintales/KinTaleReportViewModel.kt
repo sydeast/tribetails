@@ -1144,7 +1144,7 @@ class KinTaleReportViewModel(
             return
         }
         if (report.kinfolkId.isBlank()) {
-            _uiState.value = _uiState.value.copy(shareError = "Could not share: recipient kinfolk is missing.")
+            _uiState.value = _uiState.value.copy(shareError = "Could not share: recipient Kinfolk is missing.")
             return
         }
         viewModelScope.launch {
@@ -1228,7 +1228,7 @@ class KinTaleReportViewModel(
             return
         }
         if (kinfolkId.isBlank()) {
-            _uiState.value = _uiState.value.copy(commentError = "Could not post: recipient kinfolk is missing.")
+            _uiState.value = _uiState.value.copy(commentError = "Could not post: recipient Kinfolk is missing.")
             return
         }
         val parentId = _uiState.value.replyTargetId

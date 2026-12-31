@@ -21,14 +21,14 @@ describe('FeatureFlags screen', () => {
   it('loads flags and reflects current state on the toggles', async () => {
     getFeatureFlags.mockResolvedValue({ 'auntieos.communicate.commsRecap': true });
     render(<FeatureFlags />);
-    const t = await screen.findByRole('switch', { name: /comms recap/i });
+    const t = await screen.findByRole('switch', { name: /conversation summary/i });
     expect(t).toHaveAttribute('aria-checked', 'true');
   });
 
   it('#1592: shows no database path and no flag keys to the operator', async () => {
     getFeatureFlags.mockResolvedValue({});
     render(<FeatureFlags />);
-    await screen.findByRole('switch', { name: /comms recap/i });
+    await screen.findByRole('switch', { name: /conversation summary/i });
     expect(document.body.textContent).not.toContain('business_settings');
     expect(document.body.textContent).not.toContain('auntieos.');
   });
@@ -37,7 +37,7 @@ describe('FeatureFlags screen', () => {
     getFeatureFlags.mockResolvedValue({});
     setFeatureFlags.mockResolvedValue({});
     render(<FeatureFlags />);
-    const t = await screen.findByRole('switch', { name: /comms recap/i });
+    const t = await screen.findByRole('switch', { name: /conversation summary/i });
     expect(t).toHaveAttribute('aria-checked', 'false');
     await userEvent.click(t);
     expect(t).toHaveAttribute('aria-checked', 'true');
@@ -48,7 +48,7 @@ describe('FeatureFlags screen', () => {
     getFeatureFlags.mockResolvedValue({});
     setFeatureFlags.mockRejectedValue(new Error('permission-denied'));
     render(<FeatureFlags />);
-    const t = await screen.findByRole('switch', { name: /comms recap/i });
+    const t = await screen.findByRole('switch', { name: /conversation summary/i });
     await userEvent.click(t);
     await waitFor(() => expect(t).toHaveAttribute('aria-checked', 'false')); // reverted
     expect(screen.getByText(/permission-denied/i)).toBeInTheDocument();
@@ -69,7 +69,7 @@ describe('FeatureFlags screen', () => {
       }),
     );
     render(<FeatureFlags />);
-    const recap = await screen.findByRole('switch', { name: /comms recap/i });
+    const recap = await screen.findByRole('switch', { name: /conversation summary/i });
     await userEvent.click(recap);
     expect(recap).toBeDisabled();
     release();
@@ -85,7 +85,7 @@ describe('FeatureFlags screen', () => {
       }),
     );
     render(<FeatureFlags />);
-    const recap = await screen.findByRole('switch', { name: /comms recap/i });
+    const recap = await screen.findByRole('switch', { name: /conversation summary/i });
     // Indicator absent before any write.
     expect(screen.queryByText(/saving/i)).toBeNull();
     await userEvent.click(recap);
@@ -106,7 +106,7 @@ describe('FeatureFlags screen', () => {
       }),
     );
     render(<FeatureFlags />);
-    const recap = await screen.findByRole('switch', { name: /comms recap/i });
+    const recap = await screen.findByRole('switch', { name: /conversation summary/i });
     await userEvent.click(recap);
     expect(screen.getByRole('status')).toHaveTextContent(/saving/i);
     reject(new Error('permission-denied'));
@@ -119,7 +119,7 @@ describe('FeatureFlags screen', () => {
     getFeatureFlags.mockResolvedValue({});
     setFeatureFlags.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({});
     render(<FeatureFlags />);
-    const recap = await screen.findByRole('switch', { name: /comms recap/i });
+    const recap = await screen.findByRole('switch', { name: /conversation summary/i });
     await userEvent.click(recap);
     expect(await screen.findByText(/boom/i)).toBeInTheDocument();
     await userEvent.click(recap);
@@ -136,7 +136,7 @@ describe('FeatureFlags screen', () => {
 
     resolveFlags({});
 
-    expect(await screen.findByRole('switch', { name: /comms recap/i })).toBeInTheDocument();
+    expect(await screen.findByRole('switch', { name: /conversation summary/i })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Loading flags…' })).not.toBeInTheDocument();
   });
 });

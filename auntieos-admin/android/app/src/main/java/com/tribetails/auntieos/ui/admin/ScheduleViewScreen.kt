@@ -2774,7 +2774,7 @@ fun AddEnhancedBookingDialog(
                         value       = selectedKinfolk,
                         options     = listOf<Kinfolk?>(null) + allKinfolk,
                         onSelect    = { selectedKinfolk = it },
-                        displayText = { it?.displayName ?: "Select kinfolk *" },
+                        displayText = { it?.displayName ?: "Select Kinfolk *" },
                         label       = "KINFOLK",
                         modifier    = Modifier.fillMaxWidth()
                     )
@@ -2855,7 +2855,7 @@ fun AddEnhancedBookingDialog(
                         value = notes,
                         onValueChange = { notes = it },
                         label = "ADDITIONAL INFO FOR AUNTIE",
-                        placeholder = "Visible to kinfolk; editable until 3hr before visit.",
+                        placeholder = "Visible to Kinfolk; editable until 3hr before visit.",
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = false,
                         minLines = 2,
@@ -2866,7 +2866,7 @@ fun AddEnhancedBookingDialog(
                         value = internalNotes,
                         onValueChange = { internalNotes = it },
                         label = "INTERNAL NOTES (ADMIN ONLY)",
-                        placeholder = "Hidden from kinfolk. Visible to staff on every session of this booking.",
+                        placeholder = "Hidden from Kinfolk. Visible to staff on every session of this booking.",
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = false,
                         minLines = 2,
@@ -3054,7 +3054,7 @@ fun ConflictResolutionDialog(
                 if (availabilityResult?.showWaitlist == true) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AuntieCheckbox(checked = waitlistChecked, onCheckedChange = { waitlistChecked = it })
-                        Text("Add this kinfolk to waitlist for this time block", color = AuntieTheme.colors.textPrimary)
+                        Text("Add this Kinfolk to waitlist for this time block", color = AuntieTheme.colors.textPrimary)
                     }
                 }
 
@@ -3162,7 +3162,7 @@ fun BookingDetailsDialog(
                 AuntieField(
                     value         = specialInstructions,
                     onValueChange = { specialInstructions = it },
-                    placeholder   = if (locked) "Locked until after the visit" else "Notes the kinfolk sees on the booking",
+                    placeholder   = if (locked) "Locked until after the visit" else "Notes the Kinfolk sees on the booking",
                     enabled       = !locked && !isArchived,
                     singleLine    = false,
                     minLines      = 2,
@@ -3174,7 +3174,7 @@ fun BookingDetailsDialog(
                 AuntieField(
                     value         = notes,
                     onValueChange = { notes = it },
-                    placeholder   = if (locked) "Locked until after the visit" else "Internal-only - not shown to kinfolk",
+                    placeholder   = if (locked) "Locked until after the visit" else "Internal-only - not shown to Kinfolk",
                     // Locked on the same cutoff as the kinfolk-facing field
                     // above. Both threads freeze before a visit, and both
                     // callables enforce it server-side; see

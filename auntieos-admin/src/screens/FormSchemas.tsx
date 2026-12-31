@@ -408,7 +408,7 @@ export function FormSchemas({ onSelect, onNew, reloadKey = 0 }: FormSchemasProps
         kicker={navKicker('formSchemas')}
         title="Form"
         accentTail="Schemas"
-        subtitle="Author the dynamic forms kinfolk fill out."
+        subtitle="Author the dynamic forms Kinfolk fill out."
         // The mock's `.hicon`: a 46px tile on the teal-to-purple brand
         // gradient with the clipboard glyph in cream. Decorative, so the
         // tile carries no label of its own.

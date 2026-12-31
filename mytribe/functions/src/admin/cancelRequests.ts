@@ -259,7 +259,7 @@ async function recordDecision(
     actorRole: 'AUNTIE',
     actorUid: uid,
     targetCollection: `families/${args.kinfolkId}/bookings/${args.batchId}/kinCares`,
-    description: `Operator ${args.decision === 'accept' ? 'accepted' : 'declined'} a kinfolk cancellation request`,
+    description: `Operator ${args.decision === 'accept' ? 'accepted' : 'declined'} a Kinfolk cancellation request`,
     payload: {
       kinfolkId: args.kinfolkId,
       batchId: args.batchId,

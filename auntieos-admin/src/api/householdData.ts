@@ -80,7 +80,7 @@ export function mergeHouseholdRecord(
  */
 export async function getHouseholdData(kinfolkId: string): Promise<HouseholdRecord | null> {
   const id = kinfolkId.trim();
-  if (id === '') throw new Error('getHouseholdData requires a kinfolk id');
+  if (id === '') throw new Error('getHouseholdData requires a Kinfolk id');
 
   const snap = await getDocs(
     query(collection(db, 'household_data'), where('kinfolkId', '==', id), limit(1)),
@@ -102,7 +102,7 @@ export async function getHouseholdData(kinfolkId: string): Promise<HouseholdReco
  */
 export async function getDossierHouseholdNotes(kinfolkId: string): Promise<string> {
   const id = kinfolkId.trim();
-  if (id === '') throw new Error('getDossierHouseholdNotes requires a kinfolk id');
+  if (id === '') throw new Error('getDossierHouseholdNotes requires a Kinfolk id');
 
   const snap = await getDoc(doc(db, 'dossiers', id));
   if (!snap.exists()) return '';
@@ -145,7 +145,7 @@ export async function saveHouseholdSection(
   householdName = '',
 ): Promise<HouseholdRecord> {
   const kinfolkId = record.kinfolkId.trim();
-  if (kinfolkId === '') throw new Error('saveHouseholdSection requires a kinfolk id');
+  if (kinfolkId === '') throw new Error('saveHouseholdSection requires a Kinfolk id');
 
   // ISO-8601 UTC, because the stored type is a STRING that android parses
   // (`Instant.now().toString()`), not a Firestore Timestamp. This is a machine

@@ -214,7 +214,7 @@ class HouseholdMembersViewModel(
                         personError = if (onField != null) {
                             null
                         } else {
-                            err.message?.ifBlank { null } ?: "The secondary kinfolk was not saved. Try again."
+                            err.message?.ifBlank { null } ?: "The secondary Kinfolk was not saved. Try again."
                         },
                         personFieldErrors = onField ?: SecondaryKinfolkFieldErrors(),
                     )

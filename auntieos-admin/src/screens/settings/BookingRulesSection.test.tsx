@@ -276,13 +276,13 @@ describe('visitsTrackingPatch (pure)', () => {
    */
   it('refuses a radius tighter than a GPS fix would ever be, naming the field', () => {
     expect(visitsTrackingPatch({ ...base, arrivalRadiusMeters: '5' })).toEqual({
-      error: 'Arrival must be within: Enter 10 to 5000 metres.',
+      error: 'Arrival must be within: Enter 10 to 5000 meters.',
     });
   });
 
   it('refuses a radius so wide it is not a check', () => {
     expect(visitsTrackingPatch({ ...base, arrivalRadiusMeters: '5001' })).toMatchObject({
-      error: 'Arrival must be within: Enter 10 to 5000 metres.',
+      error: 'Arrival must be within: Enter 10 to 5000 meters.',
     });
   });
 
@@ -304,7 +304,7 @@ describe('visitsTrackingPatch (pure)', () => {
         requireArrivalDepartureVerification: false,
         arrivalRadiusMeters: '0',
       }),
-    ).toMatchObject({ error: 'Arrival must be within: Enter 10 to 5000 metres.' });
+    ).toMatchObject({ error: 'Arrival must be within: Enter 10 to 5000 meters.' });
   });
 });
 
@@ -315,7 +315,7 @@ describe('VisitsTrackingSection', () => {
 
     await user.click(screen.getByRole('switch', { name: 'Toggle photo location tagging' }));
     await user.click(screen.getByRole('switch', { name: 'Toggle arrival and departure verification' }));
-    await user.click(screen.getByRole('switch', { name: 'Toggle kinfolk location sharing' }));
+    await user.click(screen.getByRole('switch', { name: 'Toggle Kinfolk location sharing' }));
     const days = screen.getByLabelText('Keep visit routes for (days)');
     await user.clear(days);
     await user.type(days, '365');
@@ -336,7 +336,7 @@ describe('VisitsTrackingSection', () => {
     const toggle = screen.getByRole('switch', { name: 'Toggle arrival and departure verification' });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     // Saving another field never turns the rule on behind the operator's back.
-    await user.click(screen.getByRole('switch', { name: 'Toggle kinfolk location sharing' }));
+    await user.click(screen.getByRole('switch', { name: 'Toggle Kinfolk location sharing' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     // #1783: the switch the operator did not touch is not in the save at all.
     expect(onSave.mock.calls[0]?.[0]).toEqual({ allowClientLocationSharing: false });
@@ -387,7 +387,7 @@ describe('VisitsTrackingSection', () => {
     const user = userEvent.setup();
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
 
-    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    const radius = screen.getByLabelText('Arrival must be within (meters)');
     await user.clear(radius);
     await user.type(radius, '300');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -399,12 +399,12 @@ describe('VisitsTrackingSection', () => {
     const user = userEvent.setup();
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
 
-    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    const radius = screen.getByLabelText('Arrival must be within (meters)');
     await user.clear(radius);
     await user.type(radius, '2');
 
     // #1593: the sentence sits under the field it is about.
-    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 metres.');
+    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 meters.');
     expect(radius).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
@@ -524,7 +524,7 @@ describe('visit reminder timing reads the same in both sections (#1612)', () => 
     const { unmount } = render(<BookingRulesSection data={settings()} onSave={onSave} />);
     // #1884: the switch says it decides, and what the Notifications row is for.
     expect(VISIT_REMINDER_SWITCH_NOTE).toContain('none go out, whatever Notifications says');
-    expect(screen.getByText(`Remind kinfolk ${VISIT_REMINDER_TIMING} a visit`)).toBeInTheDocument();
+    expect(screen.getByText(`Remind Kinfolk ${VISIT_REMINDER_TIMING} a visit`)).toBeInTheDocument();
     unmount();
     render(<NotificationScheduleSection data={settings()} onSave={onSave} />);
     expect(screen.getByText(new RegExp(`go out ${VISIT_REMINDER_TIMING} each visit`))).toBeInTheDocument();
@@ -532,7 +532,7 @@ describe('visit reminder timing reads the same in both sections (#1612)', () => 
 });
 
 describe('VisitsTrackingSection, the arrival radius note (#1612)', () => {
-  // The note sits under "Let kinfolk see visit locations" on this screen, so
+  // The note sits under "Let Kinfolk see visit locations" on this screen, so
   // "the switch above" pointed at the wrong switch.
   it('names the switch the radius depends on', () => {
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
@@ -555,7 +555,7 @@ describe('VisitsTrackingSection, each field carries its own refusal (#1593)', ()
     const user = userEvent.setup();
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
     const days = screen.getByLabelText('Keep visit routes for (days)');
-    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    const radius = screen.getByLabelText('Arrival must be within (meters)');
     const eta = screen.getByLabelText('Choices offered (minutes)');
     const drafts = screen.getByLabelText('Choices offered (days)');
     await user.clear(days);
@@ -599,14 +599,14 @@ describe('VisitsTrackingSection, each field carries its own refusal (#1593)', ()
 
   it('puts a server refusal for a field under that field', async () => {
     const user = userEvent.setup();
-    onSave.mockRejectedValue(refusal('arrivalRadiusMeters', 'Enter 10 to 5000 metres.'));
+    onSave.mockRejectedValue(refusal('arrivalRadiusMeters', 'Enter 10 to 5000 meters.'));
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
-    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    const radius = screen.getByLabelText('Arrival must be within (meters)');
     await user.clear(radius);
     await user.type(radius, '300');
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter 10 to 5000 metres.')).toBeInTheDocument();
-    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 metres.');
+    expect(await screen.findByText('Enter 10 to 5000 meters.')).toBeInTheDocument();
+    expect(radius).toHaveAccessibleErrorMessage('Enter 10 to 5000 meters.');
     expect(screen.queryByText('Save failed')).toBeNull();
   });
 
@@ -746,13 +746,13 @@ describe('VisitsTrackingSection, a stored bad value (#1783)', () => {
   const stored = () => settings({ arrivalRadiusMeters: 3 });
   it('shows its sentence beside the field as the panel opens', () => {
     render(<VisitsTrackingSection data={stored()} onSave={onSave} />);
-    expect(screen.getByLabelText('Arrival must be within (metres)')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Arrival must be within (meters)')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
   it('saves a different field, and the stored radius stays out of the save', async () => {
     const user = userEvent.setup();
     render(<VisitsTrackingSection data={stored()} onSave={onSave} />);
-    await user.click(screen.getByRole('switch', { name: 'Toggle kinfolk location sharing' }));
+    await user.click(screen.getByRole('switch', { name: 'Toggle Kinfolk location sharing' }));
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith({ allowClientLocationSharing: false });
@@ -760,7 +760,7 @@ describe('VisitsTrackingSection, a stored bad value (#1783)', () => {
   it('refuses the stored field once it is edited to another bad value, and saves a good one', async () => {
     const user = userEvent.setup();
     render(<VisitsTrackingSection data={stored()} onSave={onSave} />);
-    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    const radius = screen.getByLabelText('Arrival must be within (meters)');
     await user.clear(radius);
     await user.type(radius, '9');
     expect(radius).toHaveAttribute('aria-invalid', 'true');
@@ -791,7 +791,7 @@ describe('Settings help is quieter than the fields it explains (#1946)', () => {
 
   it('each field keeps its own name and is still described by its note', () => {
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
-    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    const radius = screen.getByLabelText('Arrival must be within (meters)');
     expect(radius).toHaveAccessibleDescription(expect.stringContaining('Only applies while Verify arrival'));
     const days = screen.getByLabelText('Keep visit routes for (days)');
     expect(days).toHaveAccessibleDescription(expect.stringContaining('Route pings older than this'));
@@ -800,7 +800,7 @@ describe('Settings help is quieter than the fields it explains (#1946)', () => {
   it('the Time blocks note is a tooltip beside its heading', () => {
     render(<BookingRulesSection data={settings()} onSave={onSave} />);
     expect(screen.getByText('Time blocks')).toBeInTheDocument();
-    expect(tipHolding(/The windows kinfolk book into\./)).not.toBeNull();
+    expect(tipHolding(/The windows Kinfolk book into\./)).not.toBeNull();
   });
 
   it('help text is drawn smaller than the field labels', () => {

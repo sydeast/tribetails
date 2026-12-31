@@ -80,7 +80,7 @@ fun AddKinScreen(
                         AuntieField(
                             value = state.name,
                             onValueChange = viewModel::updateKinName,
-                            label = "Pet Name",
+                            label = "Kin Name",
                             modifier = Modifier.fillMaxWidth(),
                         )
 

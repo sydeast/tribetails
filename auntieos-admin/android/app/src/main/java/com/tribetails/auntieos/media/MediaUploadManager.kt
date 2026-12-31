@@ -195,7 +195,7 @@ class MediaUploadManager(
             return UploadResult(
                 isSuccess = false,
                 error = body?.optJSONObject("error")?.optString("message")
-                    ?: "Cloudinary upload failed (${response.code})"
+                    ?: "The upload failed (${response.code}). Try again."
             )
         }
 
@@ -276,7 +276,7 @@ class MediaUploadManager(
         val response = httpClient.newCall(request).execute()
         val bodyText = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
-            throw IllegalStateException("Cloudinary signing failed (${response.code}): $bodyText")
+            throw IllegalStateException("The upload could not start (${response.code}): $bodyText. Try again.")
         }
         val body = JSONObject(bodyText)
         return SignedUploadAuth(
@@ -293,7 +293,7 @@ class MediaUploadManager(
             tags = body.optString("tags")
         ).also {
             if (it.cloudName.isBlank() || it.apiKey.isBlank() || it.signature.isBlank() || it.folder.isBlank()) {
-                error("Cloudinary signing response missing required fields")
+                error("The upload could not start because the setup reply was incomplete. Try again.")
             }
         }
     }

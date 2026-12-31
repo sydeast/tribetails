@@ -291,7 +291,7 @@ describe('KinTaleDetail: report resolution', () => {
     const leftTitles = Array.from(left.querySelectorAll(':scope > .den-panel > .den-panel-header .den-panel-title')).map(
       (el) => el.textContent,
     );
-    expect(leftTitles).toEqual(['The tale', 'Share with kinfolk', 'Reaction', 'Replies']);
+    expect(leftTitles).toEqual(['The tale', 'Share with Kinfolk', 'Reaction', 'Replies']);
     // The rail's facts, each off the report doc.
     expect(within(rail).getByText('Author').nextElementSibling).toHaveTextContent('Auntie Jo');
     expect(within(rail).getByText('Service').nextElementSibling).toHaveTextContent('Dog Walk');
@@ -573,7 +573,7 @@ describe('KinTaleDetail: share link', () => {
     mockStreams({ reports: { status: 'ready', data: [report({ status: 'DRAFT', sentVia: '' })] } });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByText('Share with kinfolk')).toBeNull();
+    expect(screen.queryByText('Share with Kinfolk')).toBeNull();
     expect(screen.queryByRole('button', { name: /share link/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /view as kinfolk/i })).toBeNull();
     expect(createShareLink).not.toHaveBeenCalled();
@@ -602,14 +602,14 @@ describe('KinTaleDetail: share link', () => {
  * and the photos and nothing else, matching Android's `KinfolkPreview` and the
  * scrubbed payload `share/createShareLink.ts` writes.
  */
-describe('KinTaleDetail: view as kinfolk', () => {
+describe('KinTaleDetail: view as Kinfolk', () => {
   it('renders no preview until the operator asks for one', async () => {
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
     expect(screen.queryByRole('region', { name: 'Kinfolk view' })).toBeNull();
   });
 
-  it('shows the headline and narrative a kinfolk would read, and toggles back off', async () => {
+  it('shows the headline and narrative a Kinfolk would read, and toggles back off', async () => {
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await user.click(await screen.findByRole('button', { name: /view as kinfolk/i }));
     const preview = screen.getByRole('region', { name: 'Kinfolk view' });

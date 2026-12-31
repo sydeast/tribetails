@@ -306,6 +306,17 @@ export function invoiceTermsWords(code: InvoiceTermsCode): string {
 }
 
 /**
+ * The stored terms sentence in the words a screen shows, whatever was stored
+ * (#2916). The server's `householdTermsWords` does the same on the way to the
+ * portal: an invoice made before the wording changed still carries "Due 3 days
+ * after the last visit" on its document, and is read as "the last KinCare
+ * session" without rewriting a stored document.
+ */
+export function householdTermsWords(stored: string | null): string | null {
+  if (stored === null) return null;
+  return stored.replace(/\b(first|last) visit\b/g, '$1 KinCare session');
+}
+/**
  * A stored or transported value read back as a code, or null.
  *
  * Null rather than a default: an invoice carrying legacy free-text terms has no

@@ -116,7 +116,7 @@ export function SecondaryKinfolkList({
       setEditing(null);
       load();
     } catch (err) {
-      const text = errText(err, 'The secondary kinfolk was not saved. Try again.');
+      const text = errText(err, 'The secondary Kinfolk was not saved. Try again.');
       // A refusal that names one field lands on that field, as the client's own does.
       const onField = secondaryKinfolkServerFieldErrors(text);
       if (onField !== null) setFieldErrors(onField);
@@ -135,7 +135,7 @@ export function SecondaryKinfolkList({
       setRemoveTarget(null);
       load();
     } catch (err) {
-      setRemoveError(errText(err, 'The secondary kinfolk was not removed. Try again.'));
+      setRemoveError(errText(err, 'The secondary Kinfolk was not removed. Try again.'));
     } finally {
       setRemoving(false);
     }
@@ -159,7 +159,7 @@ export function SecondaryKinfolkList({
 
   return (
     <div className="skin" data-testid="secondary-kinfolk">
-      {people.status === 'loading' && <AsyncLoading what="secondary kinfolk" />}
+      {people.status === 'loading' && <AsyncLoading what="secondary Kinfolk" />}
       {people.status === 'error' && (
         <ErrorHint>
           {people.message}{' '}
@@ -187,11 +187,11 @@ export function SecondaryKinfolkList({
           ))}
         </ul>
       )}
-      <GhostButton label="Add secondary kinfolk" onClick={() => open()} />
+      <GhostButton label="Add secondary Kinfolk" onClick={() => open()} />
 
       {editing !== null && (
         <Dialog
-          title={editing.personId === undefined ? 'Add secondary kinfolk' : 'Edit secondary kinfolk'}
+          title={editing.personId === undefined ? 'Add secondary Kinfolk' : 'Edit secondary Kinfolk'}
           onClose={() => {
             if (!saving) setEditing(null);
           }}
@@ -219,7 +219,7 @@ export function SecondaryKinfolkList({
             </label>
             <span id="skin-email-err" className="skin__fielderr">{fieldErrors.email ?? ''}</span>
           </fieldset>
-          <p className="skin__note">No invite is sent. Only their primary kinfolk can give them portal access.</p>
+          <p className="skin__note">No invite is sent. Only their primary Kinfolk can give them portal access.</p>
           {saveError !== null && (
             <Banner tone="error" title="Not saved">
               {saveError}

@@ -137,7 +137,7 @@ describe('KinTale engine (ported cases)', () => {
   it('conditionSummary: attribute exists is readable', () => {
     expect(
       conditionSummary(fc({ source: 'KIN_ATTRIBUTE', op: 'EXISTS', attributeKey: 'medicationHealthNotes' })),
-    ).toBe('Only show when the pet has Medications / health notes');
+    ).toBe('Only show when the Kin has Medications / health notes');
   });
 
   it('conditionSummary: service contains is readable', () => {
@@ -238,7 +238,7 @@ describe('KinTale engine (I7 household sources)', () => {
     expect(isChecklistItemVisible(catInVipHome, session(), [dog], vipHome)).toBe(false);
   });
 
-  it('adding a kinfolk arg does not change a kin-only evaluation', () => {
+  it('adding a Kinfolk arg does not change a kin-only evaluation', () => {
     const litter = item([fc({ source: 'KIN_SPECIES', op: 'EQUALS', value: 'Cat' })]);
     // same verdict with or without a household supplied
     expect(isChecklistItemVisible(litter, session(), [cat])).toBe(true);

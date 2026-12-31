@@ -310,7 +310,7 @@ describe('KinfolkEdit: the vet is not authored here any more', () => {
     await screen.findByLabelText('First name');
     expect(screen.queryByText('Vet clinic')).not.toBeInTheDocument();
   });
-  it('sends NO vet key in the save patch, so kinfolk cannot hold a second copy', async () => {
+  it('sends NO vet key in the save patch, so Kinfolk cannot hold a second copy', async () => {
     mount();
     await screen.findByLabelText('First name');
     await userEvent.type(fieldByLabel('Last name'), 's');
@@ -938,7 +938,7 @@ describe('Emergency Contacts on the edit form (#829)', () => {
     const heading = await screen.findByRole('heading', { name: 'Emergency Contacts' });
     const panel = heading.closest('section')!;
     const tip = within(panel).getByRole('tooltip', { hidden: true });
-    expect(tip).toHaveTextContent('Called only when no kinfolk can be reached.');
+    expect(tip).toHaveTextContent('Called only when no Kinfolk can be reached.');
     expect(tip).not.toBeVisible();
     await userEvent.click(within(panel).getByRole('button', { name: 'About this section' }));
     expect(tip).toBeVisible();

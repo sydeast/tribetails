@@ -934,7 +934,7 @@ export function pendingTaleRows(
         .join(' · ');
       return {
         id: d._id,
-        title: type === '' ? 'Visit report' : type,
+        title: type === '' ? 'KinTale' : type,
         blurb: firstLine === '' ? 'No copy yet' : cutWhole(firstLine, 120),
         meta,
       };

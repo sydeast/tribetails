@@ -720,7 +720,7 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   companyHolidays: checkCompanyHolidays,
   specialHours: checkSpecialHours,
   // Booking rules
-  defaultBookingMode: oneOf(BOOKING_MODES, 'Pick how kinfolk book from the list.'),
+  defaultBookingMode: oneOf(BOOKING_MODES, 'Pick how Kinfolk book from the list.'),
   defaultCalendarView: oneOf(CALENDAR_VIEWS, 'Pick a calendar view from the list.'),
   allowTimeBlockBooking: bool('Time blocks'),
   allowSpecificTimeBooking: bool('Specific times'),
@@ -741,7 +741,7 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   autoStartTrackingOnVisitStart: bool('Auto-start tracking'),
   allowClientLocationSharing: bool('Location sharing'),
   trackingAccuracy: oneOf(TRACKING_ACCURACIES, 'Pick a tracking accuracy from the list.'),
-  arrivalRadiusMeters: wholeNumber(10, 5000, 'metres'),
+  arrivalRadiusMeters: wholeNumber(10, 5000, 'meters'),
   saveRoutesForDays: wholeNumber(1, 3650, 'days'),
   defaultEtaMinutes: wholeNumber(1, 1440, 'minutes'),
   etaMinuteOptions: optionList('minutes'),

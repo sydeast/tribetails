@@ -37,7 +37,7 @@ describe('sanitizeEmailContent', () => {
   it('drops images from anywhere but our Cloudinary', () => {
     const r = clean('<p><img src="https://evil.example/x.png"></p><p>t</p>');
     expect(r.content).toBe('<p></p><p>t</p>');
-    expect(r.issues).toContain('Removed an image that is not from your Cloudinary library.');
+    expect(r.issues).toContain('Removed an image that is not from your gallery.');
   });
 
   it('refuses a token anywhere but text or href', () => {

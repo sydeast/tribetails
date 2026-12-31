@@ -265,7 +265,7 @@ private fun DraftBody(vm: KinTaleReportViewModel, report: KinCareReport, session
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         DenPanel(
             title = "Visit Notes",
-            subtitle = "This narrative is what your kinfolk reads first.",
+            subtitle = "This narrative is what your Kinfolk reads first.",
         ) {
             DraftEditorAndActions(vm = vm, report = report, session = session)
         }
@@ -334,7 +334,7 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
                 modifier = Modifier.weight(1f),
             )
             PrimaryButton(
-                label = if (vm.isSending) "Sending..." else "Send to kinfolk",
+                label = if (vm.isSending) "Sending..." else "Send to Kinfolk",
                 // #1816: Send asks first, with who the household notice reaches.
                 onClick = { vm.requestSend(session) },
                 enabled = !vm.isSending && !vm.isDeleting,
@@ -549,7 +549,7 @@ private fun ViewAsKinfolkBar(vm: KinTaleReportViewModel, report: KinCareReport) 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             GhostButton(
-                label = if (vm.viewAsKinfolk) "Exit preview" else "View as kinfolk",
+                label = if (vm.viewAsKinfolk) "Exit preview" else "View as Kinfolk",
                 onClick = { vm.toggleViewAsKinfolk() },
                 leading = {
                     Icon(
@@ -582,7 +582,7 @@ private fun ViewAsKinfolkBar(vm: KinTaleReportViewModel, report: KinCareReport) 
                 icon = Lucide.Eye,
                 body = {
                     Text(
-                        "Previewing this KinTale as your kinfolk sees it. Admin controls are hidden.",
+                        "Previewing this KinTale as your Kinfolk sees it. Admin controls are hidden.",
                         style = AuntieTheme.typography.bodyMedium,
                         color = c.textPrimary,
                     )
@@ -604,7 +604,7 @@ private fun ShareLinkDialog(vm: KinTaleReportViewModel) {
     AuntieDialog(
         visible = vm.shareDialogOpen,
         title = "Share this KinTale",
-        hint = "A read-only public link your kinfolk can open. No sign-in required.",
+        hint = "A read-only public link your Kinfolk can open. No sign-in required.",
         onDismiss = { vm.dismissShareDialog() },
         maxWidth = 520.dp,
         closeIcon = Lucide.X,
@@ -724,7 +724,7 @@ private fun CommentThread(vm: KinTaleReportViewModel, report: KinCareReport, rea
                 value = vm.commentDraft,
                 onValueChange = { vm.updateCommentDraft(it) },
                 label = if (vm.replyTargetId != null) "Your reply" else "Add a comment",
-                placeholder = "Write a note back to the kinfolk...",
+                placeholder = "Write a note back to the Kinfolk...",
                 minLines = 3,
                 isError = vm.commentError != null,
                 modifier = Modifier.fillMaxWidth(),
@@ -837,7 +837,7 @@ private fun ReportCover(report: KinCareReport) {
                 color = c.background,
             )
             val author = report.authorDisplayName.ifBlank { "Auntie" }
-            val recipient = report.kinfolkName.ifBlank { "your kinfolk" }
+            val recipient = report.kinfolkName.ifBlank { "your Kinfolk" }
             if (report.title.isNotBlank()) {
                 // Auntie-authored headline carries the cover; the from-line is
                 // demoted to a smaller sub-line beneath it.
