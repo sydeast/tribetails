@@ -20,12 +20,14 @@ import kotlinx.serialization.json.jsonPrimitive
  * and the admin web (auntieos-admin/src/lib/householdVisitTime.test.ts).
  */
 class HouseholdVisitTimeTest {
-    private val table: JsonObject by lazy {
+    private val table: JsonObject by lazy { fixture("householdVisitTime.json") }
+
+    private fun fixture(name: String): JsonObject {
         var dir: File? = File("").absoluteFile
         while (dir != null && !(File(dir, "mytribe").isDirectory && File(dir, "auntieos-admin").isDirectory)) dir = dir.parentFile
-        val file = File(dir ?: error("repo root not found"), "mytribe/functions/test/fixtures/householdVisitTime.json")
+        val file = File(dir ?: error("repo root not found"), "mytribe/functions/test/fixtures/$name")
         assertTrue(file.isFile, "shared case table missing at ${file.absolutePath}")
-        Json.parseToJsonElement(file.readText()).jsonObject
+        return Json.parseToJsonElement(file.readText()).jsonObject
     }
 
     private fun blocksOf(raw: kotlinx.serialization.json.JsonArray): List<TimeBlockDefinition> = raw.map { e ->
@@ -44,6 +46,21 @@ class HouseholdVisitTimeTest {
         return h * 60 + m
     }
 
+    private fun settingsFor(c: JsonObject): HouseholdVisitTime.Settings {
+        val settingsRef = c["settings"]!!
+        val mode: JsonObject =
+            if (settingsRef is JsonObject) settingsRef else table[settingsRef.jsonPrimitive.content]!!.jsonObject
+        val starts = c["serviceStartTimeBooking"]?.jsonObject
+            ?.mapValues { it.value.jsonPrimitive.booleanOrNull == true }.orEmpty()
+        return HouseholdVisitTime.Settings(
+            allowTimeBlockBooking = mode["allowTimeBlockBooking"]?.jsonPrimitive?.booleanOrNull,
+            allowSpecificTimeBooking = mode["allowSpecificTimeBooking"]?.jsonPrimitive?.booleanOrNull,
+            defaultBookingMode = mode["defaultBookingMode"]?.jsonPrimitive?.contentOrNull,
+            timeBlocks = blocksOf((c["blocks"] ?: table["blocks"]!!).jsonArray),
+            startTimeServiceIds = HouseholdVisitTime.startTimeServiceIds(starts),
+        )
+    }
+
     @Test
     fun runsEveryCaseInTheSharedTable() {
         val cases = table["cases"]!!.jsonArray
@@ -51,18 +68,7 @@ class HouseholdVisitTimeTest {
         for (e in cases) {
             val c = e.jsonObject
             val name = c["name"]!!.jsonPrimitive.content
-            val settingsRef = c["settings"]!!
-            val mode: JsonObject =
-                if (settingsRef is JsonObject) settingsRef else table[settingsRef.jsonPrimitive.content]!!.jsonObject
-            val starts = c["serviceStartTimeBooking"]?.jsonObject
-                ?.mapValues { it.value.jsonPrimitive.booleanOrNull == true }.orEmpty()
-            val s = HouseholdVisitTime.Settings(
-                allowTimeBlockBooking = mode["allowTimeBlockBooking"]?.jsonPrimitive?.booleanOrNull,
-                allowSpecificTimeBooking = mode["allowSpecificTimeBooking"]?.jsonPrimitive?.booleanOrNull,
-                defaultBookingMode = mode["defaultBookingMode"]?.jsonPrimitive?.contentOrNull,
-                timeBlocks = blocksOf((c["blocks"] ?: table["blocks"]!!).jsonArray),
-                startTimeServiceIds = HouseholdVisitTime.startTimeServiceIds(starts),
-            )
+            val s = settingsFor(c)
             val expect = c["expect"]!!.jsonObject
             assertEquals(expect["mode"]!!.jsonPrimitive.content, HouseholdVisitTime.servedMode(s), name)
             val visit = c["visit"]!!.jsonObject
@@ -98,15 +104,26 @@ class HouseholdVisitTimeTest {
     )
     private val chicago = TimeZone.of("America/Chicago")
 
+    /** #2906: a card prints the block only when the visit's time is inside one. */
     @Test
-    fun cardLabelNamesTheBlockTheHouseholdSeesForAMovedVisit() {
-        // #2034: a Midday booking moved to 12:30 stays Midday; moved to 16:30 it is Evening.
-        assertEquals("Midday", HouseholdVisitTime.cardBlockLabel("2026-11-17T18:30:00Z", "Walk", blocksMode, chicago))
-        assertEquals("Evening", HouseholdVisitTime.cardBlockLabel("2026-11-17T22:30:00Z", "Walk", blocksMode, chicago))
-        // The tie: 15:30 is 30 minutes from Midday's end and Evening's start.
-        assertEquals("Midday", HouseholdVisitTime.cardBlockLabel("2026-11-17T21:30:00Z", "Walk", blocksMode, chicago))
+    fun cardLabelRunsEveryCaseInTheSharedAdminTable() {
+        val cases = fixture("officeVisitBlock.json")["cases"]!!.jsonArray
+        assertTrue(cases.size >= 20, "read ${cases.size} cases; a missing table would pass vacuously")
+        for (e in cases) {
+            val c = e.jsonObject
+            val visit = c["visit"]!!.jsonObject
+            val time = visit["localTime"]!!.jsonPrimitive.contentOrNull
+            // Stored both ways: the business's bare wall clock, and an instant that carries its zone (CST).
+            val stored = if (time == null) listOf("") else listOf("2026-11-17T$time:00", "2026-11-17T$time:00-06:00")
+            for (start in stored) {
+                assertEquals(
+                    c["expect"]!!.jsonPrimitive.contentOrNull,
+                    HouseholdVisitTime.cardBlockLabel(start, visit["serviceId"]?.jsonPrimitive?.contentOrNull, settingsFor(c), chicago),
+                    "${c["name"]!!.jsonPrimitive.content} ($start)",
+                )
+            }
+        }
     }
-
     @Test
     fun cardLabelNamesNoBlockInExactTimesModeOrForAStartTimeKinCare() {
         assertNull(HouseholdVisitTime.cardBlockLabel("2026-11-17T18:30:00Z", "Walk", exactMode, chicago))
