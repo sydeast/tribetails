@@ -124,10 +124,9 @@ export const TEMPLATE_FIELDS: Record<string, readonly string[]> = {
   // #1859: the daily digest (scheduled/errorDailyDigest.ts) is a direct send
   // with a repo copy, so its stored old-format subject (an em dash) can be
   // replaced by Template Import. The sender still passes `summary` for that stored
-  // copy; the repo copy prints `failureList` instead (its html part has no
-  // line breaks, and a loop would lock the email in the editor), so `summary`
-  // is not a field here.
-  'error.daily-digest': ['date', 'failureList', 'sentryUrl', 'total'],
+  // copy; the repo copy walks `failures` instead (an html part has no line
+  // breaks), so `summary` is not a field here.
+  'error.daily-digest': ['date', 'failures', 'sentryUrl', 'total'],
   'invoice.charge.failed': ['invoiceNumber', 'kinfolkName', 'link'],
   'invoice.new': ['amount', 'dueDate', 'invoiceNumber', 'isQuote', 'kinfolkName', 'kinName', 'link'],
   'invoice.overdue': ['bookingDate', 'kinfolkName', 'kinName', 'link'],

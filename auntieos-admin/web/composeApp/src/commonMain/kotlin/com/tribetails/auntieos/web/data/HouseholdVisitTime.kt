@@ -11,7 +11,7 @@ import kotlinx.datetime.toLocalDateTime
  * rule (`mytribe/functions/src/lib/bookingTimeBlocks.ts`: `storedBookingMode`,
  * `resolveBookingPolicy`, `householdBlockFor`) and from the admin web copy
  * (`auntieos-admin/src/lib/householdVisitTime.ts`). The portal is told by the
- * server; the console's own cards use this copy so they name the same block.
+ * server; this copy lets the console know it.
  * Every copy runs the shared case table in
  * `mytribe/functions/test/fixtures/householdVisitTime.json`.
  *
@@ -19,6 +19,9 @@ import kotlinx.datetime.toLocalDateTime
  * (2026-11-12). In Time Blocks mode the household sees only blocks, and a clock
  * time the office booked in no block is shown as "The nearest block"
  * (2026-11-13). In Exact times mode it sees the clock.
+ *
+ * #2906: the console's own cards are a different question, [cardBlockLabel]:
+ * they print the block BESIDE the time, so a time in no block stands alone.
  */
 object HouseholdVisitTime {
     /** Wire values, as `defaultBookingMode` stores them. */
@@ -138,16 +141,23 @@ object HouseholdVisitTime {
     }
 
     /**
-     * The block for a business-local minute of the day: the booked block when the
-     * start is inside it, else the first block containing it, else the nearest by
-     * distance to the closer edge; a TIE goes to the earlier block.
+     * The block holding a business-local minute of the day, start-inclusive and
+     * end-exclusive: the booked block when the minute is inside it, else the
+     * first that contains it, else null.
+     */
+    private fun containingBlockForMinutes(minutes: Int, storedBlockId: String, blocks: List<Block>): Block? {
+        val holding = blocks.filter { minutes >= it.start && minutes < it.end }
+        return holding.firstOrNull { it.id == storedBlockId } ?: holding.firstOrNull()
+    }
+
+    /**
+     * The HOUSEHOLD's block for a business-local minute of the day: the block
+     * containing it, else the nearest by distance to the closer edge; a TIE goes
+     * to the earlier block.
      */
     fun nearestBlockForMinutes(minutes: Int, storedBlockId: String, blocks: List<Block>): Block? {
         if (blocks.isEmpty()) return null
-        fun inside(b: Block) = minutes >= b.start && minutes < b.end
-        val booked = if (storedBlockId.isEmpty()) null else blocks.firstOrNull { it.id == storedBlockId }
-        if (booked != null && inside(booked)) return booked
-        blocks.firstOrNull(::inside)?.let { return it }
+        containingBlockForMinutes(minutes, storedBlockId, blocks)?.let { return it }
         var best = blocks.first()
         var bestDistance = Int.MAX_VALUE
         for (b in blocks) {
@@ -180,15 +190,21 @@ object HouseholdVisitTime {
     }
 
     /**
-     * #2034: the block name a Bookings or Auntie Time card shows for a session:
-     * the block the HOUSEHOLD sees for it, decided by the rule above on the
-     * business clock, so a visit the office moved names where it now is. Null in
-     * Exact times mode (the household sees the clock, so the card names no
-     * block), for a start-time KinCare, and when the start cannot be read.
+     * #2906: the block name a Bookings or Auntie Time card prints beside a
+     * session's time, the one rule on this client (server `officeBlockFor`): the
+     * block whose window holds the start, or null, and the card then shows the
+     * time alone. Null too in Exact times mode, for a start-time KinCare, and
+     * when the start cannot be read. Only the start decides, so a night that runs
+     * past midnight goes by when it begins. Never for anything a household reads.
      * [serviceName] is the catalog name the card already resolved.
      */
-    fun cardBlockLabel(startTime: String, serviceName: String?, settings: Settings, businessZone: TimeZone): String? =
-        householdBlockForMinutes(businessMinutesOf(startTime, businessZone), null, serviceName, settings)?.label
+    fun cardBlockLabel(startTime: String, serviceName: String?, settings: Settings, businessZone: TimeZone): String? {
+        if (servedMode(settings) != TIME_BLOCK) return null
+        if (serviceName != null && serviceName in settings.startTimeServiceIds) return null
+        val minutes = businessMinutesOf(startTime, businessZone) ?: return null
+        return containingBlockForMinutes(minutes, "", usableBlocks(settings.timeBlocks, settings.defaultBlockHours))?.label
+    }
+
     /**
      * A session's stored `startTime` as a business-local minute of the day. An
      * instant that carries its zone ("...Z", "...-05:00") is read on [businessZone];

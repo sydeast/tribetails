@@ -1070,8 +1070,22 @@ internal fun selectAllTargets(
     notificationsForFilter(all, filter, pendingRequests).map { it.id }.toSet()
 
 /**
- * [NOTIF_DECISION_FILTER] (#1945) shows the rows offering Approve and Deny, the
- * same rows the "Needs a decision" tile counts, read against [pendingRequests]
+ * #2944: one row per waiting request, the first notice in [all] about it. The
+ * screen passes [all] newest first, so that is the newest. Two notices about one
+ * request are one decision, and the tile counts requests. As admin web's
+ * `notificationsNeedingDecision`. Pure; unit-tested.
+ */
+internal fun notificationsNeedingDecision(
+    all: List<NotificationEntry>,
+    pendingRequests: Set<String>?,
+): List<NotificationEntry> =
+    all.mapNotNull { entry -> waitingRequestOf(entry, pendingRequests)?.let { it to entry } }
+        .distinctBy { it.first }
+        .map { it.second }
+
+/**
+ * [NOTIF_DECISION_FILTER] (#1945) shows one row per request offering Approve
+ * and Deny ([notificationsNeedingDecision]), read against [pendingRequests]
  * (the live queue). Nothing while that queue is not known.
  */
 internal fun notificationsForFilter(
@@ -1082,7 +1096,7 @@ internal fun notificationsForFilter(
     when (filter) {
         null -> all
         NOTIF_UNREAD_FILTER -> all.filter { isNotificationUnread(it) }
-        NOTIF_DECISION_FILTER -> all.filter { applicableNotificationActions(it, pendingRequests).canApproveDeny }
+        NOTIF_DECISION_FILTER -> notificationsNeedingDecision(all, pendingRequests)
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }
     }
 
