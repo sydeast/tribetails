@@ -49,12 +49,12 @@ describe('formatWhen (KinTales, Notifications, Tribal Intel)', () => {
   });
 });
 describe('humanizeDate (invoice rows, Link visits)', () => {
-  it('omits the year for today\'s year and names it otherwise', () => {
-    expect(humanizeDate('2026-07-02', '2026-11-09')).toBe('Jul 2');
+  it('names the year, this year or another (#2914)', () => {
+    expect(humanizeDate('2026-07-02', '2026-11-09')).toBe('Jul 2, 2026');
     expect(humanizeDate('2025-07-02', '2026-11-09')).toBe('Jul 2, 2025');
   });
   it('compares calendar dates, so Dec 31 vs Jan 1 does not drift with a zone', () => {
-    expect(humanizeDate('2026-12-31', '2026-12-31')).toBe('Dec 31');
+    expect(humanizeDate('2026-12-31', '2026-12-31')).toBe('Dec 31, 2026');
     expect(humanizeDate('2026-12-31', '2027-01-01')).toBe('Dec 31, 2026');
   });
   it('shows an unreadable date as stored', () => {

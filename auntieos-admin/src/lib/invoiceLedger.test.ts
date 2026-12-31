@@ -39,14 +39,14 @@ function session(over: Partial<GetInvoiceLedgerResultSession> = {}): GetInvoiceL
 describe('paymentDayLabel', () => {
   it('#1968: reads the payment on the business clock, never the UTC day', () => {
     // 8:30 PM on Jul 20 in Chicago; its first ten characters say Jul 21.
-    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'America/Chicago')).toBe('2026-07-20');
+    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'America/Chicago')).toBe('Jul 20, 2026');
     // The same instant east of UTC is the 21st.
-    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'Europe/Berlin')).toBe('2026-07-21');
+    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'Europe/Berlin')).toBe('Jul 21, 2026');
     // No zone given: the server's default, America/Chicago.
-    expect(paymentDayLabel('2026-07-21T01:30:00Z')).toBe('2026-07-20');
+    expect(paymentDayLabel('2026-07-21T01:30:00Z')).toBe('Jul 20, 2026');
     // A bare day is that day; unreadable text keeps its first ten characters.
-    expect(paymentDayLabel('2026-07-20')).toBe('2026-07-20');
-    expect(paymentDayLabel('July 20th, paid by check')).toBe('July 20th,');
+    expect(paymentDayLabel('2026-07-20')).toBe('Jul 20, 2026');
+    expect(paymentDayLabel('July 20th, paid by check')).toBe('July 20th, paid by check');
   });
   it('says a payment carries no date rather than rendering a blank', () => {
     expect(paymentDayLabel(null)).toBe('no date recorded');
@@ -90,14 +90,14 @@ describe('sessionDayLabel', () => {
     // Started 9 PM Jul 10 in Chicago, finished 12:30 AM Jul 11: one visit, Jul 10.
     expect(
       sessionDayLabel({ completedAt: '2026-07-11T05:30:00Z', startTime: '2026-07-11T02:00:00Z' }, 'America/Chicago'),
-    ).toBe('2026-07-10');
+    ).toBe('Jul 10, 2026');
     expect(sessionDayLabel({ completedAt: null, startTime: '2026-07-10T14:00:00Z' }, 'America/Chicago')).toBe(
-      '2026-07-10',
+      'Jul 10, 2026',
     );
   });
   it('falls back to completedAt only when the visit has no start on file', () => {
     expect(sessionDayLabel({ completedAt: '2026-07-11T02:00:00Z', startTime: '' }, 'America/Chicago')).toBe(
-      '2026-07-10',
+      'Jul 10, 2026',
     );
   });
   it('names the unplaceable visit rather than showing a blank', () => {

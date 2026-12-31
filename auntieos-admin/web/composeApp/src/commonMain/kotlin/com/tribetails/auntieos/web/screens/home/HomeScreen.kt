@@ -1031,10 +1031,14 @@ internal fun TodaysPackOverdueRow(label: String, onClick: () -> Unit) {
  * the word is constant; the stored status printed PENDING or GENERATED and
  * disagreed with KinTales > Drafts. Pure; tested.
  */
-internal fun taleRowMeta(draft: GeneratedDraft): String = buildString {
+internal fun taleRowMeta(
+    draft: GeneratedDraft,
+    zone: kotlinx.datetime.TimeZone = kotlinx.datetime.TimeZone.currentSystemDefault(),
+): String = buildString {
     append("DRAFT")
     if (draft.household().isNotBlank()) append(" · ${draft.household()}")
-    if (draft.created().isNotBlank()) append(" · ${draft.created().take(10)}")
+    // #2914: "Nov 10, 2026", not the first ten characters of the stored stamp.
+    com.tribetails.auntieos.web.ui.AdminTime.stampDay(draft.created(), zone)?.let { append(" · $it") }
 }
 /**
  * #1850: the line under "KinTales to review": what its number counts, never a

@@ -16,7 +16,7 @@ import {
 } from '../lib/kinTaleList';
 import { PERSONALIZE_MESSAGE_TYPES } from '../lib/personalizeCompose';
 import { SENDING_STATUS } from '../lib/kinTaleFormat';
-import { tsToDate } from '../lib/time';
+import { formatStampDay } from '../lib/time';
 import { cutWhole } from '../lib/cutText';
 
 export interface CommunicateSavedDraftsProps {
@@ -40,8 +40,7 @@ function standingWord(draft: GeneratedDraftRow, nowMs: number): string {
 }
 
 function dayOf(draft: GeneratedDraftRow): string {
-  const d = tsToDate(draftCreatedAt(draft));
-  return d === null ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatStampDay(draftCreatedAt(draft)) ?? '';
 }
 
 /**

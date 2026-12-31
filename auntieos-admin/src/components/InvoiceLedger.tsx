@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { Link } from '@tanstack/react-router';
 import type { GetInvoiceLedgerResult } from '../contracts/invoiceContracts.generated';
 import { formatCentsUsd } from '../lib/invoiceReconcile';
+import { humanizeDate } from '../lib/invoiceFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { useBusinessZone } from '../lib/useBusinessZone';
 import {
@@ -259,7 +260,7 @@ function PaymentsPanel({
                 const appliedTo = ledgerRowAppliedLabel(row);
                 return (
                   <tr key={row.paymentId}>
-                    <td>{row.date.trim() === '' ? 'no date recorded' : row.date}</td>
+                    <td>{row.date.trim() === '' ? 'no date recorded' : humanizeDate(row.date)}</td>
                     {/* THE WHOLE SUM COLLECTED, tip included. Not amount + tip:
                         on the operator's real data the tip is already inside this
                         figure, and adding them counts the gratuity twice.

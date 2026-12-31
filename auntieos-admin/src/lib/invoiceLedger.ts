@@ -5,6 +5,7 @@ import type {
 } from '../contracts/invoiceContracts.generated';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from './bookingFormat';
 import { serviceDayOf, TERMS_FALLBACK_TIME_ZONE } from './invoiceTerms';
+import { formatCalendarDay } from './time';
 
 /**
  * The pure reading rules for `getInvoiceLedger`'s answer.
@@ -36,9 +37,18 @@ export function visitBusinessDay(raw: string | null | undefined, timeZone: strin
  */
 export function paymentDayLabel(paidAt: string | null, timeZone: string = TERMS_FALLBACK_TIME_ZONE): string {
   const day = visitBusinessDay(paidAt, timeZone);
-  return day === '' ? 'no date recorded' : day;
+  if (day === '') return 'no date recorded';
+  return dayLabelOrStored(day, paidAt);
 }
 
+/**
+ * A business day (`2026-07-20`) as the admin writes it ("Jul 20, 2026"). A stamp
+ * that names no day (`July 20th, paid by check`) is shown as it was stored, in
+ * full, never cut to its first ten characters.
+ */
+function dayLabelOrStored(day: string, stored: string | null | undefined): string {
+  return formatCalendarDay(day) ?? (stored ?? day).trim();
+}
 /** The stored method word for a checkout payment. Never shown. */
 const STORED_CHECKOUT_METHOD = 'stripe';
 
@@ -79,8 +89,9 @@ export function sessionDayLabel(
   session: Pick<GetInvoiceLedgerResultSession, 'completedAt' | 'startTime'>,
   timeZone: string = TERMS_FALLBACK_TIME_ZONE,
 ): string {
+  const raw = (session.startTime ?? '').trim() !== '' ? session.startTime : session.completedAt;
   const day = visitBusinessDay(session.startTime, timeZone) || visitBusinessDay(session.completedAt, timeZone);
-  return day === '' ? 'no date on the visit' : day;
+  return day === '' ? 'no date on the visit' : dayLabelOrStored(day, raw);
 }
 
 /**

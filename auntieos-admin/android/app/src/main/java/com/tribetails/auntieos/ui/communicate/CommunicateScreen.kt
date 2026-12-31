@@ -2063,6 +2063,7 @@ internal fun humanizeDate(date: String, currentYear: Int = java.time.LocalDate.n
     return runCatching {
         val d = java.time.LocalDate.parse(iso)
         val month = d.month.name.lowercase().replaceFirstChar { it.uppercase() }.take(3)
-        if (d.year == currentYear) "$month ${d.dayOfMonth}" else "$month ${d.dayOfMonth}, ${d.year}"
+        // #2914: always with the year; [currentYear] no longer changes it.
+        "$month ${d.dayOfMonth}, ${d.year}"
     }.getOrDefault(date.trim())
 }

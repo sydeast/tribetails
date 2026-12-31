@@ -43,7 +43,7 @@ class MediaCellRenderTest {
             )()
         }
         onNodeWithText("Profile").assertIsDisplayed()
-        onNodeWithText("2026-05-27 · Jo").assertIsDisplayed()
+        onNodeWithText("May 27, 2026 · Jo").assertIsDisplayed()
     }
 
     @Test
@@ -58,7 +58,7 @@ class MediaCellRenderTest {
                 ),
             )()
         }
-        onNodeWithText("2026-05-27").assertIsDisplayed()
+        onNodeWithText("May 27, 2026").assertIsDisplayed()
     }
 
     @Test
@@ -75,6 +75,6 @@ class MediaCellRenderTest {
         }
         // Negative: the "Profile" badge must be ABSENT on a non-profile cell.
         onAllNodesWithText("Profile").assertCountEquals(0)
-        onNodeWithText("2026-05-27 · Jo").assertIsDisplayed()
+        onNodeWithText("May 27, 2026 · Jo").assertIsDisplayed()
     }
 }
