@@ -86,11 +86,12 @@ export async function errorDailyDigestCore(now: Date): Promise<ErrorDailyDigestR
   await sendFromTemplate('error.daily-digest', process.env.AUNTIE_NOTIFY_EMAIL, {
     date: now.toISOString().slice(0, 10),
     summary: `Total: ${snap.size}\n${lines}${truncationNote}`,
-    // #1859: the repo copy prints `failureList`, because newlines in `summary`
-    // collapse in an email's html part. `summary` stays for the stored
-    // old-format copy until it is replaced.
+    // #2954: the repo copy walks `failures` with {{#each}}, one list item per
+    // failure. Handlebars escapes each item in the html part, so an error
+    // message cannot add markup, and no template needs a raw (triple-stash)
+    // value. `summary` stays for the stored old-format copy until it is replaced.
     total: snap.size,
-    failureList: [...lineList, ...(truncated ? [truncationText] : [])].join(' | '),
+    failures: [...lineList, ...(truncated ? [truncationText] : [])],
     sentryUrl: process.env.SENTRY_DASHBOARD_URL ?? '',
   });
 

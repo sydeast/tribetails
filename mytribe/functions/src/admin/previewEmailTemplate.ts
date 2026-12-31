@@ -67,6 +67,8 @@ const LIST_FIELDS: Readonly<Record<string, (field: string) => unknown>> = {
       date: `[${field}.${i}.date]`,
       time: `[${field}.${i}.time]`,
     })),
+  // #2954: the daily error digest's failures, one string each.
+  failures: (field) => Array.from({ length: 3 }, (_, i) => `[${field}.${i}]`),
 };
 
 /** Sample merge data for a catalog key's known fields, so a preview never shows a raw `{{token}}`. */

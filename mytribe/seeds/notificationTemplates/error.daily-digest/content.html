@@ -1,1 +1,1 @@
-<p>{{total}} failed in the last 24 hours, up to {{date}}.</p><p>{{failureList}}</p><p>Sentry: {{sentryUrl}}</p>
+<p>{{total}} failed in the last 24 hours, up to {{date}}.</p><ul>{{#each failures}}<li>{{this}}</li>{{/each}}</ul><p>Sentry: {{sentryUrl}}</p>

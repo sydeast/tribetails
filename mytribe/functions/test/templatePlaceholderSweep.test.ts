@@ -269,7 +269,7 @@ const DIRECT_SENDS: Array<{ key: string; source: string; data: Record<string, un
       auntieReviewUrl: 'https://auntie.tribetails.com/invites/i1',
     },
   },
-  { key: 'error.daily-digest', source: 'src/scheduled/errorDailyDigest.ts', data: { date: '2026-12-30', total: 1, failureList: 'ERROR_FUNCTION_FAILURE sendInvoice: refused, not allowed (permission-denied) fid=fam1', summary: 'Total: 1\nERROR_FUNCTION_FAILURE sendInvoice: refused, not allowed (permission-denied) fid=fam1', sentryUrl: 'https://sentry.example/org' } },
+  { key: 'error.daily-digest', source: 'src/scheduled/errorDailyDigest.ts', data: { date: '2026-12-30', total: 1, failures: ['ERROR_FUNCTION_FAILURE sendInvoice: refused, not allowed (permission-denied) fid=fam1'], summary: 'Total: 1\nERROR_FUNCTION_FAILURE sendInvoice: refused, not allowed (permission-denied) fid=fam1', sentryUrl: 'https://sentry.example/org' } },
   { key: 'recovery.requested', source: 'src/recovery/requestPrimaryRecovery.ts', data: { tribeName: WORLD.householdName, method: 'email' } },
   { key: 'recovery.completed', source: 'src/admin/executePrimaryRecovery.ts', data: { tribeName: WORLD.householdName, claimUrl: CLAIM } },
 ];
