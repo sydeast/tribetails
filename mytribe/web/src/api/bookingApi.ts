@@ -191,7 +191,7 @@ export function getBookingPolicy(options?: CallOptions): Promise<GetBookingPolic
  */
 export function requestBooking(req: RequestBookingArgs): Promise<RequestBookingResult> {
   if (!req.visits || req.visits.length === 0) {
-    throw new Error('No visits to book. Check the days and weeks.');
+    throw new Error('No KinCare sessions to book. Check the days and weeks.');
   }
   if (!req.idempotencyKey) {
     // #644: refused rather than silently sent unkeyed. This call opts into a

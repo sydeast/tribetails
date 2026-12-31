@@ -201,7 +201,7 @@ export function PushPrompt({
             <b>Finish turning on notifications</b>
           ) : (
             <>
-              <b>Get notified about visits</b>
+              <b>Get notified about KinCare</b>
               <p>Know the moment your Auntie checks in, sends a KinTale, or replies to a message.</p>
             </>
           )}

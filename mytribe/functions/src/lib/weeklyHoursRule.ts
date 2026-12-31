@@ -56,7 +56,7 @@ export interface WeeklyHoursNightCandidate {
 
 /** The closed-day sentence, shared by the instant and the date paths so they cannot drift. */
 function closedDaySentence(dayName: string): string {
-  return `We are closed on ${dayName}s. Pick another day for this visit.`;
+  return `We are closed on ${dayName}s. Pick another day for this KinCare session.`;
 }
 
 /**

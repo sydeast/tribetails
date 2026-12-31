@@ -599,7 +599,7 @@ describe('createInvoice structured terms', () => {
     );
     const written = ctx.writes.find((w) => w.path.startsWith('invoices/'));
     expect(written?.data.dueDate).toBe('2026-06-16');
-    expect(written?.data.terms).toBe('Due 7 days after the last visit');
+    expect(written?.data.terms).toBe('Due 7 days after the last KinCare session');
   });
   it('REFUSES a due date that disagrees with the terms, naming both dates', async () => {
     const ctx = buildDbMock({});
@@ -666,7 +666,7 @@ describe('createInvoice structured terms', () => {
     const written = ctx.writes.find((w) => w.path.startsWith('invoices/'));
     expect(written?.data.dueDate).toBe('2026-06-13');
     expect(written?.data.termsCode).toBe('net_7_before_first_visit');
-    expect(written?.data.terms).toBe('Due 7 days before the first visit');
+    expect(written?.data.terms).toBe('Due 7 days before the first KinCare session');
   });
   it('#1966 review: terms that land before the invoice date make it due on receipt, so it is not overdue on arrival', async () => {
     const ctx = buildDbMock({
@@ -778,7 +778,7 @@ describe('createInvoice payment terms setting', () => {
     await createInvoiceHandler(req({ ...bare, sessionIds: ['s1', 's2'] }));
     const written = ctx.writes.find((w) => w.path.startsWith('invoices/'));
     expect(written?.data.termsCode).toBe('net_14_after_last_visit');
-    expect(written?.data.terms).toBe('Due 14 days after the last visit');
+    expect(written?.data.terms).toBe('Due 14 days after the last KinCare session');
     expect(written?.data.dueDate).toBe('2026-06-23');
   });
   it('reads a stored value that is not a setting option as due on receipt', async () => {

@@ -46,7 +46,7 @@ class HomeScreenPushCardTest {
         val coordinator = PushRegistrationCoordinator(PortalApi(fake), "test-mytribe", tokenProvider = { "t" }, logger = {}, permissionGate = gate)
         setThemedContent { HomeScreen("The Foster", "demo-1", PortalApi(fake), pushCoordinator = coordinator) }
         waitForIdle()
-        onNodeWithText("Get notified about visits").assertExists()
+        onNodeWithText("Get notified about KinCare").assertExists()
         onNodeWithTag("device-push-enable").performClick()
         assertEquals(1, gate.requests)
         onNodeWithTag("device-push-dismiss").performClick()

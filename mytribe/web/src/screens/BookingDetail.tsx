@@ -118,7 +118,7 @@ export function BookingDetail() {
   // window) passes again on a replay, so a second attempt is a second note.
   const addNote = usePortalMutation({
     mutationFn: (body: string) => {
-      if (!found?.batchId) throw new Error('This visit is not linked to a booking yet, so notes are not available.');
+      if (!found?.batchId) throw new Error('This KinCare session is not linked to a booking yet, so notes are not available.');
       return addBookingNote(found.kinfolkId, found.batchId, found.id, body);
     },
     onSuccess: async () => {
@@ -138,7 +138,7 @@ export function BookingDetail() {
   // is a set/merge of fixed fields, so a replay cannot stack requests.
   const cancelVisit = usePortalMutation({
     mutationFn: async (reason: string) => {
-      if (!found?.batchId) throw new Error('This visit is not linked to a booking yet, so it cannot be cancelled here.');
+      if (!found?.batchId) throw new Error('This KinCare session is not linked to a booking yet, so it cannot be cancelled here.');
       try {
         return await requestBookingCancellation(found.kinfolkId, found.batchId, found.id, reason);
       } catch (err) {
@@ -168,7 +168,7 @@ export function BookingDetail() {
   // the sentence `onError` shows. It cannot stack two proposed times.
   const reschedule = usePortalMutation({
     mutationFn: async (p: RescheduleProposal) => {
-      if (!found?.batchId) throw new Error('This visit is not linked to a booking yet, so it cannot be moved here.');
+      if (!found?.batchId) throw new Error('This KinCare session is not linked to a booking yet, so it cannot be moved here.');
       try {
         return await requestBookingReschedule(found.kinfolkId, found.batchId, found.id, p.startMs, rescheduleReason, p.timeBlockId);
       } catch (err) {
@@ -381,7 +381,7 @@ export function BookingDetail() {
                         business sells by length of visit, so the word is a duration. */}
                     <div className="lab">KinCare Duration</div>
                     <div className="val">
-                      {serviceLabelOf(found) ?? 'Visit'}
+                      {serviceLabelOf(found) ?? 'KinCare'}
                       <small>{visitWhenLine(found)}</small>
                     </div>
                   </div>
@@ -482,7 +482,7 @@ export function BookingDetail() {
                   <>
                     <h3 className="title">Leave a note for {auntieLabel}</h3>
                     <p className="sub" style={{ marginBottom: 14 }}>
-                      Anything you want them to know before this visit.
+                      Anything you want them to know before this KinCare session.
                     </p>
                     <textarea
                       className={`note-ta${addNote.isError ? ' err' : ''}`}
@@ -522,13 +522,13 @@ export function BookingDetail() {
                     </div>
                   </>
                 ) : (
-                  <p className="sub">This visit isn&rsquo;t linked to a booking yet, so notes aren&rsquo;t available here.</p>
+                  <p className="sub">This KinCare session isn&rsquo;t linked to a booking yet, so notes aren&rsquo;t available here.</p>
                 )}
               </section>
             )}
             {completed && (
-              <section className="glass card d4" aria-label="After the visit" data-testid="after-visit">
-                <div className="sectlabel">After the visit</div>
+              <section className="glass card d4" aria-label="After the KinCare session" data-testid="after-visit">
+                <div className="sectlabel">After the KinCare session</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                   {found.kinTaleId && (
                     <Link className="btn ghost block" to="/kintales" search={{ tale: found.kinTaleId }}>
@@ -542,18 +542,18 @@ export function BookingDetail() {
                   )}
                   {!found.kinTaleId && !found.invoiceId && replayRoute.length === 0 && visits.isLoading === false && (
                     <p className="sub" style={{ margin: 0 }}>
-                      Nothing has been sent for this visit yet.
+                      Nothing has been sent for this KinCare session yet.
                     </p>
                   )}
                   {sessionId !== null && visits.isLoading && (
-                    <LoadingLine what="the visit replay" retry={() => void visits.refetch()}>
-                      Looking for the visit replay&hellip;
+                    <LoadingLine what="the KinCare replay" retry={() => void visits.refetch()}>
+                      Looking for the KinCare replay&hellip;
                     </LoadingLine>
                   )}
                 </div>
                 {replayRoute.length > 0 && (
                   <div className="visit-replay-panel" data-testid="visit-replay">
-                    <div className="sectlabel">Visit Replay</div>
+                    <div className="sectlabel">KinCare Replay</div>
                     <RouteMap
                       route={replayRoute}
                       distanceMeters={replay?.gpsSummary?.distanceMeters}
@@ -574,7 +574,7 @@ export function BookingDetail() {
                   <div className="d">{visitTile(found).day}</div>
                 </div>
                 <div className="info">
-                  <b>{visitTitleOf(found) ?? 'Visit'}</b>
+                  <b>{visitTitleOf(found) ?? 'KinCare'}</b>
                   <small>{bookingSubtitle(found)}</small>
                   {found.address && (
                     <small className="bk-address" data-testid="visit-address">
@@ -605,7 +605,7 @@ export function BookingDetail() {
                     {found.rescheduleRequestStatus === 'accepted' && found.status !== 'cancelled' && (
                       <div className="note" role="status" data-testid="reschedule-accepted">
                         <span className="dot" />
-                        Your new time was accepted. This visit now shows the time you asked for.
+                        Your new time was accepted. This KinCare session now shows the time you asked for.
                         {found.rescheduleResponseNote ? ` ${found.rescheduleResponseNote}` : ''}
                       </div>
                     )}
@@ -624,7 +624,7 @@ export function BookingDetail() {
                       (proposingReschedule ? (
                         <div className="cancel-confirm" data-testid="reschedule-form">
                           <p className="sub">
-                            This proposes a new time to {businessLabel(businessName)}. The visit stays where it is until they accept.
+                            This proposes a new time to {businessLabel(businessName)}. The KinCare session stays where it is until they accept.
                           </p>
                           <ReschedulePicker
                             serviceId={found.serviceId}
@@ -641,7 +641,7 @@ export function BookingDetail() {
                             onChange={(e) => setRescheduleReason(e.target.value)}
                             disabled={reschedule.isPending}
                           />
-                          <OfflineMutationNotice phase={reschedule.phase} what="your new time" check="this visit" />
+                          <OfflineMutationNotice phase={reschedule.phase} what="your new time" check="this KinCare session" />
                           {rescheduleProblem && <div className="note-err">{`\u26A0 ${rescheduleProblem}`}</div>}
                           <button
                             className="btn purple block"
@@ -668,7 +668,7 @@ export function BookingDetail() {
                           type="button"
                           onClick={() => setProposingReschedule(true)}
                         >
-                          {'\u{1F4C5}'} Reschedule visit
+                          {'\u{1F4C5}'} Reschedule KinCare
                         </button>
                       ))}
                   </>
@@ -684,20 +684,20 @@ export function BookingDetail() {
                     {found.cancelRequestStatus === 'accepted' && (
                       <div className="note" role="status" data-testid="cancel-accepted">
                         <span className="dot" />
-                        {`This visit is cancelled. ${found.cancelResponseNote ?? ''}`.trim()}
+                        {`This KinCare session is cancelled. ${found.cancelResponseNote ?? ''}`.trim()}
                       </div>
                     )}
                     {found.cancelRequestStatus === 'declined' && (
                       <div className="note err" role="status" data-testid="cancel-declined">
                         <span className="dot" />
-                        {`${businessLabel(businessName, { capital: true })} is keeping this visit on the books. ${found.cancelResponseNote ?? ''}`.trim()}
+                        {`${businessLabel(businessName, { capital: true })} is keeping this KinCare session on the books. ${found.cancelResponseNote ?? ''}`.trim()}
                       </div>
                     )}
                     {canRequestCancel ? (
                   confirmingCancel ? (
                     <div className="cancel-confirm">
                       <p className="sub">
-                        This asks {businessLabel(businessName)} to cancel the visit, it is not instant. It goes to their
+                        This asks {businessLabel(businessName)} to cancel the KinCare session, it is not instant. It goes to their
                         requests queue and they will accept or decline it. Add a reason if you&rsquo;d like.
                       </p>
                       <textarea
@@ -710,7 +710,7 @@ export function BookingDetail() {
                       <OfflineMutationNotice
                         phase={cancelVisit.phase}
                         what="your cancellation request"
-                        check="this visit"
+                        check="this KinCare session"
                       />
                       {cancelVisit.phase === 'failed' && (
                         <div className="note-err">

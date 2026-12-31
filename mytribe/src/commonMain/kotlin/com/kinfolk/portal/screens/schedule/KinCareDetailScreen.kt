@@ -258,7 +258,7 @@ fun KinCareDetailScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = KinfolkBrand.Navy)
             }
             Spacer(Modifier.width(KinfolkSpacing.xs))
-            Text("Visit Details", style = type.heritageTitle)
+            Text("KinCare Details", style = type.heritageTitle)
         }
 
         val b = kinCare
@@ -333,7 +333,7 @@ fun KinCareDetailScreen(
                         if (batchId == null) {
                             // canRequestReschedule() keeps the control off the
                             // screen without one, so this is belt and braces.
-                            rescheduleError = "This visit isn't linked to a booking yet."
+                            rescheduleError = "This KinCare session isn't linked to a booking yet."
                             return@KinCareDetailBody
                         }
                         scope.launch {
@@ -528,7 +528,7 @@ private fun KinCareDetailBody(
                 Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                     Text("Additional Information", style = type.heritageSection)
                     Text(
-                        "Anything Auntie should know? Editable until 3 hours before the visit starts.",
+                        "Anything Auntie should know? Editable until 3 hours before the KinCare session starts.",
                         style = type.sansMeta,
                     )
                     KinField(
@@ -541,7 +541,7 @@ private fun KinCareDetailBody(
                     )
                     if (locked) {
                         Text(
-                            "Notes locked (visit starts in under 3hr).",
+                            "Notes locked (KinCare session starts in under 3hr).",
                             style = type.sansMeta,
                             color = KinfolkBrand.SnuggleCoral,
                         )
@@ -567,7 +567,7 @@ private fun KinCareDetailBody(
                 contentPadding = PaddingValues(KinfolkSpacing.l),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
-                    Text("After the visit", style = type.heritageSection)
+                    Text("After the KinCare session", style = type.heritageSection)
                     kinCare.kinTaleId?.let { taleId ->
                         KinGhostButton(label = "Read the KinTale", onClick = { onOpenKinTale(taleId) }, modifier = Modifier.fillMaxWidth())
                     }
@@ -575,9 +575,9 @@ private fun KinCareDetailBody(
                         KinGhostButton(label = "See the invoice", onClick = { onOpenInvoice(invoiceId) }, modifier = Modifier.fillMaxWidth())
                     }
                     when {
-                        replayLoading -> com.kinfolk.portal.components.KinLoading(text = "Looking for the visit replay\u2026")
+                        replayLoading -> com.kinfolk.portal.components.KinLoading(text = "Looking for the KinCare replay\u2026")
                         replayVisit != null && replayVisit.gpsRoute.isNotEmpty() -> {
-                            Text("Visit Replay", style = type.sansLabel)
+                            Text("KinCare Replay", style = type.sansLabel)
                             com.kinfolk.portal.components.RouteMap(
                                 route = replayVisit.gpsRoute,
                                 distanceMeters = replayVisit.gpsDistanceMeters,
@@ -585,7 +585,7 @@ private fun KinCareDetailBody(
                             )
                         }
                         kinCare.kinTaleId == null && kinCare.invoiceId == null ->
-                            Text("Nothing has been sent for this visit yet.", style = type.sansMeta)
+                            Text("Nothing has been sent for this KinCare session yet.", style = type.sansMeta)
                     }
                 }
             }
@@ -703,7 +703,7 @@ private fun RescheduleRequestSection(
                 )
                 status == RescheduleRequestStatus.Accepted -> Text(
                     listOfNotNull(
-                        "Your new time was accepted. This visit now shows the time you asked for.",
+                        "Your new time was accepted. This KinCare session now shows the time you asked for.",
                         responseNote,
                     ).joinToString(" "),
                     style = type.sansMeta,
@@ -781,14 +781,14 @@ private fun RescheduleProposalForm(
     var localProblem by remember { mutableStateOf<String?>(null) }
     if (!showForm) {
         KinGhostButton(
-            label = "Reschedule visit",
+            label = "Reschedule KinCare",
             onClick = { showForm = true },
             modifier = Modifier.fillMaxWidth(),
         )
         return
     }
     Text(
-        "This proposes a new time to ${businessLabel(LocalBusinessName.current)}. The visit stays where it is until they accept.",
+        "This proposes a new time to ${businessLabel(LocalBusinessName.current)}. The KinCare session stays where it is until they accept.",
         style = type.sansMeta,
     )
     if (onRetryPolicy != null) {
@@ -1056,13 +1056,13 @@ private fun CancelRequestSection(
                     color = KinfolkBrand.NavyMuted,
                 )
                 status == CancelRequestStatus.Accepted -> Text(
-                    listOfNotNull("This visit is cancelled.", responseNote).joinToString(" "),
+                    listOfNotNull("This KinCare session is cancelled.", responseNote).joinToString(" "),
                     style = type.sansMeta,
                     color = KinfolkBrand.KinTeal,
                 )
                 status == CancelRequestStatus.Declined -> Text(
                     listOfNotNull(
-                        "${businessLabel(LocalBusinessName.current, capital = true)} is keeping this visit on the books.",
+                        "${businessLabel(LocalBusinessName.current, capital = true)} is keeping this KinCare session on the books.",
                         responseNote,
                     ).joinToString(" "),
                     style = type.sansMeta,
@@ -1093,7 +1093,7 @@ private fun CancelRequestSection(
                     )
                 } else {
                     Text(
-                        "This goes to ${businessLabel(LocalBusinessName.current, possessive = true)} requests queue. The visit stays on the books until they accept it.",
+                        "This goes to ${businessLabel(LocalBusinessName.current, possessive = true)} requests queue. The KinCare session stays on the books until they accept it.",
                         style = type.sansMeta,
                     )
                     KinField(
@@ -1114,7 +1114,7 @@ private fun CancelRequestSection(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     KinGhostButton(
-                        label = "Keep visit",
+                        label = "Keep KinCare",
                         onClick = { showConfirm = false },
                         enabled = !sending,
                         modifier = Modifier.fillMaxWidth(),

@@ -77,7 +77,7 @@ class NotificationsListScreenTest {
 
     // Distinct ages, so each time label names exactly one row.
     private val rows = listOf(
-        row("n-visit", "Visit confirmed", "Your visit is on the calendar.", targetType = "booking", targetId = "visit-1", visitId = "visit-1", batchId = "batch-1", minutesAgo = 5),
+        row("n-visit", "Visit confirmed", "Your KinCare session is on the calendar.", targetType = "booking", targetId = "visit-1", visitId = "visit-1", batchId = "batch-1", minutesAgo = 5),
         row("n-batch", "Booking requested", "We got your request.", targetType = "booking", targetId = "batch-2", batchId = "batch-2", minutesAgo = 120),
         row("n-invoice", "New invoice", targetType = "invoice", targetId = "inv-9", read = true, minutesAgo = 180),
         row("n-tale", "New KinTale", targetType = "kintale", targetId = "tale-2", minutesAgo = 2 * 24 * 60),
@@ -156,10 +156,10 @@ class NotificationsListScreenTest {
     }
 
     // ---- #2368: the entry a cut push opens shows the rest of the message ----
-    private val wholeMessage = "Your visit request was declined.\n\nO'Malley & Rex <b>loved</b> it &amp; more. We are away that week."
+    private val wholeMessage = "Your KinCare session request was declined.\n\nO'Malley & Rex <b>loved</b> it &amp; more. We are away that week."
     private fun cutPushRows(): List<JsonObject> {
         val cut = buildJsonObject {
-            row("n-cut", "Your visit request was declined", "Nov 20 to Nov 22", targetType = "booking", targetId = "b1", batchId = "b1")
+            row("n-cut", "Your KinCare session request was declined", "Nov 20 to Nov 22", targetType = "booking", targetId = "b1", batchId = "b1")
                 .forEach { (k, v) -> put(k, v) }
             put("fullMessage", wholeMessage)
             put("detail", buildJsonObject { put("householdNote", "We are away that week.") })
@@ -216,7 +216,7 @@ class NotificationsListScreenTest {
 
         onNodeWithText("Notifications").assertIsDisplayed()
         onNodeWithText("Visit confirmed").assertExists()
-        onNodeWithText("Your visit is on the calendar.").assertExists()
+        onNodeWithText("Your KinCare session is on the calendar.").assertExists()
         onNodeWithText("Booking requested").assertExists()
         onNodeWithText("New invoice").assertExists()
         onNodeWithText("5m ago").assertExists()

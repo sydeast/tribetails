@@ -146,7 +146,7 @@ fun KinScreen(
                 }
                 data!!.kin.isEmpty() -> EmptyState(
                     title = "No Kin added yet",
-                    message = "Add the pets in your home: names, breeds, photos, care details. Tap each card for full profile.",
+                    message = "Add the Kin in your home: names, breeds, photos, care details. Tap each card for full profile.",
                 )
                 else -> {
                     val active = data!!.kin.filter { it.status == KinStatus.Active }

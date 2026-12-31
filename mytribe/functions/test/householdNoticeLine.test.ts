@@ -65,14 +65,14 @@ const BROADCAST_BODY = 'We are closed Thursday for the holiday.';
 
 /** The line each household key reads with every fact present. */
 const EXPECTED: Record<string, string> = {
-  'kincare.booking.confirm': 'Drop-in visit for Rex and Mochi, 4 visits starting Tue, Nov 17 at Midday (11 AM to 3 PM)',
+  'kincare.booking.confirm': 'Drop-in visit for Rex and Mochi, 4 KinCare sessions starting Tue, Nov 17 at Midday (11 AM to 3 PM)',
   'kincare.booking.cancel': 'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM)',
   'kincare.auntie.on_my_way':
     'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM), about 15 minutes away',
   'kincare.auntie.arrived': 'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM)',
   'kincare.auntie.departed': 'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM)',
   'kincare.unavailable': 'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM)',
-  'kincare.changed': 'Drop-in visit for Rex and Mochi, 4 visits starting Tue, Nov 17 at Midday (11 AM to 3 PM)',
+  'kincare.changed': 'Drop-in visit for Rex and Mochi, 4 KinCare sessions starting Tue, Nov 17 at Midday (11 AM to 3 PM)',
   'kincare.cancel.declined': 'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM)',
   'kincare.request.declined': 'Drop-in visit for Rex and Mochi, 4 visits, Nov 17 to Dec 8',
   'kincare.upcoming.reminder': 'Drop-in visit for Rex and Mochi on Tue, Nov 17 at Midday (11 AM to 3 PM)',

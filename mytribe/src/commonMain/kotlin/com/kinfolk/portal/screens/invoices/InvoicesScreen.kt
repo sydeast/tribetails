@@ -257,7 +257,7 @@ private fun OpenInvoicesCard(
                 ) { KinSpinner() }
                 data.open.isEmpty() -> CardEmpty(
                     title = "No open invoices",
-                    message = "Quoted and pending invoices will appear here with payment options.",
+                    message = "Quoted and open invoices will appear here with payment options.",
                 )
                 else -> data.open.forEachIndexed { i, inv ->
                     if (i > 0) RowDivider()
@@ -747,7 +747,7 @@ internal fun invoiceStatusLabel(status: InvoiceStatus): String = when (status) {
     // `quote` status and marks the decision (issue #385), so the answered case
     // is spelled out by the caller rather than by this bare status label.
     InvoiceStatus.Quote -> "Quote"
-    InvoiceStatus.Open -> "Pending"
+    InvoiceStatus.Open -> "Open"
     // Not "Paid": nothing was collected. Same wording as the web portal.
     InvoiceStatus.Zero -> "Zero balance"
     InvoiceStatus.Paid -> "Paid"

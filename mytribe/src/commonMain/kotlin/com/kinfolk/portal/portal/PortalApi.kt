@@ -239,7 +239,7 @@ class PortalApi(
         /** #644: see [mintBookingIdempotencyKey]. Absent means today's behaviour. */
         idempotencyKey: String? = null,
     ): String {
-        require(visits.isNotEmpty()) { "visits must be non-empty" }
+        require(visits.isNotEmpty()) { "A booking needs at least one KinCare session" }
         val payload = buildJsonObject {
             kinfolkId?.let { put("kinfolkId", it) }
             idempotencyKey?.let { put("idempotencyKey", it) }

@@ -133,7 +133,7 @@ describe('BookingRequest (#1865)', () => {
     expect(screen.getByText(/Loading this booking/)).toBeInTheDocument();
   });
 
-  it('a request of one visit goes straight to that visit, replacing the address', async () => {
+  it('a request of one KinCare session goes straight to that KinCare session, replacing the address', async () => {
     mocks.getMyBookings.mockResolvedValue(result([envelope('b1', [visit('v24')]), envelope('b2', [visit('other', { batchId: 'b2' })])]));
     renderScreen();
     const nav = await screen.findByTestId('navigate');
@@ -142,7 +142,7 @@ describe('BookingRequest (#1865)', () => {
     expect(nav.dataset.replace).toBe('true');
   });
 
-  it('a request of several lists each visit, each opening its own page, and nothing from another request', async () => {
+  it('a request of several lists each KinCare session, each opening its own page, and nothing from another request', async () => {
     mocks.getMyBookings.mockResolvedValue(
       result([
         envelope('b1', [visit('v24'), visit('v25', { startTimeMs: new Date(2026, 10, 25, 9, 0).getTime() })]),
@@ -151,9 +151,9 @@ describe('BookingRequest (#1865)', () => {
     );
     renderScreen();
     const card = await screen.findByTestId('booking-request');
-    expect(card).toHaveTextContent('2 visits');
+    expect(card).toHaveTextContent('2 KinCare sessions');
     expect(card).toHaveTextContent('Individual Dates \u00b7 Confirmed');
-    expect(card).not.toHaveTextContent(/KinCares?\b/);
+    expect(card).not.toHaveTextContent(/KinCares\b/);
     const opens = Array.from(card.querySelectorAll('a[data-to="/schedule/$visitId"]')).map((a) => JSON.parse(a.getAttribute('data-params')!));
     expect(opens).toEqual([{ visitId: 'v24' }, { visitId: 'v25' }]);
     expect(screen.queryByTestId('navigate')).toBeNull();
@@ -175,7 +175,7 @@ describe('BookingRequest (#1865)', () => {
     expect(await screen.findByText(/Loading this booking/)).toBeInTheDocument();
     expect(screen.queryByText(/couldn.t find that booking/)).toBeNull();
     answer(result([envelope('b1', [visit('v24'), visit('v25')])]));
-    expect(await screen.findByTestId('booking-request')).toHaveTextContent('2 visits');
+    expect(await screen.findByTestId('booking-request')).toHaveTextContent('2 KinCare sessions');
   });
 
   it('another household\u2019s request is not in this household\u2019s list, so nothing of it shows', async () => {
@@ -212,8 +212,8 @@ describe('bookingRequestOf / visitCountLabel / requestStateLine', () => {
     expect(bookingRequestOf(undefined, 'b1')).toBeNull();
   });
   it('counts in the household word, as Android does', () => {
-    expect(visitCountLabel(1)).toBe('1 visit');
-    expect(visitCountLabel(3)).toBe('3 visits');
+    expect(visitCountLabel(1)).toBe('1 KinCare session');
+    expect(visitCountLabel(3)).toBe('3 KinCare sessions');
   });
 
   it('says the shape and state in Android\u2019s words', () => {

@@ -48,7 +48,7 @@ data class PayMethod(
  * `amountDue` (`functions/src/lib/invoiceEditPolicy.ts` says so in as many
  * words), so a spent credit could be shown to a household with a Pay button
  * on it. A `zero` invoice read as `Open` as well, which captioned a $0 bill
- * "PENDING" and offered to collect nothing.
+ * "OPEN" and offered to collect nothing.
  *
  * The server sends nothing outside this list: `getMyInvoices` validates
  * `status` against the same eight-state enum before it answers.

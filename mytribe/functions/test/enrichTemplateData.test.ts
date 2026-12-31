@@ -596,14 +596,14 @@ describe('enrichTemplateData: {{serviceType}} names the KinCare (#1749)', () => 
     });
     expect(out.serviceType).toBe('60 Minute');
   });
-  it('a code the catalog cannot place reads "visit", never the code', async () => {
+  it('a code the catalog cannot place reads "KinCare", never the code', async () => {
     const twoHours = {
       serviceRates: { Walk: '20', Sit: '30' },
       serviceDurations: { Walk: '60', Sit: '60' },
     };
     mocks.dbFn.mockReturnValue(buildDbMock({ docs: { 'business_settings/business_settings': twoHours } }).db);
     const out = await enrichTemplateData('kincare.auntie.arrived', 'cli1', { serviceType: 'visit_60' });
-    expect(out.serviceType).toBe('visit');
+    expect(out.serviceType).toBe('KinCare');
   });
   it('keeps a label that is already a name', async () => {
     mocks.dbFn.mockReturnValue(buildDbMock({ docs: { 'business_settings/business_settings': SETTINGS } }).db);

@@ -28,7 +28,7 @@ export function bookingRequestOf(result: GetMyBookingsResult | undefined, batchI
 
 /** "1 visit" / "3 visits": the household word (#1825), as Android's same screen says it. */
 export function visitCountLabel(count: number): string {
-  return count === 1 ? '1 visit' : `${count} visits`;
+  return count === 1 ? '1 KinCare session' : `${count} KinCare sessions`;
 }
 
 /** The request's shape and state, in the words of Android's `BookingEnvelopeScreen`. */
@@ -129,7 +129,7 @@ export function BookingRequest() {
                     </div>
                     <div className="info">
                       {serviceEyebrowOf(b) && <span className="svc">{serviceEyebrowOf(b)}</span>}
-                      <b>{visitTitleOf(b) ?? 'Visit'}</b>
+                      <b>{visitTitleOf(b) ?? 'KinCare'}</b>
                       <small>{bookingSubtitle(b)}</small>
                     </div>
                     <div className="pet">{speciesEmoji(null)}</div>

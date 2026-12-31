@@ -34,10 +34,10 @@ export function NoTribes() {
       <section className="glass card notribes-card" style={{ padding: '30px 26px' }}>
         <h1>Welcome to MyTribe!</h1>
         <p>
-          We&rsquo;re so glad you&rsquo;re here. Your Auntie is putting the final touches on your Tribe — once you&rsquo;re set up, this is
-          where you&rsquo;ll find live visits, KinTales, schedules, and everything that keeps your Kin happy.
+          We&rsquo;re so glad you&rsquo;re here. Your Auntie is putting the final touches on your Tribe. Once you&rsquo;re set up, this is
+          where you&rsquo;ll find live KinCare, KinTales, schedules, and everything that keeps your Kin happy.
         </p>
-        <p className="sub">If you&rsquo;ve got questions or need help getting started, send your Auntie a message and she&rsquo;ll get you sorted.</p>
+        <p className="sub">If you&rsquo;ve got questions or need help getting started, send your Auntie a message and they&rsquo;ll get you sorted.</p>
 
         <div className="pickfoot">
           {mailHref ? (

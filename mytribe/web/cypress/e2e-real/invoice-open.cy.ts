@@ -8,7 +8,7 @@ import { openInvoiceDoc } from '../fixtures/realInvoice';
  * WHAT IT PROVES, FROM THE UI ONLY. Sign-in passes the real access chain
  * (`getMyAccess`, `getMyHome`, `setActiveTribe`) on the seeded household, which
  * the PR-time suite only ever stubs. Then the real `getMyInvoices` classifies
- * the spec's invoice as open (the PENDING chip), states its balance, and
+ * the spec's invoice as open (the OPEN chip), states its balance, and
  * offers the card checkout, resolved server-side from the business's payment
  * settings. That is the state the Stripe spec starts from, proved without
  * Stripe.
@@ -36,7 +36,7 @@ describe('an open invoice in the portal (real callables)', () => {
     cy.signInReal();
     cy.visit(`/invoices/${INVOICE_ID}`);
 
-    cy.get('.doc-status .chip', { timeout: 20_000 }).should('have.text', 'PENDING');
+    cy.get('.doc-status .chip', { timeout: 20_000 }).should('have.text', 'OPEN');
     cy.contains('.totals .row.due', 'Amount Due').should('contain.text', `$${TOTAL}.00`);
     cy.contains('button', 'Pay with Credit Card').should('be.enabled');
   });

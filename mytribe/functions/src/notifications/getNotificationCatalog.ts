@@ -48,11 +48,11 @@ export interface CategoryDescriptor {
   description: string;
 }
 
-const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
+export const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
   visit: {
     id: 'visit',
-    title: 'Visit Updates',
-    description: 'Real-time status as your Auntie arrives, departs, or marks a visit unavailable.',
+    title: 'KinCare Updates',
+    description: 'Real-time status as your Auntie arrives, departs, or a KinCare session cannot go ahead.',
   },
   kintale: {
     id: 'kintale',
@@ -67,7 +67,7 @@ const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
   schedule: {
     id: 'schedule',
     title: 'Upcoming Care',
-    description: 'Reminders for KinCare visits coming up on your calendar.',
+    description: 'Reminders for KinCare sessions coming up on your calendar.',
   },
   home: {
     id: 'home',
@@ -82,7 +82,7 @@ const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
   ratings: {
     id: 'ratings',
     title: 'Ratings & Feedback',
-    description: 'Requests for feedback after a visit.',
+    description: 'Requests for feedback after KinCare.',
   },
   marketing: {
     id: 'marketing',

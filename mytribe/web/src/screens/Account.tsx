@@ -436,7 +436,7 @@ export function Account() {
               <div className="sectlabel">Recovery Contacts</div>
               <h3 className="title">
                 Secondary Kinfolk{' '}
-                <InfoTip text="A backup person we can reach if we cannot reach you during a visit." label="Who is Secondary Kinfolk" />
+                <InfoTip text="A backup person we can reach if we cannot reach you during a KinCare session." label="Who is Secondary Kinfolk" />
               </h3>
 
               <div style={{ marginTop: 18 }}>

@@ -24,7 +24,8 @@ body {
 
 /* ===== top nav ===== */
 .nav { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-  background: rgba(251, 251, 249, .72); border-bottom: 1px solid var(--hairline); }
+  /* The bar is pinned over scrolling page titles, so its fill is the solid cream token. At .72 the titles showed through. */
+  background: var(--cream); border-bottom: 1px solid var(--hairline); }
 .nav .in { max-width: var(--maxw); margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 20px; }
 /* #1281: the confirmation a save leaves behind, drawn under the nav (components/SaveNotice.tsx). */
 .savenotice { position: sticky; top: 62px; z-index: 19; padding: 10px 24px 0; }

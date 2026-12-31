@@ -605,12 +605,12 @@ describe('KinEdit', () => {
 
     it('a refused delete shows the server sentence and stays on the page', async () => {
       mocks.canDeleteKin.mockResolvedValue(noHistory);
-      mocks.deleteKin.mockRejectedValue(new Error('Buddy has visits on file, so this profile cannot be deleted from here.'));
+      mocks.deleteKin.mockRejectedValue(new Error('Buddy has KinCare sessions on file, so this profile cannot be deleted from here.'));
       const user = userEvent.setup();
       renderScreen();
       await user.click(await screen.findByRole('button', { name: 'Delete this Kin' }));
       await user.click(screen.getByRole('button', { name: 'Yes, delete this Kin' }));
-      expect(await screen.findByRole('alert')).toHaveTextContent('Buddy has visits on file, so this profile cannot be deleted from here.');
+      expect(await screen.findByRole('alert')).toHaveTextContent('Buddy has KinCare sessions on file, so this profile cannot be deleted from here.');
       expect(mocks.navigate).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: 'Mark No Longer With Us' })).toBeInTheDocument();
     });
@@ -681,7 +681,7 @@ describe('KinEdit', () => {
       renderScreen();
       await user.click(await screen.findByRole('button', { name: 'Request removal' }));
       const row = within(screen.getByTestId('kinaction-removal'));
-      expect(row.getByText(/Ask to have Buddy removed\? Visits, invoices and KinTales on file are kept\./)).toBeInTheDocument();
+      expect(row.getByText(/Ask to have Buddy removed\? KinCare, invoices and KinTales on file are kept\./)).toBeInTheDocument();
       expect(row.getByLabelText('Reason (optional)')).toBeInTheDocument();
       await user.click(row.getByRole('button', { name: 'Cancel' }));
       expect(screen.queryByRole('button', { name: 'Send request' })).toBeNull();
@@ -721,11 +721,11 @@ describe('KinEdit', () => {
 
     it('a declined request shows the office note and lets the household ask again', async () => {
       mocks.canDeleteKin.mockResolvedValue(
-        withHistory(removalRequest({ status: 'declined', resolvedAtMs: NOV_3, resolutionNote: 'Buddy has a visit booked next week.' })),
+        withHistory(removalRequest({ status: 'declined', resolvedAtMs: NOV_3, resolutionNote: 'Buddy has a KinCare session booked next week.' })),
       );
       renderScreen();
       expect(await screen.findByTestId('kinaction-removal-declined')).toHaveTextContent(
-        'Removal declined on Nov 3, 2026. Buddy has a visit booked next week.',
+        'Removal declined on Nov 3, 2026. Buddy has a KinCare session booked next week.',
       );
       expect(screen.getByRole('button', { name: 'Request removal' })).toBeInTheDocument();
     });

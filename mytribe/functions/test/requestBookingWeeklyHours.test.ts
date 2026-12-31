@@ -101,7 +101,7 @@ describe('requestBooking: business hours (#1382)', () => {
     const ctx = ctxWith({ businessHours: HOURS, timeZone: ZONE });
     await expect(book([{ startTimeMs: chicago('Sunday', '10:00') }])).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'We are closed on Sundays. Pick another day for this visit.',
+      message: 'We are closed on Sundays. Pick another day for this KinCare session.',
     });
     expect(ctx.writes).toHaveLength(0);
   });
@@ -184,7 +184,7 @@ describe('requestBooking: business hours (#1382)', () => {
     const ctx = ctxWith({ businessHours: HOURS, timeZone: ZONE });
     await expect(bookLegacy(chicago('Sunday', '10:00'))).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'We are closed on Sundays. Pick another day for this visit.',
+      message: 'We are closed on Sundays. Pick another day for this KinCare session.',
     });
     expect(ctx.writes).toHaveLength(0);
   });
@@ -230,7 +230,7 @@ describe('requestBooking: business hours with time blocks (#1382)', () => {
     ctxWith(blockSettings);
     await expect(
       book([{ startTimeMs: chicago('Sunday', '09:00'), timeBlockId: 'morning' }]),
-    ).rejects.toMatchObject({ message: 'We are closed on Sundays. Pick another day for this visit.' });
+    ).rejects.toMatchObject({ message: 'We are closed on Sundays. Pick another day for this KinCare session.' });
   });
 
   it('does not second-guess a block start against the clock hours', async () => {
@@ -281,7 +281,7 @@ describe('requestBooking: a night on a closed weekday (#1406)', () => {
     const ctx = ctxWith(nightSettings);
     await expect(book([night(sunday())])).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'We are closed on Sundays. Pick another day for this visit.',
+      message: 'We are closed on Sundays. Pick another day for this KinCare session.',
     });
     expect(ctx.writes).toHaveLength(0);
   });
@@ -303,7 +303,7 @@ describe('requestBooking: a night on a closed weekday (#1406)', () => {
       book([{ startTimeMs: laterSunday }, { startTimeMs: goodTimed }, night(badNight)]),
     ).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: `${badNight}: We are closed on Sundays. Pick another day for this visit.`,
+      message: `${badNight}: We are closed on Sundays. Pick another day for this KinCare session.`,
     });
     expect(ctx.writes).toHaveLength(0);
   });

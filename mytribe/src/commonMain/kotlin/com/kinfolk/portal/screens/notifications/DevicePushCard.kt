@@ -25,14 +25,14 @@ import com.kinfolk.portal.push.devicePushCardKind
 import com.kinfolk.portal.theme.KinfolkSpacing
 import com.kinfolk.portal.theme.LocalKinfolkTypography
 /** Card copy, shared with the web portal's PushPrompt where the words apply. */
-internal const val PUSH_ENABLE_TITLE = "Get notified about visits"
+internal const val PUSH_ENABLE_TITLE = "Get notified about KinCare"
 internal const val PUSH_ENABLE_BODY = "Know the moment your Auntie checks in, sends a KinTale, or replies to a message."
 internal const val PUSH_ENABLE_BUTTON = "Enable notifications"
 internal const val PUSH_BLOCKED_TITLE = "Notifications are blocked"
 internal const val PUSH_BLOCKED_BODY =
     "To get them, open your phone's notification settings for MyTribe and turn on Allow notifications. Then come back here."
 internal const val PUSH_TURNED_OFF_BODY =
-    "Notifications are turned off for MyTribe in your phone's settings. Turn them back on to hear about visits."
+    "Notifications are turned off for MyTribe in your phone's settings. Turn them back on to hear about KinCare."
 internal const val PUSH_SETTINGS_BUTTON = "Open notification settings"
 internal const val PUSH_FINISH_TITLE = "Finish turning on notifications"
 /** #1808: Notification Settings only, same words as the web portal. */

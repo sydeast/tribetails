@@ -191,7 +191,7 @@ export function KinTales(props: { focusTaleId?: string | undefined } = {}) {
             <h3>No KinTales yet</h3>
             <p>
               {filter === 'all'
-                ? "Your Auntie's daily updates and photos from visits will appear here."
+                ? "Your Auntie's daily updates and photos from KinCare will appear here."
                 : `Nothing in ${FILTER_TABS.find((t) => t.id === filter)?.label ?? filter} yet.`}
             </p>
           </section>
@@ -367,7 +367,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
   const checklist = tale.checklist ?? [];
   const checklistBlock = checklist.length > 0 && (
     <div className="tasksblock">
-      <div className="taskslabel">Care tasks done this visit</div>
+      <div className="taskslabel">Care tasks done this KinCare session</div>
       <div className="taskschips">
         {checklist.map((item) => (
           <span className="badge done" key={item.key}>
@@ -470,7 +470,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
       {gpsBlock}
       <div className="tcfoot">
         <span className="ct">
-          {tale.mediaIds.length > 0 ? `${tale.mediaIds.length} Captured Moment${tale.mediaIds.length === 1 ? '' : 's'}` : 'No photos this visit'}
+          {tale.mediaIds.length > 0 ? `${tale.mediaIds.length} Captured Moment${tale.mediaIds.length === 1 ? '' : 's'}` : 'No photos this KinCare session'}
         </span>
         <TaleReaction taleId={tale.id} kinfolkId={kinfolkId} />
       </div>

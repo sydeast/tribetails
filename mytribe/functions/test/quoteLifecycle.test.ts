@@ -395,7 +395,7 @@ describe('#2088 turning a quote into an invoice keeps its visits', () => {
   it('#2258: the invoice-date floor still applies to the quote own terms', async () => {
     const ctx = settingWorld();
     const invoiceId = await quoteWithTerms('17000000027', { termsCode: 'net_14_after_last_visit' });
-    // Chosen on the quote: due 1 day after the last visit (Jun 4), before its Jun 10 date.
+    // Chosen on the quote: due 1 day after the last KinCare session (Jun 4), before its Jun 10 date.
     await ctx.db.doc(`invoices/${invoiceId}`).set({ termsCode: 'net_1_after_last_visit', pickedTermsCode: 'net_1_after_last_visit' }, { merge: true });
     await convertQuoteToInvoiceHandler(admin({ invoiceId }));
     const inv = await docOf(ctx, `invoices/${invoiceId}`);
@@ -412,7 +412,7 @@ describe('#2088 turning a quote into an invoice keeps its visits', () => {
     await convertQuoteToInvoiceHandler(admin({ invoiceId }));
     const inv = await docOf(ctx, `invoices/${invoiceId}`);
     expect(inv['termsCode']).toBe('net_14_after_last_visit');
-    expect(inv['terms']).toBe('Due 14 days after the last visit');
+    expect(inv['terms']).toBe('Due 14 days after the last KinCare session');
     expect(inv['dueDate']).toBe('2026-06-17');
   });
 

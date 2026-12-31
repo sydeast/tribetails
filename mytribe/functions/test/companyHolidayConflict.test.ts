@@ -126,15 +126,15 @@ describe('findCompanyHolidayConflicts', () => {
 });
 
 describe('formatCompanyHolidayConflictMessage', () => {
-  it('names every conflicting visit, its date, and the holiday, 1-indexed', () => {
+  it('names every conflicting KinCare session, its date, and the holiday, 1-indexed', () => {
     const msg = formatCompanyHolidayConflictMessage([
       { visitIndex: 0, dateIso: '2026-07-04', holidayName: 'Independence Day' },
       { visitIndex: 2, dateIso: '2026-12-25', holidayName: 'Christmas' },
     ]);
-    expect(msg).toContain('visit 1');
+    expect(msg).toContain('KinCare session 1');
     expect(msg).toContain('2026-07-04');
     expect(msg).toContain('Independence Day');
-    expect(msg).toContain('visit 3');
+    expect(msg).toContain('KinCare session 3');
     expect(msg).toContain('Christmas');
   });
 });
@@ -295,6 +295,6 @@ describe('guardCompanyHolidayConflict', () => {
           { startTimeMs: Date.parse('2027-01-01T15:00:00.000Z') },
         ],
       }),
-    ).rejects.toMatchObject({ message: expect.stringContaining('visit 1') });
+    ).rejects.toMatchObject({ message: expect.stringContaining('KinCare session 1') });
   });
 });

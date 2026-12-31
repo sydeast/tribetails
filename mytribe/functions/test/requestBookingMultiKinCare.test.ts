@@ -172,7 +172,7 @@ describe('requestBookingHandler — several KinCares in one booking', () => {
         data: { kinfolkId: '3', kinIds: ['k1'], pattern: 'individual', visits },
         auth: { uid: 'u1' },
       } as any),
-    ).rejects.toThrow(new RegExp(`at most ${MAX_VISITS_PER_REQUEST} visits`));
+    ).rejects.toThrow(new RegExp(`at most ${MAX_VISITS_PER_REQUEST} KinCare sessions`));
     expect(ctx.writes).toHaveLength(0);
   });
 });

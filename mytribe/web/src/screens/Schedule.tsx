@@ -146,17 +146,17 @@ export function Schedule() {
               </span>
             </button>
             <button className={tab === 'past' ? 'act' : ''} role="tab" aria-selected={tab === 'past'} onClick={() => setTab('past')}>
-              Past Visits{' '}
+              Past KinCare{' '}
               <span className="count" title={pastCount.hint ?? undefined} aria-label={pastCount.hint ?? undefined}>
                 {pastCount.text}
               </span>
             </button>
           </div>
           <div className="livecheck">
-            {!live && liveCheckView.kind === 'offline' && <OfflineNotice compact what="whether a visit is under way" />}
+            {!live && liveCheckView.kind === 'offline' && <OfflineNotice compact what="whether KinCare is under way" />}
             {!live && liveCheckView.kind === 'loading' && (
-              <LoadingLine what="whether a visit is under way" retry={() => void bookings.refetch()}>
-                Checking whether a visit is under way&hellip;
+              <LoadingLine what="whether KinCare is under way" retry={() => void bookings.refetch()}>
+                Checking whether KinCare is under way&hellip;
               </LoadingLine>
             )}
           </div>
@@ -164,7 +164,7 @@ export function Schedule() {
         {live && (
           <section
             className="live"
-            aria-label={arrived ? 'Visit in progress' : 'Your Auntie is on the way'}
+            aria-label={arrived ? 'KinCare in progress' : 'Your Auntie is on the way'}
             data-testid="live-visit"
           >
             {/* #1832: the card opens the visit. The map below stays outside the
@@ -172,7 +172,7 @@ export function Schedule() {
             <Link className="live-open" to="/schedule/$visitId" params={{ visitId: live.id }}>
               <div className="lrow">
                 <span className="pulse" />
-                <span className="tag">{arrived ? 'VISIT IN PROGRESS' : 'ON THE WAY'}</span>
+                <span className="tag">{arrived ? 'KINCARE IN PROGRESS' : 'ON THE WAY'}</span>
               </div>
               <h2>
                 {arrived
@@ -181,8 +181,8 @@ export function Schedule() {
               </h2>
               <p>
                 {arrived
-                  ? `${liveService ?? 'A visit'} in progress. You’ll get a KinTale the moment ${auntieName(live.auntieDisplayName) ?? 'your Auntie'} wraps up.`
-                  : `${liveService ?? 'Your visit'} starts when ${auntieName(live.auntieDisplayName) ?? 'your Auntie'} arrives.`}
+                  ? `${liveService ?? 'A KinCare session'} in progress. You’ll get a KinTale the moment ${auntieName(live.auntieDisplayName) ?? 'your Auntie'} wraps up.`
+                  : `${liveService ?? 'Your KinCare session'} starts when ${auntieName(live.auntieDisplayName) ?? 'your Auntie'} arrives.`}
               </p>
               {arrived && liveSession?.arrivedAtIso && (
                 <div className="laddr">{'\u{1F4CD}'} Arrived {isoTime(liveSession.arrivedAtIso)}</div>
@@ -191,7 +191,7 @@ export function Schedule() {
                 <div className="lav">{speciesEmoji(null)}</div>
                 <div style={{ flex: '0 0 auto' }}>
                   <b>{liveKin ?? 'Your Kin'}</b>
-                  <small>{(liveService ?? 'Visit').toUpperCase()}</small>
+                  <small>{(liveService ?? 'KinCare').toUpperCase()}</small>
                 </div>
                 <div className="track">
                   <i />
@@ -210,7 +210,7 @@ export function Schedule() {
                 // returned only an array, so a permission-denied showed the
                 // "waiting" copy below forever.
                 <p className="sub" style={{ color: '#fff', opacity: 0.95 }}>
-                  Live tracking is unavailable right now. Your Auntie is still on the visit.
+                  Live tracking is unavailable right now. Your Auntie is still on the KinCare session.
                 </p>
               ) : breadcrumbs.length === 0 ? (
                 <p className="sub" style={{ color: '#fff', opacity: 0.85 }}>
@@ -254,7 +254,7 @@ export function Schedule() {
                           </div>
                           <div className="info">
                             {serviceEyebrowOf(b) && <span className="svc">{serviceEyebrowOf(b)}</span>}
-                            <b>{visitTitleOf(b) ?? 'Visit'}</b>
+                            <b>{visitTitleOf(b) ?? 'KinCare'}</b>
                             <small>{bookingSubtitle(b)}</small>
                             {pendingChangeLabel(b) && (
                               <small className="pending-change" data-testid="pending-change">{pendingChangeLabel(b)}</small>
@@ -270,9 +270,9 @@ export function Schedule() {
                 )}
               </section>
             ) : (
-              <section className="glass card d2" aria-label="Past visits">
+              <section className="glass card d2" aria-label="Past KinCare">
                 <div className="sectlabel">
-                  Past Visits
+                  Past KinCare
                   {pastView.kind === 'data' && pastView.data.recent.length > PAST_FIRST_ROWS && !allHistory && (
                     <button type="button" className="sect-link" onClick={() => setAllHistory(true)}>
                       All history
@@ -280,16 +280,16 @@ export function Schedule() {
                   )}
                 </div>
                 {pastView.kind === 'offline' ? (
-                  <OfflineNotice what="your visit history" />
+                  <OfflineNotice what="your KinCare history" />
                 ) : pastView.kind === 'empty' ? (
                   <div className="empty">
                     <div className="ring">{'\u{1F4DD}'}</div>
-                    <b>No past visits</b>
-                    <p>Completed visits will live here, each with a Visit Replays photo and note from your Auntie.</p>
+                    <b>No past KinCare</b>
+                    <p>Completed KinCare sessions will live here, each with a KinCare Replay photo and note from your Auntie.</p>
                   </div>
                 ) : pastView.kind !== 'data' ? (
-                  <LoadingLine what="your visit history" retry={() => void bookings.refetch()}>
-                    Loading your visit history…
+                  <LoadingLine what="your KinCare history" retry={() => void bookings.refetch()}>
+                    Loading your KinCare history…
                   </LoadingLine>
                 ) : (
                   pastRows(pastView.data.recent, allHistory).map((b, i, rows) => {
@@ -307,7 +307,7 @@ export function Schedule() {
                           </div>
                           <div className="info">
                             {serviceEyebrowOf(b) && <span className="svc">{serviceEyebrowOf(b)}</span>}
-                            <b>{visitTitleOf(b) ?? 'Visit'}</b>
+                            <b>{visitTitleOf(b) ?? 'KinCare'}</b>
                             <small>{bookingSubtitle(b)}</small>
                             {pendingChangeLabel(b) && (
                               <small className="pending-change" data-testid="pending-change">{pendingChangeLabel(b)}</small>
@@ -327,7 +327,7 @@ export function Schedule() {
                               }}
                             >
                               <span className="dot" />
-                              Visit Replays
+                              KinCare Replays
                             </button>
                           )}
                           <span className={`chip ${chip.tone}`}>{chip.label}</span>
@@ -353,11 +353,11 @@ export function Schedule() {
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <Link className="btn ghost block" to="/schedule/book" search={{ weekly: true }}>
-                  {'\u{1F504}'} Set up a recurring visit
+                  {'\u{1F504}'} Set up a recurring KinCare
                 </Link>
               </div>
               <p className="sub" style={{ marginTop: 12 }}>
-                Your Auntie confirms each week of a recurring visit before it is booked.
+                Your Auntie confirms each week of a recurring KinCare before it is booked.
               </p>
             </section>
           </div>

@@ -156,7 +156,7 @@ class BookingWizardTimeBlockTest {
 
         onNodeWithText("Two KinCares have the same duration at the same time. Change one of the times.")
             .assertDoesNotExist()
-        onNodeWithText("visit(s) over 4 weeks", substring = true).assertExists()
+        onNodeWithText("KinCare session(s) over 4 weeks", substring = true).assertExists()
     }
 
     @Test

@@ -202,7 +202,7 @@ fun KinTalesScreen(
                 ) { KinSpinner() }
                 filtered.isNullOrEmpty() -> EmptyState(
                     title = if (filter == KinTalesFilter.All) "No KinTales yet" else "Nothing in ${filter.label} yet",
-                    message = "Your Auntie's daily updates and photos from visits will appear here.",
+                    message = "Your Auntie's daily updates and photos from KinCare will appear here.",
                 )
                 else -> {
                     // #2166: web features the first tale of the feed and cuts a
@@ -508,7 +508,7 @@ internal fun kinMoodChipText(m: KinTaleMood): String = "${m.kinName}: ${m.mood}"
 private fun KinTaleChecklistChips(items: List<KinTaleChecklistItem>) {
     val type = LocalKinfolkTypography.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = "CARE TASKS DONE THIS VISIT", style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
+        Text(text = "CARE TASKS DONE THIS KINCARE SESSION", style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),

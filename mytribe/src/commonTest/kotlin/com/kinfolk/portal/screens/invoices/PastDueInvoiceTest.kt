@@ -70,7 +70,7 @@ class PastDueInvoiceTest {
         assertNull(invoicePastDueLine(bill(dueDate = "2026-12-01"), today))
         assertNull(invoicePastDueLine(bill(dueDate = null), today))
         assertNull(invoicePastDueLine(bill(dueDate = "Net 14"), today))
-        assertEquals("PENDING", invoiceDisplayChipLabel(bill(dueDate = "2026-12-01"), today))
+        assertEquals("OPEN", invoiceDisplayChipLabel(bill(dueDate = "2026-12-01"), today))
     }
 
     @Test

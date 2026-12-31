@@ -100,8 +100,8 @@ function upcomingRow() {
   return within(list).getByText('30 Minute Quick Check', { selector: 'b' }).closest('a')!;
 }
 
-describe('Schedule, a visit under way', () => {
-  it('On the way: a card says so, names the Kin and opens the visit; the visit is on Upcoming as EN ROUTE', async () => {
+describe('Schedule, a KinCare session under way', () => {
+  it('On the way: a card says so, names the Kin and opens the KinCare session; the KinCare session is on Upcoming as EN ROUTE', async () => {
     renderWith(visit('enRoute', 'enRoute'), true);
 
     const card = await screen.findByTestId('live-visit');
@@ -124,13 +124,13 @@ describe('Schedule, a visit under way', () => {
     expect(mocks.breadcrumbsFor).not.toHaveBeenCalledWith('vis_v1');
   });
 
-  it('Arrived: the card names every Kin on the visit, opens it, and follows the visit\'s own session', async () => {
+  it('Arrived: the card names every Kin on the KinCare session, opens it, and follows the KinCare session\'s own session', async () => {
     renderWith(visit('active', 'active'), true);
 
     const card = await screen.findByTestId('live-visit');
-    expect(card).toHaveAccessibleName('Visit in progress');
+    expect(card).toHaveAccessibleName('KinCare in progress');
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Auntie Maya is at your place with Biscuit, Miso');
-    expect(within(card).getByText('VISIT IN PROGRESS')).toBeInTheDocument();
+    expect(within(card).getByText('KINCARE IN PROGRESS')).toBeInTheDocument();
     expect(within(card).getByText('Biscuit, Miso', { selector: 'b' })).toBeInTheDocument();
     expect(within(card).queryByText('Your Kin')).toBeNull();
     expect(await within(card).findByText(/Arrived 11:16 PM/)).toBeInTheDocument();
@@ -153,7 +153,7 @@ describe('Schedule, a visit under way', () => {
     );
 
     expect(await screen.findByText('No upcoming bookings')).toBeInTheDocument();
-    expect(within(screen.getByRole('tab', { name: /Past Visits/ })).getByText('1')).toBeInTheDocument();
+    expect(within(screen.getByRole('tab', { name: /Past KinCare/ })).getByText('1')).toBeInTheDocument();
     expect(screen.queryByTestId('live-visit')).toBeNull();
     expect(screen.queryByText('DEPARTED')).toBeNull();
   });
@@ -165,12 +165,12 @@ describe('Schedule, a visit under way', () => {
     expect(row.closest('a')).toHaveAttribute('data-params', JSON.stringify({ visitId: 'v1' }));
     expect(screen.queryByText('DEPARTED')).toBeNull();
     expect(screen.queryByTestId('live-visit')).toBeNull();
-    expect(screen.queryByText('VISIT IN PROGRESS')).toBeNull();
+    expect(screen.queryByText('KINCARE IN PROGRESS')).toBeNull();
     expect(screen.queryByText(/AT YOUR PLACE/)).toBeNull();
     expect(screen.queryByText('IN PROGRESS')).toBeNull();
   });
 
-  it('#2123 Departed: an answer that still names the visit as live does not bring the card back', async () => {
+  it('#2123 Departed: an answer that still names the KinCare session as live does not bring the card back', async () => {
     renderWith(visit('active', 'ended'), true);
     await screen.findByText('COMPLETED');
     expect(screen.queryByTestId('live-visit')).toBeNull();

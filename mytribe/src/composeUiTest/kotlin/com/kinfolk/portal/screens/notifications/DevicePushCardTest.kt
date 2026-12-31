@@ -50,7 +50,7 @@ class DevicePushCardTest {
         val c = coordinator(gate)
         setThemedContent { DevicePushCard(c, onDismiss = null) }
         waitForIdle()
-        onNodeWithText("Get notified about visits").assertExists()
+        onNodeWithText("Get notified about KinCare").assertExists()
         onNodeWithText("Know the moment your Auntie checks in, sends a KinTale, or replies to a message.").assertExists()
         assertEquals(0, gate.requests)
         onNodeWithTag("device-push-enable").assertTextEquals("Enable notifications")
@@ -79,7 +79,7 @@ class DevicePushCardTest {
         setThemedContent { DevicePushCard(c, onDismiss = null) }
         waitForIdle()
         onNodeWithTag("device-push-blocked-body").assertTextEquals(
-            "Notifications are turned off for MyTribe in your phone's settings. Turn them back on to hear about visits.",
+            "Notifications are turned off for MyTribe in your phone's settings. Turn them back on to hear about KinCare.",
         )
         onNodeWithTag("device-push-open-settings").performClick()
         assertEquals(1, gate.settingsOpened)

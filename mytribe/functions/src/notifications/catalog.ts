@@ -84,7 +84,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'kincare.booking.confirm', sms: 'kincare.booking.confirm', push: 'kincare.booking.confirm' },
     description: 'KinCare booking confirmed.',
     householdTitle: 'Your booking is confirmed',
-    householdDescription: 'Names the Kin and the day and time, or how many visits there are and when they start.',
+    householdDescription: 'Names the Kin and the day and time, or how many KinCare sessions there are and when they start.',
   },
   {
     key: 'kincare.booking.cancel',
@@ -103,7 +103,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'kincare.booking.cancel', sms: 'kincare.booking.cancel', push: 'kincare.booking.cancel' },
     description: 'KinCare booking cancelled.',
     householdTitle: 'A booking of yours was cancelled',
-    householdDescription: 'Names the Kin and the day and time of the visit that is off.',
+    householdDescription: 'Names the Kin and the day and time of the KinCare session that is off.',
   },
   {
     key: 'kincare.auntie.on_my_way',
@@ -137,7 +137,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'kincare.auntie.arrived', sms: 'kincare.auntie.arrived', push: 'kincare.auntie.arrived' },
     description: 'Auntie arrived at KinCare.',
     householdTitle: 'Your Auntie has arrived',
-    householdDescription: 'When your Auntie arrives for a KinCare visit.',
+    householdDescription: 'When your Auntie arrives for a KinCare session.',
   },
   {
     key: 'kincare.auntie.departed',
@@ -173,8 +173,8 @@ const CATALOG_LIST: NotificationDef[] = [
     recipientResolver: 'kinfolkAcct',
     templates: { email: 'kincare.unavailable', sms: 'kincare.unavailable', push: 'kincare.unavailable' },
     description: 'KinCare marked unavailable (typically blocked home access).',
-    householdTitle: "A visit can't go ahead",
-    householdDescription: "When a KinCare visit can't go ahead, for example when your Auntie can't get into your home.",
+    householdTitle: "A KinCare session can't go ahead",
+    householdDescription: "When a KinCare session can't go ahead, for example when your Auntie can't get into your home.",
   },
   {
     key: 'kincare.requested',
@@ -211,8 +211,8 @@ const CATALOG_LIST: NotificationDef[] = [
     secondaryResolver: 'kinfolkAcct',
     templates: { email: 'kincare.changed', sms: 'kincare.changed', push: 'kincare.changed' },
     description: 'Kinfolk/Auntie updated, deleted, or requested changes to KinCare.',
-    householdTitle: 'A visit on your schedule changed',
-    householdDescription: 'When a KinCare visit on your schedule is changed, deleted, or has a change requested.',
+    householdTitle: 'A KinCare session on your schedule changed',
+    householdDescription: 'When a KinCare session on your schedule is changed, deleted, or has a change requested.',
   },
   {
     key: 'kincare.note.kinfolk',
@@ -272,7 +272,7 @@ const CATALOG_LIST: NotificationDef[] = [
     },
     description: 'A visit the household asked to cancel is kept on the schedule.',
     householdTitle: 'Your cancellation request was declined',
-    householdDescription: 'When {business} keeps a visit you asked to cancel.',
+    householdDescription: 'When {business} keeps a KinCare session you asked to cancel.',
   },
   {
     // #533: the answer to a booking request the office turned down. NOT
@@ -298,7 +298,7 @@ const CATALOG_LIST: NotificationDef[] = [
     },
     description: 'A care request the household asked for could not be taken.',
     householdTitle: 'Your care request was declined',
-    householdDescription: "When {business} can't take a visit you requested.",
+    householdDescription: "When {business} can't take a KinCare session you requested.",
   },
   {
     // #399 item 2: the office hears when a kinfolk proposes a new time for a
@@ -368,7 +368,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'kintale.published', sms: 'kintale.published', push: 'kintale.published' },
     description: 'Your Auntie published a KinTale, the written report from a KinCare visit.',
     householdTitle: 'Your KinTale is ready',
-    householdDescription: 'When your Auntie posts the KinTale from a KinCare visit.',
+    householdDescription: 'When your Auntie posts the KinTale from a KinCare session.',
   },
   {
     // Run-4 #13 audit: in BOTH bucket lists ("Comment is added to a KinTale").
@@ -722,8 +722,8 @@ const CATALOG_LIST: NotificationDef[] = [
     recipientResolver: 'kinfolkAcct',
     templates: { email: 'kincare.upcoming.reminder', sms: 'kincare.upcoming.reminder', push: 'kincare.upcoming.reminder' },
     description: 'Upcoming KinCare reminder (default 24-48 hours before).',
-    householdTitle: 'Reminder before your visit',
-    householdDescription: 'A reminder before each KinCare visit on your schedule.',
+    householdTitle: 'Reminder before your KinCare session',
+    householdDescription: 'A reminder before each KinCare session on your schedule.',
   },
   {
     key: 'schedule.upcoming.digest',

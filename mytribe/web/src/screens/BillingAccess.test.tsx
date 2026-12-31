@@ -137,7 +137,7 @@ describe('Home', () => {
       stubHomeReads(access);
       const { Home } = await import('./Home');
       const view = wrap(<Home />);
-      await screen.findByRole('link', { name: /Book a visit/ });
+      await screen.findByRole('link', { name: /Book KinCare/ });
       await waitFor(() => expect(mocks.getMyBookings).toHaveBeenCalled());
       expect(screen.queryByRole('link', { name: /View invoices/ })).toBeNull();
       view.unmount();

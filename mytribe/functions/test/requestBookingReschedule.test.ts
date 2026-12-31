@@ -207,11 +207,11 @@ describe('requestBookingRescheduleHandler', () => {
     const { requestBookingRescheduleHandler } = await import('../src/portal/requestBookingReschedule');
     mocks.dbFn.mockReturnValue(buildDbMock({ docs: { ...docs, 'business_settings/business_settings': { businessName: 'Test Business' } } }).db);
     await expect(requestBookingRescheduleHandler(callableRequest(args(), { uid: 'u1' }))).rejects.toMatchObject({
-      message: expect.stringContaining('cancellation is already waiting on Test Business for this visit'),
+      message: expect.stringContaining('cancellation is already waiting on Test Business for this KinCare session'),
     });
     mocks.dbFn.mockReturnValue(buildDbMock({ docs }).db);
     await expect(requestBookingRescheduleHandler(callableRequest(args(), { uid: 'u1' }))).rejects.toMatchObject({
-      message: expect.stringContaining('cancellation is already waiting on your Auntie for this visit'),
+      message: expect.stringContaining('cancellation is already waiting on your Auntie for this KinCare session'),
     });
   });
   it('#1299: a pre-#438 bare cancellation stamp also blocks a new time', async () => {

@@ -98,7 +98,7 @@ class RescheduleRequestSectionTest {
         waitForIdle()
 
         onNodeWithText("Need a different time?").assertExists()
-        onNodeWithText("Reschedule visit").assertExists()
+        onNodeWithText("Reschedule KinCare").assertExists()
     }
 
     /**
@@ -118,7 +118,7 @@ class RescheduleRequestSectionTest {
         // row still says "TBD" here only because this stub names no kin.)
         onAllNodesWithText("TBD").assertCountEquals(1)
         onNodeWithText("Your Auntie has not set the start time yet.").assertExists()
-        onNodeWithText("Reschedule visit").assertDoesNotExist()
+        onNodeWithText("Reschedule KinCare").assertDoesNotExist()
         onNodeWithText("Request cancellation", substring = true).performScrollTo().assertExists()
     }
     @Test
@@ -130,7 +130,7 @@ class RescheduleRequestSectionTest {
         waitForIdle()
 
         onNodeWithText("Need a different time?").assertDoesNotExist()
-        onNodeWithText("Reschedule visit").assertDoesNotExist()
+        onNodeWithText("Reschedule KinCare").assertDoesNotExist()
     }
 
     @Test
@@ -141,7 +141,7 @@ class RescheduleRequestSectionTest {
         setThemedContent { Screen(fake) }
         waitForIdle()
 
-        onNodeWithText("Reschedule visit").assertDoesNotExist()
+        onNodeWithText("Reschedule KinCare").assertDoesNotExist()
     }
 
     @Test
@@ -154,7 +154,7 @@ class RescheduleRequestSectionTest {
         waitForIdle()
 
         onNodeWithText("New time requested for", substring = true).assertExists()
-        onNodeWithText("Reschedule visit").assertDoesNotExist()
+        onNodeWithText("Reschedule KinCare").assertDoesNotExist()
     }
 
     @Test
@@ -171,7 +171,7 @@ class RescheduleRequestSectionTest {
         waitForIdle()
 
         onNodeWithText(
-            "Your new time was accepted. This visit now shows the time you asked for. " +
+            "Your new time was accepted. This KinCare session now shows the time you asked for. " +
                 "Auntie Avery has you down for the new slot.",
         ).assertExists()
     }
@@ -192,7 +192,7 @@ class RescheduleRequestSectionTest {
         onNodeWithText("could not take", substring = true).assertExists()
         onNodeWithText("She is booked solid that afternoon.", substring = true).assertExists()
         // A declined ask is answered, so another one is allowed.
-        onNodeWithText("Reschedule visit").assertExists()
+        onNodeWithText("Reschedule KinCare").assertExists()
     }
 
     /** #1920: once the booking is cancelled the old answer to a new-time ask is stale and is not shown. */
@@ -231,7 +231,7 @@ class RescheduleRequestSectionTest {
         }
         waitForIdle()
         onNodeWithText("Test Business could not take that time.", substring = true).assertExists()
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Send this time to Test Business").assertExists()
         onNodeWithText("Send this time to your Auntie").assertDoesNotExist()
@@ -244,7 +244,7 @@ class RescheduleRequestSectionTest {
         setThemedContent { Screen(fake) }
         waitForIdle()
 
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Send this time to your Auntie").performScrollTo().performClick()
         waitForIdle()
@@ -268,7 +268,7 @@ class RescheduleRequestSectionTest {
         setThemedContent { Screen(fake) }
         waitForIdle()
 
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         // Day 20 of the four weeks on offer, all of which are ahead of today.
         onNodeWithText("20").performScrollTo().performClick()
@@ -295,13 +295,13 @@ class RescheduleRequestSectionTest {
         stubVisit(fake)
         fake.stubError(
             "requestBookingReschedule",
-            IllegalStateException("A new time is already waiting on your Auntie for this visit."),
+            IllegalStateException("A new time is already waiting on your Auntie for this KinCare session."),
         )
 
         setThemedContent { Screen(fake) }
         waitForIdle()
 
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("20").performScrollTo().performClick()
         onNodeWithTag("rescheduleTime").performTextInput("13:00")
@@ -309,7 +309,7 @@ class RescheduleRequestSectionTest {
         onNodeWithText("Send this time to your Auntie").performScrollTo().performClick()
         waitForIdle()
 
-        onNodeWithText("A new time is already waiting on your Auntie for this visit.").assertExists()
+        onNodeWithText("A new time is already waiting on your Auntie for this KinCare session.").assertExists()
         onNodeWithText("Send this time to your Auntie").assertExists()
     }
 
@@ -321,13 +321,13 @@ class RescheduleRequestSectionTest {
         setThemedContent { Screen(fake) }
         waitForIdle()
 
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Never mind").performScrollTo().performClick()
         waitForIdle()
 
         onNodeWithText("Send this time to your Auntie").assertDoesNotExist()
-        onNodeWithText("Reschedule visit").assertExists()
+        onNodeWithText("Reschedule KinCare").assertExists()
     }
 
     /** #2211: a failed policy read is said with a retry, never drawn as a clock picker. */
@@ -339,7 +339,7 @@ class RescheduleRequestSectionTest {
         fake.stubError("getBookingPolicy", RuntimeException("unavailable"))
         setThemedContent { Screen(fake) }
         waitForIdle()
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
 
         onNodeWithText("We could not load the times you can pick.").assertExists()
@@ -394,7 +394,7 @@ class RescheduleRequestSectionTest {
         stubCalendar(fake, hours = true)
         setThemedContent { Screen(fake) }
         waitForIdle()
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("20").performScrollTo().performClick()
         onNodeWithTag("rescheduleTime").performTextInput("02:00")
@@ -412,7 +412,7 @@ class RescheduleRequestSectionTest {
         stubCalendar(fake, closedDate = "2026-08-20")
         setThemedContent { Screen(fake) }
         waitForIdle()
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("20").performScrollTo().performClick()
         waitForIdle()
@@ -438,7 +438,7 @@ class RescheduleRequestSectionTest {
         })
         setThemedContent { Screen(fake) }
         waitForIdle()
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         // No clock field in block-only mode.
         onNodeWithTag("rescheduleTime").assertDoesNotExist()
