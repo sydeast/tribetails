@@ -89,6 +89,7 @@ jobs:
       recorder: ${{ steps.filter.outputs.recorder }}
       scripts: ${{ steps.filter.outputs.scripts }}
       decisions: ${{ steps.filter.outputs.decisions }}
+      ciFilters: ${{ steps.filter.outputs.ciFilters }}
     steps:
       - uses: actions/checkout@v7
       - id: filter
@@ -146,6 +147,51 @@ jobs:
               # before its preflight.
               - '.github/workflows/e2e-real.yml'
               - 'mytribe/web/scripts/e2e-real/run.sh'
+              # #2960: the files below sit outside src/ and are read by a test in
+              # this suite at run time. #2955 changed one of them (invoiceTerms.ts)
+              # alone, this job was skipped, and main failed on the next merge that
+              # did run it. scripts/ci-filter-coverage.test.mjs finds what the
+              # tests read and fails when an entry is missing, so this list cannot
+              # fall behind.
+              #
+              # setupFiles of vitest.config.ts: every test runs through them.
+              - 'auntieos-admin/test-setup.ts'
+              - 'auntieos-admin/test-network-guard.ts'
+              # preflight.test.mjs and google-calendar-seed.test.mjs scan every
+              # real-services spec for a forbidden phone number or a Calendar
+              # disconnect. A spec added alone must run that scan.
+              - 'auntieos-admin/cypress/e2e-real/**'
+              # google-calendar-seed.test.mjs imports it.
+              - 'auntieos-admin/e2e/googleCalendarConnectionSeed.ts'
+              # The server files each admin test reads, one line per file rather
+              # than the whole of functions/src/lib (the PR for #2960 has the
+              # numbers: a folder entry would run this job for about one commit
+              # in five).
+              # index.ts: fns.test.ts proves every callable the admin names is exported.
+              - 'mytribe/functions/src/index.ts'
+              # invoiceTerms.parity.test.ts: the payment terms sentences (#2955).
+              - 'mytribe/functions/src/lib/invoiceTerms.ts'
+              # invoiceMath.parity.test.ts: the invoice totals rule.
+              - 'mytribe/functions/src/lib/invoiceMath.ts'
+              # pastVisit.test.ts: the rule for a visit that already happened.
+              - 'mytribe/functions/src/lib/pastVisit.ts'
+              # completeRule.test.ts: the arrival check behind Complete.
+              - 'mytribe/functions/src/lib/arrivalVerification.ts'
+              # activityDetail.test.ts: every audit event the server writes has wording.
+              - 'mytribe/functions/src/lib/auditEvents.ts'
+              # activityWords.test.ts: the activity log wording.
+              - 'mytribe/functions/src/lib/activityWords.ts'
+              # google-calendar-seed.test.mjs: the stored connection shape and the
+              # OAuth scopes the seed has to match.
+              - 'mytribe/functions/src/lib/googleCalendarConnection.ts'
+              - 'mytribe/functions/src/lib/googleOAuth.ts'
+              # templateFormat.test.ts reads the bundled seed corpus.
+              - 'mytribe/functions/src/notifications/seedCorpus.generated.ts'
+              # The shared fixtures: householdVisitTime.test.ts, officeNoticeRoutes.test.ts
+              # and RichText.test.tsx each read one, and the Kotlin clients read the
+              # same folder by name. A folder here because a fixture exists to be
+              # read by both sides and there are only eleven of them.
+              - 'mytribe/functions/test/fixtures/**'
             # Its own filter rather than a step inside `admin`, because this job
             # downloads Chromium and boots two emulators and so costs minutes
             # where the unit suite costs seconds. It still watches src/** and
@@ -231,6 +277,22 @@ jobs:
               # above: a seed-only change skipped this job and left two
               # assertions pinned to the old count.
               - 'mytribe/seeds/**'
+              # #2960: server and desktop files the unit tests read from the
+              # working directory upward, the same way as the seeds above.
+              # InvoiceTermsParityTest: the payment terms sentences (#2955).
+              - 'mytribe/functions/src/lib/invoiceTerms.ts'
+              # PastVisitTest: the rule for a visit that already happened.
+              - 'mytribe/functions/src/lib/pastVisit.ts'
+              # PaymentMethodsTest: the payment method names the server accepts.
+              - 'mytribe/functions/src/lib/paymentMethods.ts'
+              # HouseholdVisitTimeTest reads householdVisitTime.json and
+              # officeVisitBlock.json by name from the shared fixtures folder.
+              - 'mytribe/functions/test/fixtures/**'
+              # KinTaleEngineCallSiteTest checks the desktop console's KinTale
+              # screens call the same engine as this app's, so it reads two files
+              # in the composeApp tree, which is outside android/.
+              - 'auntieos-admin/web/composeApp/src/commonMain/kotlin/com/tribetails/auntieos/web/screens/kintales/KinTaleComposeScreen.kt'
+              - 'auntieos-admin/web/composeApp/src/commonMain/kotlin/com/tribetails/auntieos/web/screens/kintales/KinTaleConditionEditorHelpers.kt'
             mytribe:
               - 'mytribe/functions/**'
               # The backfill and seed scripts sit outside functions/ but are
@@ -321,6 +383,29 @@ jobs:
               # longer runs the portal unit suite, so this job has to be the one
               # that covers a firebase.json-only change.
               - 'mytribe/firebase.json'
+              # #2960: files outside mytribe/web that a portal test reads at run
+              # time. scripts/ci-filter-coverage.test.mjs finds them and fails when
+              # one is missing here.
+              # run.test.mjs reads the real-services workflow.
+              - '.github/workflows/e2e-real.yml'
+              # fns.test.ts: every callable the portal names is exported.
+              - 'mytribe/functions/src/index.ts'
+              # warmSave.test.ts: each callable the portal warms must route
+              # through wrapCallable, so it reads the ten server files below, and
+              # the Kotlin list of warmed saves so the two apps stay the same.
+              - 'mytribe/functions/src/portal/account.ts'
+              - 'mytribe/functions/src/portal/saveTribeProfile.ts'
+              - 'mytribe/functions/src/portal/saveHomeAccess.ts'
+              - 'mytribe/functions/src/portal/notificationPrefs.ts'
+              - 'mytribe/functions/src/portal/addBookingNote.ts'
+              - 'mytribe/functions/src/portal/requestBooking.ts'
+              - 'mytribe/functions/src/portal/kinWrites.ts'
+              - 'mytribe/functions/src/portal/generate.ts'
+              - 'mytribe/functions/src/portal/sendKinfolkMessage.ts'
+              - 'mytribe/functions/src/share/createShareLink.ts'
+              - 'mytribe/src/commonMain/kotlin/com/kinfolk/portal/portal/WarmOnOpen.kt'
+              # RichText.test.tsx reads messageBodies.json, shared with the admin.
+              - 'mytribe/functions/test/fixtures/**'
               # See the comment on `admin` above: mytribe/web is a workspace
               # member too, resolving against the root lockfile and importing
               # packages/geo.
@@ -413,6 +498,25 @@ jobs:
               - 'scripts/decisions-paths.test.mjs'
               - '.github/workflows/ci.yml'
               - deleted|renamed: '**'
+            # #2960: scripts/ci-filter-coverage.test.mjs, which fails when the
+            # `admin`, `android` or `portal` filter (or any other job's filter
+            # that gets one) does not cover a file the client's tests read.
+            # It has to run when a client test changes (a new read), when a file
+            # a test reads changes, and when ci.yml changes (an entry removed),
+            # and those three are spread over the admin tree, the MyTribe tree
+            # and the shared packages, so this watches the folders, not a list:
+            # a second list would be a second thing to fall behind (plus the
+            # root package.json, which a preflight test reads). The job is
+            # a checkout and one node --test file, about as cheap as a job gets,
+            # so a wide filter costs seconds where a missed run costs a red main.
+            ciFilters:
+              - 'auntieos-admin/**'
+              - 'mytribe/**'
+              - 'packages/**'
+              - '.github/workflows/**'
+              - 'package.json'
+              - 'scripts/ci-filter-coverage.mjs'
+              - 'scripts/ci-filter-coverage.test.mjs'
 
   admin:
     name: React admin
@@ -1223,6 +1327,40 @@ jobs:
           node-version: 22
       - name: Every Enforced-in path in docs/DECISIONS.md exists
         run: node --test scripts/decisions-paths.test.mjs
+
+  # #2960: the check that keeps the path filters above honest. It reads the
+  # client tests for the files they read at run time (readFileSync, File(...),
+  # walking up to the repo root, a relative import) and fails, naming the test
+  # and the file, when the filter of the job that runs that client does not
+  # cover one. #2955 changed a server file two clients' parity tests read, every
+  # client job was skipped, and main broke; #1012 and #1248 had each closed the
+  # same gap for one folder by hand. See the header of scripts/ci-filter-coverage.mjs
+  # for what it can and cannot see.
+  ci-filter-coverage:
+    name: CI filter coverage
+    needs: changes
+    if: needs.changes.outputs.ciFilters == 'true' || github.event_name == 'workflow_dispatch'
+    # No install and no build: checkout, setup-node, one node --test file that
+    # reads the tracked tree. Same shape and ceiling as decisions-paths.
+    timeout-minutes: 5
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Every client job's path filter covers the files its tests read
+        run: node --test scripts/ci-filter-coverage.test.mjs
+
+  # The desktop console's :composeApp:jvmTest. Dispatch-only by
+  # D-2026-09-14-DESKTOP-CI-DISPATCH-ONLY ("desktop CI not yet"), so the desktop
+  # parity tests, which read the same server files the admin web and Android ones
+  # do, do not run on a PR (#2960). scripts/ci-filter-coverage.mjs lists those
+  # reads on every run and starts enforcing them the day this job's `if:` names a
+  # filter from the `changes` job. Whether to give it one is the owner's open
+  # question on #2960; the decision's own wording only asks for a local jvmTest
+  # run when a PR touches composeApp, not when it touches a server file.
+  #
   # PR needs this to go green, so it no longer runs on the path-filter
   # trigger. To run it, dispatch the workflow by hand: gh workflow run ci.yml
   # --ref <branch>, or Actions tab -> CI -> Run workflow. Note a dispatch runs
