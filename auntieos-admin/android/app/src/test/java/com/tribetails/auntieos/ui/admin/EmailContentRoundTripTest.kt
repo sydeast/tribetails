@@ -160,7 +160,7 @@ class EmailContentRoundTripTest {
                 val loop = holding.single()
                 assertTrue(file.parentFile.name, loop is EmailBlock.LockedBlock)
                 loop as EmailBlock.LockedBlock
-                assertTrue(file.parentFile.name, "{{#each visits}}" in loop.raw && "{{/each}}" in loop.raw)
+                assertTrue(file.parentFile.name, "{{#each " in loop.raw && "{{/each}}" in loop.raw)
                 if (file.parentFile.name in listLoopSeeds) {
                     // The day-list form: the loop is the `<ul>` right after the greeting.
                     assertTrue(file.parentFile.name, blocks[1] === loop)
@@ -174,12 +174,12 @@ class EmailContentRoundTripTest {
             }
         }
         assertEquals(
-            listOf("assignment.assigned", "assignment.changed", "kincare.booking.confirm", "kincare.changed"),
+            listOf("assignment.assigned", "assignment.changed", "error.daily-digest", "kincare.booking.confirm", "kincare.changed"),
             loopSeeds,
         )
     }
 
-    private val listLoopSeeds = setOf("assignment.assigned", "kincare.booking.confirm")
+    private val listLoopSeeds = setOf("assignment.assigned", "error.daily-digest", "kincare.booking.confirm")
 
     private fun rawOf(block: EmailBlock): String = serializeEmailContent(listOf(block))
 
