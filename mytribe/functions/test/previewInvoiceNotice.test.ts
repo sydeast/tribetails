@@ -76,6 +76,16 @@ describe('previewInvoiceNotice', () => {
     expect(res.recipientName).toBe('The Wrens');
   });
 
+  it('answers for a receipt, which has its own notification setting (#2919)', async () => {
+    mocks.recipient.mockResolvedValue('u-wren');
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv1': INVOICE, 'clients/u-wren': { email: 'catch@hanasamku.com' } },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await previewInvoiceNoticeHandler(req({ invoiceId: 'inv1', action: 'receipt' }));
+    expect(res.key).toBe('invoice.receipt');
+    expect(res.hasRecipient).toBe(true);
+  });
   it('reports no recipient rather than inventing one', async () => {
     mocks.recipient.mockResolvedValue(null);
     const ctx = buildDbMock({ docs: { 'invoices/inv1': INVOICE } });

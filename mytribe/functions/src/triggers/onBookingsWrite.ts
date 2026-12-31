@@ -110,8 +110,9 @@ export function seriesApproveStampChanged(
 /**
  * #1838/#2027: true when THIS write carries a new `officeNoticeStamp`, which
  * means the server path that made the write has already sent the household
- * its `kincare.booking.cancel` or `kincare.changed` (and the office its copy)
- * and reported the outcome to the admin. The field name is
+ * its `kincare.booking.cancel`, `kincare.changed` or (#2919)
+ * `kincare.cancel.declined` (and the office its copy) and reported the outcome
+ * to the admin. The field name is
  * `notifications/householdNotice.ts#OFFICE_NOTICE_STAMP_FIELD`, spelled out
  * here so this trigger loads no extra module.
  *
@@ -497,6 +498,8 @@ export const onBookingsWrite = onDocumentWritten(
     // The cancellation ask and the answer to it, decided by the pure table
     // above so both transitions are testable without an event fixture.
     for (const d of cancellationDispatches(before, after)) {
+      // #2919: `resolveBookingCancellationRequest` sent this answer itself.
+      if (d.key === 'kincare.cancel.declined' && officeNoticeStampChanged(before, after)) continue;
       await dispatch(d.key, d.extra);
     }
 

@@ -1235,7 +1235,7 @@ class KinCareRepository(
      */
     private fun ProducerScope<*>.checkAuthOrCloseFlow(caller: String): Boolean {
         if (auth.currentUser != null) return true
-        val err = IllegalStateException("$caller: no authenticated user — admin sign-in required")
+        val err = IllegalStateException("$caller: no authenticated user, admin sign-in required")
         AuntieLog.e("$caller: attaching Firestore listener without auth", err)
         close(err)
         return false

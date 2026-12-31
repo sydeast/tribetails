@@ -4,7 +4,7 @@ import { DEFAULT_TRAINS_VOICES, trainsVoicesFor, type WritingVoice } from './voi
 
 /**
  * #2932: which writing voice a portal reply, a KinTale and a KinTale comment
- * teach, chosen by the owner on each send (#2913 ruling).
+ * teach (and, since #2950, a sent draft: its choice and the owner's own words), chosen by the owner on each send (#2913 ruling).
  *
  * A broadcast or an email keeps the choice on its own row (`trainsVoices`),
  * because only staff read that row. These three cannot: the household reads
@@ -22,7 +22,7 @@ import { DEFAULT_TRAINS_VOICES, trainsVoicesFor, type WritingVoice } from './voi
  */
 export const VOICE_CHOICES_COLLECTION = 'voice_choices';
 
-export type ChosenKind = 'inbox_reply' | 'kintale' | 'kintale_comment';
+export type ChosenKind = 'inbox_reply' | 'kintale' | 'kintale_comment' | 'generated_draft';
 
 export function voiceChoiceId(kind: ChosenKind, id: string): string {
   return `${kind}__${id}`;
@@ -31,6 +31,11 @@ export function voiceChoiceId(kind: ChosenKind, id: string): string {
 export interface VoiceChoice {
   kind: ChosenKind;
   trainsVoices: WritingVoice[];
+  /**
+   * #2950: a sent draft also keeps the sentences in it the owner wrote
+   * (`lib/draftVoice.ts`), which teach the voices above. Only a draft's record has it.
+   */
+  ownWords?: string;
   actorUid: string;
   atMs: number;
 }

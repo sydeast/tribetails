@@ -581,7 +581,7 @@ fun HomeScreen(
                                     val hi = heatIndexF(w.tempF, w.humidityPct)
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         WeatherHeadRow(w)
-                                        WeatherKeyValueRow("Feels like", hi?.let { "$it°F" } ?: "—")
+                                        WeatherKeyValueRow("Feels like", hi?.let { "$it°F" } ?: "no reading")
                                         WeatherRiskRow("Canine heat risk", canineHeatRisk(hi))
                                     }
                                 }
@@ -862,7 +862,7 @@ private fun WeatherHeadRow(w: com.tribetails.auntieos.data.model.LocalWeather) {
             }
         }
         Text(
-            w.tempF?.let { "$it°F" } ?: "—°",
+            w.tempF?.let { "$it°F" } ?: "no reading",
             style = AuntieTheme.typography.headlineSmall,
             color = AuntieTheme.colors.textPrimary,
         )

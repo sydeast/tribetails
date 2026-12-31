@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.data
 
+import com.tribetails.auntieos.web.screens.HouseholdNotice
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import com.tribetails.auntieos.web.screens.cutWhole
+import com.tribetails.auntieos.web.screens.householdNoticeOf
 
 /**
  * #2243: the office's end of the two asks a household makes on a visit that is
@@ -42,6 +44,8 @@ data class RescheduleAsk(
     /** #1920: the Time Block window the household sees for each time, or null for a clock time. */
     val currentWindow: String? = null,
     val proposedWindow: String? = null,
+    /** The visit's own status: a household hears about a move only once the visit is booked. */
+    val status: String? = null,
     val reason: String? = null,
     val requestedAtMs: Long? = null,
 )
@@ -63,10 +67,20 @@ data class CancelAsk(
 )
 
 /** What `resolveBookingRescheduleRequest` answered. */
-data class RescheduleAskAnswer(val decision: String, val sessionUpdated: Boolean)
+data class RescheduleAskAnswer(
+    val decision: String,
+    val sessionUpdated: Boolean,
+    /** #2919: who was told and how, or why nobody was. Null from a server that predates it. */
+    val notice: HouseholdNotice? = null,
+)
 
 /** What `resolveBookingCancellationRequest` answered. */
-data class CancelAskAnswer(val decision: String, val sessionUpdated: Boolean)
+data class CancelAskAnswer(
+    val decision: String,
+    val sessionUpdated: Boolean,
+    /** #2919: who was told and how, or why nobody was. Null from a server that predates it. */
+    val notice: HouseholdNotice? = null,
+)
 
 /** The two answers a household's ask takes. */
 enum class AskDecision(val wire: String) { ACCEPT("accept"), DECLINE("decline") }
@@ -113,6 +127,7 @@ fun decodeRescheduleAsks(body: String): List<RescheduleAsk> = requestsOf(body).m
         proposedStartTimeMs = r.millis("proposedStartTimeMs"),
         currentWindow = r.text("currentWindow"),
         proposedWindow = r.text("proposedWindow"),
+        status = r.text("status"),
         reason = r.text("reason"),
         requestedAtMs = r.millis("requestedAtMs"),
     )
@@ -136,18 +151,18 @@ fun decodeCancelAsks(body: String): List<CancelAsk> = requestsOf(body).mapNotNul
     )
 }
 
-private fun answerOf(body: String): Pair<String, Boolean> {
+private fun answerOf(body: String): Triple<String, Boolean, HouseholdNotice?> {
     val obj = askJson.parseToJsonElement(body).jsonObject
     val decision = obj.text("decision").orEmpty()
     val updated = (obj["sessionUpdated"] as? JsonPrimitive)?.booleanOrNull == true
-    return decision to updated
+    return Triple(decision, updated, householdNoticeOf(obj["notice"]))
 }
 
 fun decodeRescheduleAskAnswer(body: String): RescheduleAskAnswer =
-    answerOf(body).let { (d, u) -> RescheduleAskAnswer(d, u) }
+    answerOf(body).let { (d, u, n) -> RescheduleAskAnswer(d, u, n) }
 
 fun decodeCancelAskAnswer(body: String): CancelAskAnswer =
-    answerOf(body).let { (d, u) -> CancelAskAnswer(d, u) }
+    answerOf(body).let { (d, u, n) -> CancelAskAnswer(d, u, n) }
 
 /** The server takes at most this many characters of note with an answer (#2030). */
 const val ASK_NOTE_MAX = 500

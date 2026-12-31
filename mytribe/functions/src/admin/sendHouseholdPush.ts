@@ -7,7 +7,8 @@ import { initSentry } from '../lib/sentry';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { loadBusinessName } from '../lib/businessName';
 import { sanitizePlainText } from '../lib/richText';
-import { draftVoiceFields } from '../lib/draftVoice';
+import { draftVoiceChoice } from '../lib/draftVoice';
+import { voiceChoiceRef, type VoiceChoice } from '../lib/voiceChoices';
 import { isPushDraft } from '../lib/generatedDraftType';
 import { isOwner, isOwnerClaim } from '../lib/staffGate';
 import { TrainsVoicesArg } from '../lib/voiceTraining';
@@ -201,8 +202,9 @@ export async function sendHouseholdPushHandler(req: CallableRequest<unknown>): P
   }
   // #2913: a held push reached nobody, so it teaches nothing yet.
   const reached = result.outcome === 'sent' || result.outcome === 'listed';
+  // #2950: kept apart from the draft, in the write that stamps it.
   const voice = reached
-    ? draftVoiceFields({
+    ? draftVoiceChoice({
         draft: claim.draft,
         sent: claim.copy,
         requested: args.trainsVoices,
@@ -210,7 +212,7 @@ export async function sendHouseholdPushHandler(req: CallableRequest<unknown>): P
         uid,
         atMs: Date.now(),
       })
-    : {};
+    : null;
   await stampDraft(claim.ref, result, uid, voice);
   return result;
 }
@@ -328,7 +330,7 @@ async function stampDraft(
   ref: FirebaseFirestore.DocumentReference,
   result: SendHouseholdPushResult,
   uid: string,
-  voice: Record<string, unknown>,
+  voice: VoiceChoice | null,
 ): Promise<void> {
   await writeDraftIfPresent(
     ref,
@@ -337,10 +339,10 @@ async function stampDraft(
       pushReason: result.reason ?? '',
       pushAttemptedAt: new Date().toISOString(),
       pushClaimedAt: '',
-      ...voice,
     },
     uid,
     'household.push.draft_stamp.failed',
+    voice ? { ref: voiceChoiceRef('generated_draft', ref.id), data: voice } : null,
   );
 }
 /**
@@ -354,12 +356,15 @@ async function writeDraftIfPresent(
   fields: Record<string, unknown>,
   uid: string,
   failedEvent: string,
+  voiceChoice: { ref: FirebaseFirestore.DocumentReference; data: VoiceChoice } | null = null,
 ): Promise<void> {
   try {
     await db().runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists) return;
       tx.update(ref, fields);
+      // #2950: what the push teaches, in the same write as the stamp.
+      if (voiceChoice) tx.set(voiceChoice.ref, voiceChoice.data);
     });
   } catch (err) {
     logEvent({

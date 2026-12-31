@@ -2989,7 +2989,7 @@ class AuntieRepository(
      */
     private fun ProducerScope<*>.checkAuthOrCloseFlow(caller: String): Boolean {
         if (auth.currentUser != null) return true
-        val err = IllegalStateException("$caller: no authenticated user — admin sign-in required")
+        val err = IllegalStateException("$caller: no authenticated user, admin sign-in required")
         AuntieLog.e("$caller: attaching Firestore listener without auth", err)
         close(err)
         return false
@@ -4165,6 +4165,7 @@ class AuntieRepository(
             // #536: what the household actually heard, carried through rather
             // than inferred from a clean result. See ManageSeriesResult.
             householdNotified = result.householdNotified,
+            notice = result.notice,
             newlyConfirmed = result.newlyConfirmed.toInt(),
         )
     }.onFailure { AuntieLog.e("manageBookingSeries failed", it) }

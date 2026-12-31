@@ -26,4 +26,17 @@ class PortalInviteStandingTest {
         assertEquals("Invite to portal", portalInviteLabel(false, false, false))
         assertEquals("Invite to portal", portalInviteLabel(false, false, null))
     }
+    // #2901: the label swaps when the check ends; the width must not.
+    @Test fun `the button holds one width across every label it can wear`() {
+        val labels = listOf(
+            portalInviteLabel(true, false, null),
+            portalInviteLabel(false, true, null),
+            portalInviteLabel(false, false, true),
+            portalInviteLabel(false, false, false),
+        )
+        val longest = labels.maxOf { it.length }
+        assertEquals("Already on the portal".length, longest)
+        // About 7dp a character at the label size, plus the button's padding, fits inside the minimum.
+        assertTrue(longest * 7 + 36 <= PORTAL_INVITE_BUTTON_MIN_WIDTH_DP)
+    }
 }

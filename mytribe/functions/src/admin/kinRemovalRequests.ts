@@ -9,8 +9,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { validateResponse } from '../lib/callableResponse';
-import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
-import { enqueueNotification } from '../notifications/dispatcher';
+import { HouseholdNoticeSchema } from './dispatchVisitNotification';
 import {
   KIN_REMOVAL_REQUESTS,
   kinRemovalRequestDto,
@@ -76,8 +75,10 @@ export const ResolveResult = z
     flatArchived: z.boolean(),
     /** True when the household's own copy was set to archived. */
     familyArchived: z.boolean(),
-    /** False when the household's notice could not be queued (the decision still stands). */
+    /** False when the household was not told (the decision still stands). `notice.told`, kept for installed clients. */
     householdNotified: z.boolean(),
+    /** #2919: what happened to the household's notice: who and how, or why not. */
+    notice: HouseholdNoticeSchema.optional(),
   })
   .strict();
 
@@ -208,15 +209,16 @@ export async function resolveKinRemovalRequestHandler(
     });
   });
 
-  // After the commit and wrapped: the decision stands whether or not the
-  // notice can be queued, and the result says which.
+  // After the commit, and it never throws: the decision stands whether or not
+  // the household was told, and the result says which. #2919: read off the
+  // send itself, because a copy held by the household-notices switch returns
+  // normally and used to be reported as delivered.
   const key = args.decision === 'archive' ? 'kin.removal.archived' : 'kin.removal.declined';
-  let householdNotified = false;
-  try {
-    const recipientUid = await resolveKinfolkUid(outcome.kinfolkId);
-    await enqueueNotification({
+  const { sendHouseholdNotice } = await import('../notifications/householdNotice.js');
+  const notice = await sendHouseholdNotice(
+    outcome.kinfolkId,
+    {
       key,
-      recipientUid: recipientUid ?? '',
       data: {
         kinfolkId: outcome.kinfolkId,
         kinId: outcome.kinId,
@@ -228,24 +230,16 @@ export async function resolveKinRemovalRequestHandler(
       targetType: 'kinfolk',
       targetId: outcome.kinfolkId,
       dedupeKey: `kinRemoval:${args.requestId}:${key}:${request.resolvedAtMs ?? 'unstamped'}`,
-    });
-    householdNotified = true;
-  } catch (err) {
-    logEvent({
-      severity: 'warn',
-      function: 'resolveKinRemovalRequest',
-      event: 'notification.dispatch.failed',
-      uid,
-      extra: { requestId: args.requestId, key, err: (err as Error)?.message },
-    });
-  }
+    },
+    'resolveKinRemovalRequest',
+  );
 
   logEvent({
     severity: 'info',
     function: 'resolveKinRemovalRequest',
     event: 'admin.kin.removal_resolved',
     uid,
-    extra: { requestId: args.requestId, decision: args.decision, ...outcome, householdNotified },
+    extra: { requestId: args.requestId, decision: args.decision, ...outcome, householdNotified: notice.told, noticeReason: notice.reason },
   });
 
   return validateResponse('resolveKinRemovalRequest', ResolveResult, {
@@ -254,7 +248,8 @@ export async function resolveKinRemovalRequestHandler(
     request,
     flatArchived: outcome.flatArchived,
     familyArchived: outcome.familyArchived,
-    householdNotified,
+    householdNotified: notice.told,
+    notice,
   });
 }
 

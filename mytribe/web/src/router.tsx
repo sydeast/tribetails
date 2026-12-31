@@ -24,6 +24,7 @@ import { signInSearch, signInSearchFor } from './lib/signInRedirect';
 import { notificationsListSearch } from './lib/notificationsList';
 import { LaunchError } from './screens/LaunchError';
 import { SessionNotice } from './components/SessionNotice';
+import { SignOutConfirmHost } from './components/SignOutConfirmHost';
 import { RouteError } from './components/RouteError';
 import { NotFound } from './screens/NotFound';
 import { useRouteTitle } from './lib/pageTitle';
@@ -49,6 +50,7 @@ function RootLayout() {
       <span className="orb b" aria-hidden="true" />
       <SessionNotice />
       <Outlet />
+      <SignOutConfirmHost />
     </>
   );
 }

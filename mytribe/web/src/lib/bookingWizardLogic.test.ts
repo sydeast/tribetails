@@ -363,7 +363,7 @@ describe('estimateBookingTotal', () => {
   });
 
   it('is an em dash for an empty plan, not $0.00', () => {
-    expect(formatEstimate(estimateBookingTotal([], CATALOG))).toBe('—');
+    expect(formatEstimate(estimateBookingTotal([], CATALOG))).toBe('Not set');
   });
 
   it('says "from" when part of the plan can only be bounded below', () => {

@@ -25,7 +25,12 @@ export type HouseholdNoticeKey =
   | 'kincare.booking.cancel'
   | 'kincare.changed'
   | 'kincare.note.auntie'
-  | 'kincare.booking.confirm';
+  | 'kincare.booking.confirm'
+  // #2919: the answers to what a household asked for.
+  | 'kincare.request.declined'
+  | 'kincare.cancel.declined'
+  | 'kin.removal.archived'
+  | 'kin.removal.declined';
 
 /** What happened to the household's copy, as every action's callable returns it. */
 export interface HouseholdNotice {

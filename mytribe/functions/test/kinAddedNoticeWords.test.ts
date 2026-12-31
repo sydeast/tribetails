@@ -51,15 +51,15 @@ describe('#1822: one message names every visit a Kin was added to', () => {
   it('the household email lists all six days', () => {
     const out = email('kincare.changed', kinAdded);
     for (const v of visits) expect(out.text).toContain(`${v.weekday}, ${v.date} at 9:00 AM`);
-    expect(out.html).toContain('Pepper is now on these visits too');
+    expect(out.html).toContain('Pepper is now on these KinCare sessions too');
     expect(out.html).not.toContain('has been updated');
   });
 
   it('the household SMS and push give the count, the first day and the link', () => {
     const sms = line(seed('kincare.changed').smsTxt, kinAdded);
-    expect(sms).toBe("It's Auntie. Pepper is now on 6 of your visits, first up Mon Mar 1. Every date: https://kinfolk.tribetails.com/schedule");
+    expect(sms).toBe("It's Auntie. Pepper is now on 6 of your KinCare sessions, first up Mon Mar 1. Every date: https://kinfolk.tribetails.com/schedule");
     const push = line(seed('kincare.changed').pushTxt, kinAdded);
-    expect(push).toBe('Visit details updated. Pepper is now on 6 of your visits, starting Mon Mar 1. Tap for every date.');
+    expect(push).toBe('KinCare details updated. Pepper is now on 6 of your KinCare sessions, starting Mon Mar 1. Tap for every date.');
   });
 
   it("the Auntie's email lists her days, and her SMS and push give the count", () => {
@@ -79,7 +79,7 @@ describe('#1822: one message names every visit a Kin was added to', () => {
     expect(email('kincare.changed', oneVisit).html).toContain('the Drop-in for Biscuit on Mon, Mar 1 has been updated');
     expect(line(seed('kincare.changed').smsTxt, oneVisit)).toBe("It's Auntie. The Drop-in for Biscuit on Mon, Mar 1 was updated.");
     expect(line(seed('kincare.changed').pushTxt, oneVisit)).toBe(
-      'Visit details updated. The Drop-in on Mon, Mar 1 has changed. Tap to see the new details.',
+      'KinCare details updated. The Drop-in on Mon, Mar 1 has changed. Tap to see the new details.',
     );
     expect(line(seed('assignment.changed').smsTxt, oneVisit)).toBe(
       'TribeTails: your Drop-in for Biscuit on Mon, Mar 1 changed or was canceled.',

@@ -1,5 +1,9 @@
 package com.tribetails.auntieos.web.screens.notifications
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ComposeUiTest
+import com.tribetails.auntieos.web.screens.booking.LocalRequestNow
+import kotlin.time.Instant
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,7 +33,7 @@ import kotlin.test.assertTrue
  * #2069: an old unstamped row the queue does not hold offers no decision.
  * #2028: Open on a request row hands back the household and request id.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, kotlin.time.ExperimentalTime::class)
 class NotificationRequestConfirmRenderTest {
 
     @AfterTest
@@ -64,8 +68,9 @@ class NotificationRequestConfirmRenderTest {
     fun denyOpensAConfirmAndSendsNothingUntilConfirmed() = runDesktopComposeUiTest {
         seed(request("n1", "req_new"))
         JvmFirestoreFixtures.callableResponses =
-            mapOf("manageBookingSeries" to """{"ok":true,"action":"CANCEL","batchId":"req_new","affectedVisits":1,"failedVisits":0}""")
-        setContent { AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient()) } }
+            mapOf("manageBookingSeries" to """{"ok":true,"action":"CANCEL","batchId":"req_new","affectedVisits":1,"failedVisits":0,"householdNotified":false,"notice":{"told":false,"reason":"household_notices_off","name":null,"channels":[]}}""",
+                "previewVisitNotification" to """{"willNotify":false,"reason":"household_notices_off","name":null,"channels":[]}""")
+        show()
 
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithContentDescription("Deny booking", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -74,21 +79,48 @@ class NotificationRequestConfirmRenderTest {
         waitForIdle()
 
         onNodeWithText("Turn down this request from The Wrens", useUnmergedTree = true).assertExists()
-        onNodeWithText("Nov 19, 2026 11:00 will not be booked. The household will be told.", useUnmergedTree = true).assertExists()
+        onNodeWithText("Nov 19, 2026 11:00 will not be booked.", useUnmergedTree = true).assertExists()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Nobody will be told: notices to households are off in Settings.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Anything to add for the household (optional)", ignoreCase = true, useUnmergedTree = true).assertExists()
-        assertTrue(JvmFirestoreFixtures.callablePayloads.none { it.first == "manageBookingSeries" }, "nothing is sent on the row press")
+        assertTrue(JvmFirestoreFixtures.callablePayloads.none { it.first == "manageBookingSeries" && "__warm" !in it.second }, "nothing is sent on the row press")
 
         onNodeWithText("Turn it down", useUnmergedTree = true).performClick()
         waitUntil(timeoutMillis = 10_000) {
-            onAllNodesWithText("Request declined.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("Request declined. Nobody was told: notices to households are off in Settings.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
-        assertEquals(1, JvmFirestoreFixtures.callablePayloads.count { it.first == "manageBookingSeries" })
+        assertEquals(1, JvmFirestoreFixtures.callablePayloads.count { it.first == "manageBookingSeries" && "__warm" !in it.second })
+    }
+
+    /** Before the request's visit; a test moves it past. */
+    private var now = Instant.parse("2026-11-12T17:00:00Z").toEpochMilliseconds()
+
+    private fun ComposeUiTest.show(ownUid: String = "") {
+        setContent {
+            CompositionLocalProvider(LocalRequestNow provides { now }) {
+                AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient(), ownUid = ownUid) }
+            }
+        }
+    }
+
+    // #2907: a request whose time has gone by carries the mark and offers only Deny.
+    @Test
+    fun aPassedRequestIsMarkedAndOffersNoApprove() = runDesktopComposeUiTest {
+        seed(request("n1", "req_new"))
+        now = Instant.parse("2026-11-19T17:00:01Z").toEpochMilliseconds()
+        show()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Time passed", ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(onAllNodesWithContentDescription("Approve booking", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        onNodeWithContentDescription("Deny booking", useUnmergedTree = true).assertExists()
     }
 
     @Test
     fun neverMindSendsNothing() = runDesktopComposeUiTest {
         seed(request("n1", "req_new"))
-        setContent { AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient()) } }
+        show()
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithContentDescription("Approve booking", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -98,13 +130,13 @@ class NotificationRequestConfirmRenderTest {
         onNodeWithText("Never mind", useUnmergedTree = true).performClick()
         waitForIdle()
         onNodeWithText("Book this request for The Wrens", useUnmergedTree = true).assertDoesNotExist()
-        assertTrue(JvmFirestoreFixtures.callablePayloads.none { it.first == "manageBookingSeries" })
+        assertTrue(JvmFirestoreFixtures.callablePayloads.none { it.first == "manageBookingSeries" && "__warm" !in it.second })
     }
 
     @Test
     fun anOldRowTheQueueDoesNotHoldOffersNoDecision() = runDesktopComposeUiTest {
         seed(request("n2", "req_august"))
-        setContent { AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient()) } }
+        show()
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithText("Answered", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -185,6 +217,23 @@ class NotificationRequestConfirmRenderTest {
         assertEquals(null, target)
     }
 
+    // #2907: a passed request with no notice of its own carries the mark too.
+    @Test
+    fun aPassedRequestWithNoNoticeIsMarkedAndOffersNoApprove() = runDesktopComposeUiTest {
+        seed()
+        now = Instant.parse("2026-11-19T17:00:01Z").toEpochMilliseconds()
+        show()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Needs a decision", ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onAllNodesWithText("Needs a decision", ignoreCase = true)[0].performClick()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Time passed", ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Approve", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Deny", useUnmergedTree = true).assertExists()
+    }
+
     // #2910: the account the walk used had no notices at all while requests waited.
     @Test
     fun withNoNoticesTheWaitingRequestIsStillListedAndAnswered() = runDesktopComposeUiTest {
@@ -193,9 +242,7 @@ class NotificationRequestConfirmRenderTest {
             "manageBookingSeries" to """{"ok":true,"action":"APPROVE","batchId":"req_new","affectedVisits":1,"failedVisits":0}""",
             "listBusinessAdmins" to """{"members":[{"uid":"staff-9","displayName":"Auntie Nora"}],"source":"roster"}""",
         )
-        setContent {
-            AuntieAppTheme(themeMode = ThemeMode.DARK) { NotificationsScreen(client = FirestoreClient(), ownUid = "staff-1") }
-        }
+        show(ownUid = "staff-1")
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithText("Office notices go to Auntie Nora, not to this account.", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -211,7 +258,7 @@ class NotificationRequestConfirmRenderTest {
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithText("Request approved.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
-        assertEquals(1, JvmFirestoreFixtures.callablePayloads.count { it.first == "manageBookingSeries" })
+        assertEquals(1, JvmFirestoreFixtures.callablePayloads.count { it.first == "manageBookingSeries" && "__warm" !in it.second })
         // Answered here, so it leaves the list at once.
         onNodeWithText("Nothing is waiting on a decision.", useUnmergedTree = true).assertExists()
     }

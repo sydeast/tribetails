@@ -1,1 +1,1 @@
-Visit still on. We couldn't cancel {{kinName}}'s {{serviceType}} on {{bookingDate}}. Tap for the details.
+KinCare still on. We couldn't cancel {{kinName}}'s {{serviceType}} on {{bookingDate}}. Tap for the details.

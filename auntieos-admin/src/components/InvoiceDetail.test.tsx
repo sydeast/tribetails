@@ -638,6 +638,15 @@ describe('InvoiceDetail', () => {
     expect(previewInvoiceNotice).toHaveBeenCalledWith('inv1', 'reminder');
     expect(sendInvoiceReminder).not.toHaveBeenCalled();
   });
+
+  it('#2919: the receipt confirm says who it reaches, and says so when notices are off', async () => {
+    previewInvoiceNotice.mockResolvedValueOnce({ ...(await previewInvoiceNotice()), householdGateLive: false });
+    render(<InvoiceDetail invoice={entry({ status: 'paid', amountDue: 0 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Generate receipt' }));
+    expect(await screen.findByText(/Robin Wren will not hear about this yet\./)).toBeInTheDocument();
+    expect(previewInvoiceNotice).toHaveBeenCalledWith('inv1', 'receipt');
+    expect(screen.queryByText(/notifies the household/)).toBeNull();
+  });
   it('#1609: the confirm says so when household notices are paused, and when the check fails', async () => {
     previewInvoiceNotice.mockResolvedValueOnce({ ...(await previewInvoiceNotice()), householdGateLive: false });
     const { unmount } = render(<InvoiceDetail invoice={entry({})} onClose={vi.fn()} />);
@@ -2225,7 +2234,7 @@ describe('InvoiceDetail initialAction', () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText(/issues a receipt and notifies the household/i)).toBeInTheDocument();
+    expect(screen.getByText('This issues a receipt for this invoice. Continue?')).toBeInTheDocument();
   });
   it('performs the armed action on confirm, exactly as the in-panel button does', async () => {
     getInvoiceLedger.mockResolvedValue(ledgerResult());

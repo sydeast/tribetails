@@ -89,16 +89,23 @@ fun IncomingSeries.declineConfirmTitle(): String = "Turn down this request${hous
 /**
  * One line per visit in the request, for the request's detail sheet: the
  * start on the business clock, or the night asked for when it awaits a start
- * time (#1098), then its service when it differs from the request's.
+ * time (#1098), then its service when it differs from the request's. With
+ * [nowMs], a visit that can no longer be booked says so (#2907).
  */
-fun IncomingSeries.visitLines(zone: ZoneId, catalog: ServiceCatalog = ServiceCatalog()): List<String> = visits.map { v ->
+fun IncomingSeries.visitLines(
+    zone: ZoneId,
+    catalog: ServiceCatalog = ServiceCatalog(),
+    nowMs: Long? = null,
+): List<String> = visits.map { v ->
     val start = runCatching { java.time.Instant.parse(v.startTime) }.getOrNull()
     val whenText = when {
         start != null -> start.atZone(zone).format(VISIT_LINE_FORMAT)
         v.requestedDate.isNotBlank() -> "Night of ${nightLabel(v.requestedDate)}, start time not set"
         else -> "Time not on file"
     }
-    if (v.serviceType.isNotBlank() && v.serviceType != serviceType) "$whenText · ${catalog.nameOf(v.serviceType)}" else whenText
+    val line = if (v.serviceType.isNotBlank() && v.serviceType != serviceType) "$whenText · ${catalog.nameOf(v.serviceType)}" else whenText
+    val gone = nowMs != null && copy(visits = listOf(v)).passedCount(nowMs, zone).passed > 0
+    if (gone) "$line · Passed" else line
 }
 // #2545: "Nov 19, 2026 11:00", no weekday, the same form as the move and cancel cards.
 private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern(AdminTime.DATE_TIME_PATTERN, Locale.US)

@@ -516,11 +516,11 @@ describe('BookingWizard: #546/#547 the estimate follows the plan', () => {
     expect(await screen.findByText('$192.00')).toBeInTheDocument();
   });
 
-  it('shows an em dash, not a price, before any date is chosen', async () => {
+  it('shows Not set, not a price, before any date is chosen', async () => {
     const user = userEvent.setup();
     renderWizard();
     await selectServiceAndGoToStep3(user, 'Daily Visit');
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getAllByText('Not set').length).toBeGreaterThan(0);
     expect(screen.queryByText('$42.00')).not.toBeInTheDocument();
   });
 

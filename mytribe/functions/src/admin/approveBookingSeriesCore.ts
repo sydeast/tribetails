@@ -10,7 +10,7 @@ import { guardCompanyHolidayConflict } from '../lib/companyHolidayConflict';
 import { guardVisitOverlapConflict } from '../lib/visitOverlapConflict';
 import { businessCalendarDate, businessTimeZone } from '../lib/bookingTimeBlocks';
 import { kinCareLengthForVisit } from '../lib/serviceDisplayName';
-import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
+import type { HouseholdNotice } from './dispatchVisitNotification';
 import { enqueueNotification } from '../notifications/dispatcher';
 import {
   AUNTIE_SCHEDULE_URL,
@@ -130,6 +130,14 @@ export interface ApproveBookingSeriesResult {
    * to be told about, because the fix is to phone them.
    */
   householdNotified: boolean;
+  /**
+   * #2919: what happened to the household's copy of that confirmation: who and
+   * how, or why not. Null when this call sent none (a partial failure, a
+   * re-approve, or another caller holds the claim). `householdNotified` is
+   * `notice.told`; it used to be "the enqueue did not throw", which reads a
+   * copy held by the household-notices switch as one that was sent.
+   */
+  notice: HouseholdNotice | null;
 }
 
 /** A visit awaiting its start (#1098), with the window the operator just gave it. */
@@ -397,6 +405,7 @@ export async function approveBookingSeriesCore(opts: {
       found: false,
       newlyConfirmed: 0,
       householdNotified: false,
+      notice: null,
     };
   }
 
@@ -661,10 +670,10 @@ export async function approveBookingSeriesCore(opts: {
     extra: { batchId, affectedVisits: succeeded, failedVisits, sessionsCreated, actorRole },
   });
 
-  const householdNotified =
+  const notice =
     failedVisits === 0 && !wasAlreadyConfirmed && succeeded > 0
       ? await dispatchSeriesConfirmation({ kinfolkId, batchId, parentRef, envelope, actorUid, householdNote })
-      : false;
+      : null;
 
   return {
     affectedVisits: succeeded,
@@ -673,7 +682,8 @@ export async function approveBookingSeriesCore(opts: {
     envelopeStatus,
     found: true,
     newlyConfirmed,
-    householdNotified,
+    householdNotified: notice?.told === true,
+    notice,
   };
 }
 
@@ -819,7 +829,7 @@ async function dispatchSeriesConfirmation(args: {
   actorUid: string;
   /** #2030: the office's note to the household, '' when it left none. */
   householdNote: string;
-}): Promise<boolean> {
+}): Promise<HouseholdNotice | null> {
   const { kinfolkId, batchId, parentRef, envelope, actorUid, householdNote } = args;
   try {
     // #832: the claim's time is also the approval's notification identity. The
@@ -842,34 +852,28 @@ async function dispatchSeriesConfirmation(args: {
         uid: actorUid,
         extra: { kinfolkId, batchId },
       });
-      return false;
+      return null;
     }
-
     const { visits, tz, data } = await bookingConfirmData({ kinfolkId, batchId, envelope, householdNote });
-    const recipientUid = await resolveKinfolkUid(kinfolkId);
-    let householdNotified = false;
-    try {
-      await enqueueNotification({
+
+    // #2919: the send reports the household's own copy. A copy the switch or
+    // the household's settings held back returns normally, so "it did not
+    // throw" never meant "they were told". Never throws; it logs a failure.
+    const { sendHouseholdNotice } = await import('../notifications/householdNotice.js');
+    const notice = await sendHouseholdNotice(
+      kinfolkId,
+      {
         key: 'kincare.booking.confirm',
-        recipientUid: recipientUid ?? '',
         data,
         targetType: 'booking',
         targetId: batchId,
         dedupeKey: `booking:${batchId}:approve:${claimMs}`,
-      });
-      householdNotified = true;
-    } catch (err) {
-      logEvent({
-        severity: 'warn',
-        function: 'approveBookingSeriesCore',
-        event: 'notification.dispatch.failed',
-        uid: actorUid,
-        extra: { kinfolkId, batchId, key: 'kincare.booking.confirm', err: (err as Error)?.message },
-      });
-    }
+      },
+      'approveBookingSeriesCore',
+    );
 
     await dispatchAuntieSummaries({ kinfolkId, batchId, visits, tz, envelope, actorUid, claimMs });
-    return householdNotified;
+    return notice;
   } catch (err) {
     logEvent({
       severity: 'warn',
@@ -883,7 +887,7 @@ async function dispatchSeriesConfirmation(args: {
         err: (err as Error)?.message,
       },
     });
-    return false;
+    return { told: false, reason: 'dispatch_failed', name: null, channels: [] };
   }
 }
 

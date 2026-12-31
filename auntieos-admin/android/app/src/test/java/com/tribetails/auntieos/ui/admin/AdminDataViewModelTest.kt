@@ -912,10 +912,12 @@ class AdminDataViewModelTest {
         failed: Int = 0,
         notified: Boolean = true,
         newlyConfirmed: Int = affected,
+        notice: com.tribetails.auntieos.data.contracts.HouseholdNoticeDto? = null,
     ) = com.tribetails.auntieos.data.repository.ManageSeriesResult(
         affectedVisits = affected,
         failedVisits = failed,
         householdNotified = notified,
+        notice = notice,
         newlyConfirmed = newlyConfirmed,
     )
 
@@ -931,13 +933,13 @@ class AdminDataViewModelTest {
 
         coVerify(exactly = 1) { mockRepo.manageBookingSeries("APPROVE", "kf1", "req_b1", any(), any(), any()) }
         coVerify(exactly = 0) { mockRepo.batchUpdateBookings(any(), any()) }
-        assertEquals("Approved. The household has been told once, with every date.", vm.bulkReadMessage.value)
+        assertEquals("Approved.", vm.bulkReadMessage.value)
     }
 
     @Test
     fun `answerBookingRequest declines the whole request`() = runTest(testDispatcher) {
         coEvery { mockRepo.manageBookingSeries("CANCEL", "kf1", "req_b1", any(), any(), any()) } returns
-            Result.success(seriesResult())
+            Result.success(seriesResult(notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = true, reason = null, name = "The Rowans", channels = listOf("email"))))
         coEvery { mockRepo.getNotifications() } returns Result.success(emptyList())
 
         val vm = buildViewModel()
@@ -945,7 +947,7 @@ class AdminDataViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { mockRepo.manageBookingSeries("CANCEL", "kf1", "req_b1", any(), any(), any()) }
-        assertEquals("Declined. Nothing was booked and the household has your answer.", vm.bulkReadMessage.value)
+        assertEquals("Declined. Nothing was booked. The Rowans was sent an email.", vm.bulkReadMessage.value)
     }
 
     @Test
@@ -1030,16 +1032,23 @@ class AdminDataViewModelTest {
             "This was already booked. Nothing changed and the household was not told again.",
             bookingRequestAnswerMessage(true, seriesResult(newlyConfirmed = 0)),
         )
+        // #2919: notices to households are off. Nothing was sent, so nothing says it was.
+        val off = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = false, reason = "household_notices_off", name = null, channels = emptyList())
         assertEquals(
-            "Approved, but the message to the household did not go out, so tell them another way.",
+            "Approved. Nobody was told: notices to households are off in Settings.",
+            bookingRequestAnswerMessage(true, seriesResult(notified = false, notice = off)),
+        )
+        assertEquals(
+            "Declined. Nothing was booked. Nobody was told: this notice is turned off for the household.",
+            bookingRequestAnswerMessage(false, seriesResult(notified = false, notice = off.copy(reason = "household_prefs_suppressed"))),
+        )
+        assertEquals(
+            "Approved. The notice to the household could not be sent.",
             bookingRequestAnswerMessage(true, seriesResult(notified = false)),
         )
-        assertEquals(
-            "Declined, but the message to the household did not go out, so tell them another way.",
-            bookingRequestAnswerMessage(false, seriesResult(notified = false)),
-        )
+        // A server from before the notice: its `true` only meant the send did not throw.
+        assertEquals("Approved.", bookingRequestAnswerMessage(true, seriesResult(notified = true)))
     }
-
     // ─── generateReceipt (slice 2) ────────────────────────────────────────────
 
     @Test

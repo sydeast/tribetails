@@ -69,15 +69,21 @@ fun BookingSeries.detailTitle(): String = "New request${householdSuffix(kinfolkN
  * #2545: no weekday in front, so a new request reads the same as the move and
  * cancellation cards beside it (`askTimeLabel`) and as admin web's rows. A
  * start that is not an instant is shown as it came, and a blank one says so
- * rather than inventing a time.
+ * rather than inventing a time. With [nowMs], a visit that can no longer be
+ * booked says so (#2907).
  */
+fun BookingSeries.visitLines(zone: TimeZone, nowMs: Long? = null): List<String> = visits.map { v ->
+    val line = visitLine(v, zone)
+    val gone = nowMs != null && copy(visits = listOf(v)).passedCount(nowMs, zone).passed > 0
+    if (gone) "$line \u00b7 Passed" else line
+}
+
 @OptIn(ExperimentalTime::class)
-fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
+private fun visitLine(v: KinCareVisit, zone: TimeZone): String {
     val raw = v.startTime.trim()
-    if (raw.isEmpty()) return@map "Time not on file"
-    val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return@map raw
-    val t = instant.toLocalDateTime(zone)
-    AdminTime.dateTime(t)
+    if (raw.isEmpty()) return "Time not on file"
+    val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    return AdminTime.dateTime(instant.toLocalDateTime(zone))
 }
 
 /**
@@ -138,10 +144,12 @@ fun BookingSeries.acceptAssigneeLine(roster: List<StaffMember>?): String? {
         else -> "Assigned to a staff member."
     }
 }
+
 /**
  * #1875: what answering the request will do, said with its day and time, so the
  * confirm step names the household (its title) and the date before anything is
- * sent, and says who will be told. Same sentences as the web's request dialog.
+ * sent. Who will be told is the line under it ([WhoWillBeTold], #2919). Same
+ * sentences as the web's request dialog.
  */
 fun BookingSeries.decisionLine(decline: Boolean, zone: TimeZone): String {
     val lines = visitLines(zone)
@@ -150,6 +158,6 @@ fun BookingSeries.decisionLine(decline: Boolean, zone: TimeZone): String {
         lines.size == 1 -> lines.first()
         else -> "The $visitCount visits from ${lines.first()} to ${lines.last()}"
     }
-    return if (decline) "$whenText will not be booked. The household will be told."
+    return if (decline) "$whenText will not be booked."
     else "$whenText will go on the schedule and on the household's portal."
 }

@@ -157,7 +157,7 @@ describe('importSeedTemplates: overwriting is an explicit choice', () => {
     const email = res.rows[0].channels.find((c) => c.channel === 'email');
     expect(email?.outcome).toBe('overwrite');
     const write = ctx.writes.find((w) => w.path === `emailTemplates/${RESCHEDULE}`);
-    expect(write?.data.subject).toBe('A kinfolk asked for a new visit time');
+    expect(write?.data.subject).toBe('A Kinfolk asked for a new visit time');
     expect(res.needsOverwriteChoice).toEqual([]);
   });
 

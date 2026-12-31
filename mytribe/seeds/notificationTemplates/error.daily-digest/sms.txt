@@ -1,0 +1,1 @@
+Error digest for {{date}}. The list is in the email.

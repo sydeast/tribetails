@@ -146,7 +146,7 @@ describe('#1838 cancelling from the Bookings list (batchUpdateBookings, the desk
     expect(ctx.writes.find((w) => w.path === VISIT)!.data).toMatchObject({ status: 'cancelled', officeNoticeStamp: expect.any(String) });
   });
 
-  it('an APPROVE carries no notices list', async () => {
+  it('an APPROVE that books nothing new carries no notices list', async () => {
     const docs = { ...household(), ...linked() };
     const ctx = buildDbMock({
       docs,

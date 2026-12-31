@@ -673,7 +673,7 @@ fun HomeScreen(
                                     val hi = heatIndexF(w.tempF, w.humidityPct)
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         WeatherHeadRow(w)
-                                        CashFlowRow("Feels like", hi?.let { "$it°F" } ?: "—", AuntieStatusTone.Teal)
+                                        CashFlowRow("Feels like", hi?.let { "$it°F" } ?: "no reading", AuntieStatusTone.Teal)
                                         WeatherRiskRow("Canine heat risk", canineHeatRisk(hi))
                                     }
                                 }
@@ -798,7 +798,7 @@ private fun WeatherHeadRow(w: LocalWeather) {
             }
         }
         Text(
-            w.tempF?.let { "$it°F" } ?: "—°",
+            w.tempF?.let { "$it°F" } ?: "no reading",
             style = AuntieTheme.typography.headlineSmall,
             color = AuntieTheme.colors.textPrimary,
         )

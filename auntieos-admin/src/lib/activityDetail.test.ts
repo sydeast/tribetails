@@ -158,6 +158,16 @@ describe('activityDetailRows', () => {
 });
 
 describe('activityPayloadRows', () => {
+  it('#2909: a sign-out on every device says which app it was done from', () => {
+    const signedOut = entry({
+      actionType: 'AUTH_LOGOUT_ALL',
+      description: 'Signed out on every device, from the MyTribe website.',
+      payload: { admin: true, staffRole: null, signedOutFrom: 'MyTribe website' },
+    });
+    expect(activityEntryDescription(signedOut)).toBe('Signed out on every device, from the MyTribe website.');
+    expect(activityPayloadRows(signedOut)).toEqual([{ label: 'Signed out from', value: 'MyTribe website' }]);
+  });
+
   /**
    * THE FIELD THAT ANSWERS THE COMPLAINT. The description says a notification
    * was delivered via email; the payload says to whom, for which notification,

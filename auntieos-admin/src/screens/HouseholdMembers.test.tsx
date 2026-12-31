@@ -1293,3 +1293,43 @@ describe('HouseholdMembers for an Auntie', () => {
     expect(within(row).getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 });
+/**
+ * #2901. The header row must hold its places from the first paint to the
+ * settled screen. jsdom has no layout, so these assert what makes that true:
+ * the same buttons with the same labels before and after the roster lands, the
+ * invite off (not live) while the roster is read, and the where line's line
+ * reserved. The positions themselves are in e2e/header-stable.spec.ts.
+ */
+describe('HouseholdMembers header holds its places while the roster loads (#2901)', () => {
+  const labels = () =>
+    within(document.querySelector('.hmembers__actions') as HTMLElement)
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+  it('draws the same three buttons before and after the roster lands, the invite off until it is read', async () => {
+    let release: (rows: unknown[]) => void = () => undefined;
+    api.listHouseholdMembers.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    api.listHouseholdInvites.mockResolvedValue([]);
+    render(<HouseholdMembers kinfolkId="fam1" kinfolkName="the Walls" kinfolkEmail="walls@example.com" onBack={() => {}} />);
+    const before = labels();
+    expect(before).toEqual(['Back to the Walls', 'Swap primary', 'Invite to portal']);
+    expect(screen.getByRole('button', { name: 'Swap primary' })).toBeDisabled();
+    // Not live while the roster is out: it would grey a moment later.
+    expect(screen.getByRole('button', { name: 'Invite to portal' })).toBeDisabled();
+    expect(screen.getByText('Checking the portal…')).toBeInTheDocument();
+    // The where line's line is held even though it has no words yet.
+    expect(document.querySelector('.hmembers__where')).not.toBeNull();
+    release([member({ uid: 'p1', role: 'PRIMARY', secondaryLabel: null })]);
+    await screen.findByText('1 person · 1 primary, 0 secondary');
+    expect(labels()).toEqual(before);
+    expect(screen.getByRole('button', { name: 'Swap primary' })).toBeEnabled();
+  });
+  it('names the button with the same label in both Back states, and holds the longer width', async () => {
+    mount({ members: [member()] });
+    await screen.findByText('marcus@example.com');
+    const twin = document.querySelector('.back-slot__twin') as HTMLElement;
+    expect(twin.getAttribute('data-twin')).toBe('Back to the Walls');
+    expect(twin).toHaveAttribute('aria-hidden', 'true');
+    // The twin is not text in the page: the button's name is the one visible label.
+    expect(screen.getAllByText(/^Back to the Walls$/)).toHaveLength(1);
+  });
+});

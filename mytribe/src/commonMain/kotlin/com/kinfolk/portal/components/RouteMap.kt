@@ -259,7 +259,7 @@ internal fun formatDistance(meters: Double): String {
 }
 
 internal fun formatDuration(seconds: Long): String {
-    if (seconds <= 0L) return "—"
+    if (seconds <= 0L) return "0s"
     val h = seconds / 3_600
     val m = (seconds % 3_600) / 60
     val s = seconds % 60

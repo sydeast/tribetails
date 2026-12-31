@@ -1,0 +1,12 @@
+/* #2909: the sign-out question (src/components/SignOutConfirmHost.tsx).
+   Same overlay as shareKinTaleDialog.css, in its own chunk so that signing out
+   does not depend on the KinTales styles having loaded. */
+.soc-overlay {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: rgba(17, 19, 31, .48); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  padding: 20px;
+}
+.soc-card { width: 100%; max-width: 420px; max-height: calc(100vh - 40px); overflow-y: auto; }
+.soc-title { font-family: var(--serif); font-size: 22px; font-weight: 400; margin: 0; }
+.soc-body { margin: 12px 0 20px; font-size: 14.5px; line-height: 1.5; }
+.soc-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }

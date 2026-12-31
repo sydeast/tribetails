@@ -46,7 +46,7 @@ class KinRemovalBandRenderTest {
         JvmFirestoreFixtures.callableResponses = mapOf(
             "listKinRemovalRequests" to list,
             "resolveKinRemovalRequest" to """{"ok":true,"decision":"archive","request":${biscuit.replace("\"pending\"", "\"archived\"")},
-                "flatArchived":true,"familyArchived":true,"householdNotified":true}""",
+                "flatArchived":true,"familyArchived":true,"householdNotified":false,"notice":{"told":false,"reason":"household_notices_off","name":null,"channels":[]}}""",
         )
     }
 
@@ -86,7 +86,7 @@ class KinRemovalBandRenderTest {
         assertTrue(sent("resolveKinRemovalRequest").isEmpty(), "nothing is sent until the confirm")
         onNodeWithText("Archive it", useUnmergedTree = true).performClick()
 
-        waitUntil(timeoutMillis = 10_000) { shows("Biscuit is archived. The household has your answer.") }
+        waitUntil(timeoutMillis = 10_000) { shows("Biscuit is archived. Nobody was told: notices to households are off in Settings.") }
         assertTrue(!shows("Removal requested"), "the answered request leaves the band")
         val body = Json.parseToJsonElement(sent("resolveKinRemovalRequest").single().second).jsonObject
         assertEquals("kf1_k1", body["requestId"]!!.jsonPrimitive.content)

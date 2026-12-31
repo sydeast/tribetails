@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 
@@ -201,5 +202,31 @@ describe('#539 sign-out session teardown', () => {
     // 3. Nothing the previous account loaded is still readable.
     expect(queryClient.getQueryData(['myHome', 'kin-1'])).toBeUndefined();
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  /**
+   * #2909: through the real router, because the question is asked by a dialog
+   * the ROOT LAYOUT mounts. With no dialog mounted sign-out runs unasked, so a
+   * layout that lost it would bring the silent sign-out back.
+   */
+  it('asks before it signs out every device, and Cancel keeps the session', async () => {
+    await boot();
+    await screen.findByText('AUTHENTICATED HOME');
+    // The hook every Sign out button uses, from the modules this app just loaded.
+    const { useSignOut } = await import('./lib/auth');
+    const { result } = renderHook(() => useSignOut());
+    act(() => result.current.signOut());
+
+    expect(await screen.findByRole('dialog', { name: 'Sign out everywhere?' })).toBeInTheDocument();
+    const { signOutAllDevices } = await import('./api/authApi');
+    expect(signOutAllDevices).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('AUTHENTICATED HOME')).toBeInTheDocument();
+    expect(signOutAllDevices).not.toHaveBeenCalled();
+
+    act(() => result.current.signOut());
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, sign out' }));
+    await waitFor(() => expect(signOutAllDevices).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText('AUTHENTICATED HOME')).not.toBeInTheDocument());
   });
 });

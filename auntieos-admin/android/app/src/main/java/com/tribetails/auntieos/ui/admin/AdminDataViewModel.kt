@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.ui.admin.scheduling.answerNotice
 import com.tribetails.auntieos.domain.householdTimeSettings
 import com.tribetails.auntieos.domain.SEND_BUDGET_SECONDS
 import com.tribetails.auntieos.domain.SendCheckAction
@@ -1649,7 +1650,9 @@ internal fun unsentGeneratedDrafts(drafts: List<Draft>): List<Draft> =
  * from its row. Reports the server's answer rather than assuming it, the #536
  * rule the Schedule screen's `householdLine` follows: a partial approval left
  * the rest waiting and told the household nothing, a re-approve sent nothing,
- * and a dispatch can fail. Pure; unit-tested.
+ * and #2919: what became of the household's copy is the server's `notice`
+ * (sent and how, held because notices are off, turned off by the household, or
+ * failed), so nothing says "told" when nothing was sent. Pure; unit-tested.
  */
 internal fun bookingRequestAnswerMessage(
     approve: Boolean,
@@ -1660,12 +1663,8 @@ internal fun bookingRequestAnswerMessage(
             "The rest did not go through and the household has not been told. Open the request in Bookings to finish it."
     approve && result.newlyConfirmed == 0 ->
         "This was already booked. Nothing changed and the household was not told again."
-    approve && result.householdNotified ->
-        "Approved. The household has been told once, with every date."
-    approve ->
-        "Approved, but the message to the household did not go out, so tell them another way."
-    result.householdNotified ->
-        "Declined. Nothing was booked and the household has your answer."
-    else ->
-        "Declined, but the message to the household did not go out, so tell them another way."
+    else -> com.tribetails.auntieos.domain.withHouseholdLine(
+        if (approve) "Approved." else "Declined. Nothing was booked.",
+        com.tribetails.auntieos.domain.householdNoticeResultLine(result.answerNotice(), ""),
+    )
 }

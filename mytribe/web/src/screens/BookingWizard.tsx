@@ -1332,11 +1332,11 @@ function Step5Review(props: {
       <div style={{ marginTop: 10 }}>
         <div className="sum-row">
           <div className="sk">Kin</div>
-          <div className="sv">{props.kinNames.join(', ') || '—'}</div>
+          <div className="sv">{props.kinNames.join(', ') || 'Not set'}</div>
         </div>
         <div className="sum-row">
           <div className="sk">KinCare</div>
-          <div className="sv">{props.kinCareSummary || '—'}</div>
+          <div className="sv">{props.kinCareSummary || 'Not set'}</div>
         </div>
         <div className="sum-row">
           <div className="sk">Pattern</div>

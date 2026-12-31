@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactElement } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ToastProvider } from './Toast';
@@ -40,6 +40,12 @@ vi.mock('../api/bookingRequests', () => ({
   approveBookingRequest,
   declineBookingRequest,
 }));
+// #2919: the server's answer to "who will be told", asked as a dialog opens.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
+// #2907: the warm call would dial the real callable from here.
+const { warmCallable } = vi.hoisted(() => ({ warmCallable: vi.fn() }));
+vi.mock('../lib/warmCallable', () => ({ warmCallable }));
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
 vi.mock('../api/settings', () => ({ getBusinessSettings }));
 // #1744: services are named from the KinCare catalog. "Long walk" runs 45
@@ -133,6 +139,11 @@ function cancellation(overrides: Partial<CancelRequestDto> = {}): CancelRequestD
   };
 }
 
+/** What the server returns for a copy that went out by email. */
+const SENT = { told: true, reason: null, name: null, channels: ['email'] };
+
+/** And for one held back because notices to households are off. */
+const HELD = { told: false, reason: 'household_notices_off', name: null, channels: [] };
 /** A brand new booking request: an ENVELOPE, so it carries a batchId and no visitId (#533). */
 function newBooking(
   overrides: Partial<ListPendingBookingRequestsResultRequest> = {},
@@ -156,7 +167,20 @@ function newBooking(
     ...overrides,
   };
 }
+
+/**
+ * #2907: every date in this file is still ahead on this clock. Only `Date` is
+ * faked, so timers and userEvent run as usual.
+ */
+const TODAY = new Date('2026-08-10T12:00:00.000Z');
+afterEach(() => {
+  vi.useRealTimers();
+});
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: TODAY });
+  previewHouseholdNotice.mockReset();
+  previewHouseholdNotice.mockResolvedValue({ willNotify: true, reason: null, name: null, channels: ['email'] });
+  warmCallable.mockReset();
   liveSignal.value = 0;
   liveSignal.kinds = [];
   listRescheduleRequests.mockReset();
@@ -676,6 +700,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       failedVisits: 0,
       newlyConfirmed: 4,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -687,7 +712,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
     // #536: once for the request, not once per visit, and the copy says so.
     expect(
       await screen.findByText(
-        /All 4 visits are on the schedule and the household has been told once, with every date/,
+        'The Rivera Home: Approved. All 4 visits are on the schedule. The Rivera Home was sent an email.',
       ),
     ).toBeInTheDocument();
   });
@@ -719,6 +744,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       failedVisits: 0,
       newlyConfirmed: 4,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -735,6 +761,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       failedVisits: 0,
       newlyConfirmed: 4,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -755,6 +782,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       failedVisits: 0,
       newlyConfirmed: 4,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -777,6 +805,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       failedVisits: 0,
       newlyConfirmed: 4,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -807,7 +836,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
 
     expect(await screen.findByText(/already booked/i)).toBeInTheDocument();
-    expect(screen.queryByText(/has been told once/)).toBeNull();
+    expect(screen.queryByText(/was sent/)).toBeNull();
   });
 
   it('a booking whose confirmation did not go out tells the operator to reach them another way', async () => {
@@ -827,7 +856,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
 
-    expect(await screen.findByText(/tell them another way/)).toBeInTheDocument();
+    expect(await screen.findByText(/The notice to The Rivera Home could not be sent\./)).toBeInTheDocument();
   });
 
   it('a partial failure says the household has NOT been told', async () => {
@@ -866,7 +895,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
     expect(screen.getByRole('button', { name: 'Book it' })).toBeEnabled();
   });
 
-  it('#1702: a request whose time has passed shows the server sentence and offers no Approve anyway', async () => {
+  it('#1702: a refusal because the time has passed offers the decline, and no Approve anyway', async () => {
     listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
     const sentence =
       'The time this request asked for has already passed, so it cannot go on the calendar. Decline it, or move the visit to a time still ahead, then approve it.';
@@ -877,10 +906,12 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
     await openQueue();
     await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
-    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    // #2907: the step says so in its own words and turns into the decline.
+    expect(await screen.findByText(/A visit in this request has passed, so it cannot be booked\. Decline it/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve anyway' })).toBeNull();
-    // Decline stays open to the operator, as the sentence says.
-    expect(screen.getByRole('button', { name: 'Book it' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Book it' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Decline it' }));
+    expect(screen.getByRole('button', { name: 'Send the decline' })).toBeEnabled();
   });
   it('submits a decline with no note, since the office does not owe a reason (#700)', async () => {
     listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
@@ -888,6 +919,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       affectedVisits: 4,
       failedVisits: 0,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -896,7 +928,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Send the decline' }));
 
     await waitFor(() => expect(declineBookingRequest).toHaveBeenCalledWith('fam-3', 'b3', ''));
-    expect(await screen.findByText(/the household has your answer/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing was booked\. The Rivera Home was sent an email\./)).toBeInTheDocument();
   });
 
   it('declining sends the optional note to the household', async () => {
@@ -905,6 +937,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
       affectedVisits: 4,
       failedVisits: 0,
       householdNotified: true,
+      notice: SENT,
     });
     render(<VisitRequestsSection />);
     await openQueue();
@@ -923,7 +956,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
         'Fully booked that weekend.',
       ),
     );
-    expect(await screen.findByText(/the household has your answer/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing was booked\. The Rivera Home was sent an email\./)).toBeInTheDocument();
   });
 
   it('says so when the decline went through and the MESSAGE did not', async () => {
@@ -952,7 +985,7 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
 
     expect(
       await screen.findByText(
-        /the message to the household did not go out, so tell them another way/,
+        /Nothing was booked\. The notice to The Rivera Home could not be sent\./,
       ),
     ).toBeInTheDocument();
   });
@@ -1637,5 +1670,217 @@ describe('acceptAssigneeLine (#1870)', () => {
 
   it('says when nobody is assigned', () => {
     expect(acceptAssigneeLine({ assignedAuntieUid: null, auntieDisplayName: null }, null)).toMatch(/No Auntie is assigned yet/);
+  });
+});
+
+/** #2919: every answer says who will be told before it is sent, and who was after. */
+describe('VisitRequestsSection: what the household is told (#2919)', () => {
+  const OFF = { willNotify: false, reason: 'household_notices_off', name: null, channels: [] };
+  const OPTED_OUT = { told: false, reason: 'household_prefs_suppressed', name: null, channels: [] };
+  const booked = { affectedVisits: 4, failedVisits: 0, newlyConfirmed: 4 };
+  async function openAnswer(button: 'Accept' | 'Decline') {
+    render(<VisitRequestsSection />);
+    await openQueue();
+    await userEvent.click(await screen.findByRole('button', { name: button }));
+    return screen.findByRole('dialog');
+  }
+
+  it('with notices off, Book it says nobody will be told, and then that nobody was', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    previewHouseholdNotice.mockResolvedValue(OFF);
+    approveBookingRequest.mockResolvedValue({ ...booked, householdNotified: false, notice: HELD });
+    const dialog = await openAnswer('Accept');
+    expect(
+      await within(dialog).findByText('Nobody will be told: notices to households are off in Settings.'),
+    ).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('fam-3', 'kincare.booking.confirm');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book it' }));
+    expect(
+      await screen.findByText(
+        'The Rivera Home: Approved. All 4 visits are on the schedule. Nobody was told: notices to households are off in Settings.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('a household that turned the notice off is named as the reason', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    declineBookingRequest.mockResolvedValue({ ...booked, householdNotified: false, notice: OPTED_OUT });
+    const dialog = await openAnswer('Decline');
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('fam-3', 'kincare.request.declined');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send the decline' }));
+    expect(
+      await screen.findByText(/Nothing was booked\. Nobody was told: this notice is turned off for The Rivera Home\./),
+    ).toBeInTheDocument();
+  });
+
+  it('a server from before the notice was returned is not taken at its word', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    approveBookingRequest.mockResolvedValue({ ...booked, householdNotified: true });
+    const dialog = await openAnswer('Accept');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book it' }));
+    expect(
+      await screen.findByText('The Rivera Home: Approved. All 4 visits are on the schedule.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing about the household when the server could not be asked', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    previewHouseholdNotice.mockRejectedValue(new Error('offline'));
+    const dialog = await openAnswer('Accept');
+    await waitFor(() => expect(within(dialog).queryByText('Checking who will be told.')).toBeNull());
+    expect(within(dialog).queryByText(/will get|Nobody will be told/)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Book it' })).toBeEnabled();
+  });
+  it.each([
+    ['Accept', 'kincare.booking.cancel', 'Cancel it', /Cancelled\. .*Nobody was told: notices to households are off/],
+    ['Decline', 'kincare.cancel.declined', 'Send the decline', /stays on the schedule\. Nobody was told: notices to households are off/],
+  ] as const)('%s on a cancellation asks about %s and reports it', async (button, key, confirm, said) => {
+    listCancelRequests.mockResolvedValue({ requests: [cancellation()] });
+    previewHouseholdNotice.mockResolvedValue(OFF);
+    resolveBookingCancellationRequest.mockResolvedValue({ sessionUpdated: true, notice: HELD });
+    const dialog = await openAnswer(button);
+    expect(await within(dialog).findByText(/^Nobody will be told/)).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('fam-2', key);
+    await userEvent.click(within(dialog).getByRole('button', { name: confirm }));
+    expect(await screen.findByText(said)).toBeInTheDocument();
+  });
+
+  it('accepting a new time on a booked visit asks about the change and reports it', async () => {
+    listRescheduleRequests.mockResolvedValue({ requests: [reschedule()] });
+    resolveBookingRescheduleRequest.mockResolvedValue({ sessionUpdated: true, notice: SENT });
+    const dialog = await openAnswer('Accept');
+    expect(await within(dialog).findByText('The Wrens will get an email.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('fam-1', 'kincare.changed');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move it' }));
+    expect(await screen.findByText(/now show the new time\. The Wrens was sent an email\./)).toBeInTheDocument();
+  });
+  it.each([
+    ['a declined new time', 'Decline', 'confirmed'],
+    ['a new time on a visit not booked yet', 'Accept', 'requested'],
+  ] as const)('%s sends no notice, and the step says so without asking', async (_name, button, status) => {
+    listRescheduleRequests.mockResolvedValue({ requests: [reschedule({ status })] });
+    const dialog = await openAnswer(button);
+    expect(within(dialog).getByText('No notice goes to The Wrens for this.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).not.toHaveBeenCalled();
+  });
+});
+
+/** #2907: a request whose time has gone by is marked, and never offered as bookable. */
+describe('VisitRequestsSection: requests whose time has passed (#2907)', () => {
+  const HOUR = 3_600_000;
+  const visit = (over: Partial<ListPendingBookingRequestsResultRequest['visits'][number]>) => ({
+    visitId: 'x',
+    serviceId: null,
+    serviceType: null,
+    startTimeMs: null,
+    startTimePending: false,
+    requestedDate: null,
+    timeBlockLabel: null,
+    lengthMinutes: 30,
+    ...over,
+  });
+  const single = (startTimeMs: number) =>
+    newBooking({
+      visitCount: 1,
+      firstStartTimeMs: startTimeMs,
+      lastStartTimeMs: startTimeMs,
+      startTimeMsList: [startTimeMs],
+      visits: [visit({ startTimeMs })],
+    });
+  async function show(request: ListPendingBookingRequestsResultRequest) {
+    listPendingBookingRequests.mockResolvedValue({ requests: [request] });
+    render(<VisitRequestsSection />);
+    await openQueue();
+  }
+
+  it('marks the row and offers only Decline', async () => {
+    await show(single(TODAY.getTime() - 1));
+    expect(screen.getByText('Time passed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument();
+  });
+
+  it('a start exactly at now is still ahead', async () => {
+    await show(single(TODAY.getTime()));
+    expect(screen.queryByText('Time passed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+  });
+
+  it('the opened request says what to do instead, with no Accept', async () => {
+    await show(single(TODAY.getTime() - HOUR));
+    await userEvent.click(screen.getByText('The Rivera Home'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/record it with New visit on Schedule/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Accept' })).toBeNull();
+  });
+
+  it('a series with some dates gone counts them, marks each one, and points at New booking', async () => {
+    await show(
+      newBooking({
+        visitCount: 3,
+        visits: [
+          visit({ visitId: 'a', startTimeMs: TODAY.getTime() - 24 * HOUR }),
+          visit({ visitId: 'b', startTimeMs: TODAY.getTime() + 24 * HOUR }),
+          visit({ visitId: 'c', startTimeMs: TODAY.getTime() + 48 * HOUR }),
+        ],
+      }),
+    );
+    expect(screen.getByText('1 of 3 visits passed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    await userEvent.click(screen.getByText('The Rivera Home'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/1 of the 3 visits in this request has passed.*use New booking/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/ · Passed$/)).toHaveLength(1);
+  });
+
+  it('a night with no start time has passed once its date is before today', async () => {
+    const night = (requestedDate: string) =>
+      newBooking({
+        visitCount: 1,
+        firstStartTimeMs: null,
+        lastStartTimeMs: null,
+        startTimeMsList: [],
+        visits: [visit({ startTimePending: true, requestedDate })],
+      });
+    await show(night('2026-08-09'));
+    expect(screen.getByText('Time passed')).toBeInTheDocument();
+  });
+
+  it('a new time that has passed cannot be accepted, and the visit keeps its own', async () => {
+    listRescheduleRequests.mockResolvedValue({
+      requests: [reschedule({ proposedStartTimeMs: TODAY.getTime() - HOUR })],
+    });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    expect(screen.getByText('Time passed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    await userEvent.click(screen.getByText('The Wrens'));
+    expect(await screen.findByText(/Decline it and the visit keeps its current time/)).toBeInTheDocument();
+  });
+
+  it('a cancellation of a visit that has passed can still be answered', async () => {
+    listCancelRequests.mockResolvedValue({ requests: [cancellation({ startTimeMs: TODAY.getTime() - HOUR })] });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    expect(screen.queryByText('Time passed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+  });
+
+  it('a time that passes while the step is open is caught before anything is sent', async () => {
+    await show(single(TODAY.getTime() + HOUR));
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    vi.setSystemTime(new Date(TODAY.getTime() + 2 * HOUR));
+    await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+    expect(await screen.findByRole('button', { name: 'Decline it' })).toBeInTheDocument();
+    expect(approveBookingRequest).not.toHaveBeenCalled();
+  });
+
+  it('wakes the answering service as the queue opens, one call per kind waiting', async () => {
+    listCancelRequests.mockResolvedValue({ requests: [cancellation()] });
+    await show(newBooking());
+    await waitFor(() => expect(warmCallable).toHaveBeenCalledWith('manageBookingSeries'));
+    expect(warmCallable).toHaveBeenCalledWith('resolveBookingCancellationRequest');
+    expect(warmCallable).not.toHaveBeenCalledWith('resolveBookingRescheduleRequest');
   });
 });

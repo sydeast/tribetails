@@ -89,9 +89,7 @@ const S = {
   bookingsWrite: 'src/triggers/onBookingsWrite.ts',
   householdNotice: 'src/notifications/householdNotice.ts',
   addKin: 'src/admin/addKinToUpcomingVisits.ts',
-  manageSeries: 'src/admin/manageBookingSeries.ts',
   kinWrites: 'src/portal/kinWrites.ts',
-  kinRemoval: 'src/admin/kinRemovalRequests.ts',
   visitStep: 'src/admin/dispatchVisitNotification.ts',
   noteCreate: 'src/triggers/onBookingNoteCreate.ts',
   reminderCron: 'src/scheduled/kincareReminderCron.ts',
@@ -184,17 +182,14 @@ export const EMITTER_FIXTURES: EmitterFixture[] = [
     requestedDateList: [],
     visitCount: 1,
   }, { ...REX, links: { business: `${A}/bookings?requestId=bat1&requestKinfolkId=fam1` } }),
-  ...fx('kincare.booking.confirm', S.approve, [HOUSEHOLD_COPY, OFFICE_COPY], {
+  ...fx('kincare.booking.confirm', S.householdNotice, [HOUSEHOLD_COPY, OFFICE_COPY], {
     ...REQUEST_BASE, ...visitDates(), ...OLD_DATE_TOKENS, note: null,
   }, REX),
-  ...fx('kincare.booking.confirm', S.approve, [HOUSEHOLD_COPY], {
+  ...fx('kincare.booking.confirm', S.householdNotice, [HOUSEHOLD_COPY], {
     ...REQUEST_BASE, ...visitDates(), ...OLD_DATE_TOKENS, note: 'The side gate is open.',
   }, { ...REX, variant: 'with the office note' }),
   ...fx('kincare.booking.confirm', S.bookingsWrite, [HOUSEHOLD_COPY, OFFICE_COPY], {
     ...VISIT_BASE, ...visitDates(), ...OLD_DATE_TOKENS,
-  }, REX),
-  ...fx('kincare.booking.confirm', S.householdNotice, [HOUSEHOLD_COPY, OFFICE_COPY], {
-    ...REQUEST_BASE, ...visitDates(), ...OLD_DATE_TOKENS, note: null,
   }, REX),
   ...fx('kincare.booking.cancel', S.bookingsWrite, [HOUSEHOLD_COPY, OFFICE_COPY], VISIT_BASE, REX),
   ...fx('kincare.booking.cancel', S.householdNotice, [HOUSEHOLD_COPY, OFFICE_COPY], VISIT_BASE, REX),
@@ -207,14 +202,14 @@ export const EMITTER_FIXTURES: EmitterFixture[] = [
     ...REX,
     links: { business: `${A}/bookings?bookingId=vis_vis1` },
   }),
-  ...fx('kincare.cancel.declined', S.bookingsWrite, [HOUSEHOLD_COPY], {
+  ...fx('kincare.cancel.declined', S.householdNotice, [HOUSEHOLD_COPY], {
     ...VISIT_BASE, reason: 'We will be away.', note: 'It is too close to the day.',
   }, REX),
-  ...fx('kincare.cancel.declined', S.bookingsWrite, [HOUSEHOLD_COPY], { ...VISIT_BASE, reason: null, note: null }, { ...REX, variant: 'no note' }),
-  ...fx('kincare.request.declined', S.manageSeries, [HOUSEHOLD_COPY], {
+  ...fx('kincare.cancel.declined', S.householdNotice, [HOUSEHOLD_COPY], { ...VISIT_BASE, reason: null, note: null }, { ...REX, variant: 'no note' }),
+  ...fx('kincare.request.declined', S.householdNotice, [HOUSEHOLD_COPY], {
     ...REQUEST_BASE, startTimeMsList: [VISIT_MS], requestedDateList: [], visitCount: 1, note: 'That week is full.',
   }, REX),
-  ...fx('kincare.request.declined', S.manageSeries, [HOUSEHOLD_COPY], {
+  ...fx('kincare.request.declined', S.householdNotice, [HOUSEHOLD_COPY], {
     ...REQUEST_BASE, startTimeMsList: [VISIT_MS], requestedDateList: [], visitCount: 1, note: null,
   }, { ...REX, variant: 'no note' }),
   ...fx('kin.removal.requested', S.kinWrites, [OFFICE_COPY], {
@@ -223,10 +218,10 @@ export const EMITTER_FIXTURES: EmitterFixture[] = [
   ...fx('kin.removal.requested', S.kinWrites, [OFFICE_COPY], {
     kinfolkId: 'fam1', kinId: 'k1', flatKinId: 'k1', kinName: 'Rex', reason: null, requestId: 'req1',
   }, { ...REX, variant: 'no reason' }),
-  ...fx('kin.removal.archived', S.kinRemoval, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: null, requestId: 'req1' }, { ...REX, variant: 'no note' }),
-  ...fx('kin.removal.declined', S.kinRemoval, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: 'He has visits booked.', requestId: 'req1' }, REX),
-  ...fx('kin.removal.declined', S.kinRemoval, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: null, requestId: 'req1' }, { ...REX, variant: 'no note' }),
-  ...fx('kin.removal.archived', S.kinRemoval, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: 'Thank you for telling us.', requestId: 'req1' }, REX),
+  ...fx('kin.removal.archived', S.householdNotice, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: null, requestId: 'req1' }, { ...REX, variant: 'no note' }),
+  ...fx('kin.removal.declined', S.householdNotice, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: 'He has visits booked.', requestId: 'req1' }, REX),
+  ...fx('kin.removal.declined', S.householdNotice, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: null, requestId: 'req1' }, { ...REX, variant: 'no note' }),
+  ...fx('kin.removal.archived', S.householdNotice, [HOUSEHOLD_COPY], { kinfolkId: 'fam1', kinId: 'k1', kinName: 'Rex', note: 'Thank you for telling us.', requestId: 'req1' }, REX),
   ...fx('kincare.auntie.on_my_way', S.visitStep, [HOUSEHOLD_COPY], stepData('on_my_way', { etaMinutes: 10 }), REX),
   ...fx('kincare.auntie.arrived', S.visitStep, [HOUSEHOLD_COPY], stepData('arrived'), { ...REX, links: { kinfolk: `${P}/schedule/vis1` } }),
   ...fx('kincare.auntie.departed', S.visitStep, [HOUSEHOLD_COPY], stepData('departed'), REX),

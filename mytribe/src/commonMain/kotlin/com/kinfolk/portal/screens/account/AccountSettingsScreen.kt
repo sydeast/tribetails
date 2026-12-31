@@ -13,11 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,7 +94,6 @@ fun AccountSettingsScreen(
     var status by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
-    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     var displayName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -635,27 +632,11 @@ fun AccountSettingsScreen(
 
         KinGhostButton(
             label = "Sign out",
-            onClick = { showSignOutConfirm = true },
+            // The app shell asks first (rememberConfirmedSignOut, #2909).
+            onClick = onSignOut,
             modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l, vertical = KinfolkSpacing.s),
         )
         Spacer(Modifier.height(KinfolkSpacing.l))
-    }
-
-    // Confirm before ending the session — a stray tap shouldn't log anyone out.
-    if (showSignOutConfirm) {
-        AlertDialog(
-            onDismissRequest = { showSignOutConfirm = false },
-            title = { Text("Sign out of MyTribe?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showSignOutConfirm = false
-                    onSignOut()
-                }) { Text("Yes, sign out") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
-            },
-        )
     }
 }
 

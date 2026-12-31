@@ -74,4 +74,29 @@ class PortalInviteBlockerTest {
         )
         assertNull(portalInviteBlockerFor(suspended))
     }
+    // #2901: held off while the roster is read, with the note, so it never looks live and then greys.
+    @Test
+    fun whileTheRosterIsReadItIsHeldOffWithTheNote() {
+        val state = HouseholdMembersUiState()
+        assertEquals(true, portalInviteReading(state))
+        assertEquals("Checking the portal…", portalInviteNoteFor(state))
+        // The reason for a blocker is not hidden behind the wait.
+        assertEquals("Household archived.", portalInviteNoteFor(state.copy(householdArchived = true)))
+    }
+    @Test
+    fun aFailedReadLeavesItOnAndSaysNothing() {
+        val state = HouseholdMembersUiState(membersError = "Could not load: Load failed")
+        assertEquals(false, portalInviteReading(state))
+        assertNull(portalInviteNoteFor(state))
+    }
+    @Test
+    fun onceTheRosterLandsTheWaitIsOver() {
+        val state = HouseholdMembersUiState(
+            membersLoaded = true,
+            householdEmailLoaded = true,
+            householdEmail = "catch@hanasamku.com",
+        )
+        assertEquals(false, portalInviteReading(state))
+        assertNull(portalInviteNoteFor(state))
+    }
 }

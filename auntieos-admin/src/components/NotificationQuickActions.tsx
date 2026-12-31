@@ -83,6 +83,12 @@ export interface NotificationQuickActionsProps {
    * The row still opens the request on Bookings, where she can read it.
    */
   isAuntie?: boolean;
+  /**
+   * #2907: how the waiting request's time has passed ("Time passed", "1 of 3
+   * visits passed"), or null. It can no longer be booked, so Approve is not
+   * drawn; Deny still answers it.
+   */
+  passedMark?: string | null;
 }
 
 export function NotificationQuickActions({
@@ -99,6 +105,7 @@ export function NotificationQuickActions({
   isAuntie = false,
   pendingRequests = null,
   pendingRequestsLoading = false,
+  passedMark = null,
 }: NotificationQuickActionsProps) {
   const actions = applicableNotificationActions(entry, { isAuntie, pendingRequests });
   const bookingPending = pending.has('booking');
@@ -115,11 +122,15 @@ export function NotificationQuickActions({
           {/* PrimaryButton's own `busy` prop ports Compose's `loading` and
               already draws a spinner in place of its leading slot, so Approve
               gets that for free. */}
-          <PrimaryButton
-            label="Approve"
-            onClick={() => onBookingAction(actions.bookingId, 'APPROVE')}
-            busy={bookingPending}
-          />
+          {passedMark === null ? (
+            <PrimaryButton
+              label="Approve"
+              onClick={() => onBookingAction(actions.bookingId, 'APPROVE')}
+              busy={bookingPending}
+            />
+          ) : (
+            <span className="notif-row__outcome">{passedMark}</span>
+          )}
           <GhostButton
             label="Deny"
             onClick={() => onBookingAction(actions.bookingId, 'REJECT')}

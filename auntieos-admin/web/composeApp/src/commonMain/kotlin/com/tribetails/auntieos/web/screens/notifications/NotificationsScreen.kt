@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.notifications
 
+import com.tribetails.auntieos.web.screens.booking.passedCount
 import com.tribetails.auntieos.web.screens.notificationHeadline
 import com.tribetails.auntieos.web.screens.notificationCategoryLabel
 import com.tribetails.auntieos.web.screens.notificationMetaLine
@@ -185,6 +186,14 @@ fun NotificationsScreen(
     val pending: Set<String>? =
         if (incomingState is FirestoreResult.Data) pendingLessAnswered(pendingRequestKeys(waitingSeries), answeredHere) else null
     val zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone)
+
+    // #2907: the waiting requests whose time has gone by, by request key, with
+    // the mark that stands where Approve would be.
+    val nowMs = com.tribetails.auntieos.web.screens.booking.rememberRequestNowMs()
+    val passedMarks: Map<String, String> = waitingSeries.mapNotNull { s ->
+        com.tribetails.auntieos.web.screens.schedule.passedRequestMark(s.passedCount(nowMs, zone))
+            ?.let { visitRequestKey(s.kinfolkId, s.batchId) to it }
+    }.toMap()
 
     // Active category filter. null = "All". Selection is presentation-only; it
     // narrows the already-loaded list and never touches the data source.
@@ -412,6 +421,7 @@ fun NotificationsScreen(
                                     WaitingRequestRow(
                                         series = series,
                                         zone = zone,
+                                        passedMark = passedMarks[visitRequestKey(series.kinfolkId, series.batchId)],
                                         onApprove = { onBookingAction(requestAsEntry(series), "APPROVE") },
                                         onDeny = { onBookingAction(requestAsEntry(series), "REJECT") },
                                         onOpen = { onOpenVisitRequest(series.kinfolkId, series.batchId) },
@@ -442,6 +452,7 @@ fun NotificationsScreen(
                                 onArchive = onArchive,
                                 onBookingAction = onBookingAction,
                                 pending = pending,
+                                passedMarks = passedMarks,
                                 zone = zone,
                             )
                         }
@@ -463,7 +474,7 @@ fun NotificationsScreen(
             val (entry, decline) = confirming ?: return@SeriesDecisionDialog
             answering = true
             scope.launch {
-                val answer = answerBookingRequest(client, entry, approve = !decline, note = note)
+                val answer = answerBookingRequest(client, entry, approve = !decline, note = note, visitCount = confirmSeries?.visitCount ?: 0)
                 actionError = answer.error
                 actionNotice = answer.notice
                 if (answer.error == null) notificationRequestKey(entry)?.let { answeredHere.add(it) }
@@ -471,6 +482,7 @@ fun NotificationsScreen(
                 confirming = null
             }
         },
+        onDeclineInstead = { confirming = confirming?.copy(second = true) },
     )
 }
 
@@ -583,6 +595,7 @@ private fun Feed(
     onArchive: (NotificationEntry) -> Unit,
     onBookingAction: (NotificationEntry, String) -> Unit,
     pending: Set<String>?,
+    passedMarks: Map<String, String>,
     zone: kotlinx.datetime.TimeZone,
 ) {
     val newestDate = entries.firstOrNull()?.createdAt?.let { datePrefix(it) }
@@ -593,12 +606,12 @@ private fun Feed(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recentItems.isNotEmpty()) {
             DaySeparator("Recent")
-            recentItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, zone) }
+            recentItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, passedMarks, zone) }
         }
         if (earlierItems.isNotEmpty()) {
             if (recentItems.isNotEmpty()) Spacer(Modifier.height(6.dp))
             DaySeparator("Earlier")
-            earlierItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, zone) }
+            earlierItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, passedMarks, zone) }
         }
     }
 }
@@ -614,11 +627,13 @@ private fun row(
     onArchive: (NotificationEntry) -> Unit,
     onBookingAction: (NotificationEntry, String) -> Unit,
     pending: Set<String>?,
+    passedMarks: Map<String, String>,
     zone: kotlinx.datetime.TimeZone,
 ) {
     NotificationRow(
         entry = entry,
         pending = pending,
+        passedMark = notificationRequestKey(entry)?.let { passedMarks[it] },
         zone = zone,
         selected = entry._id in selectedIds,
         onToggleSelect = { checked -> onToggleSelect(entry._id, checked) },
@@ -651,6 +666,8 @@ private fun DaySeparator(label: String) {
 private fun WaitingRequestRow(
     series: BookingSeries,
     zone: kotlinx.datetime.TimeZone,
+    /** #2907: "Time passed" when the request can no longer be booked, which leaves only Deny. */
+    passedMark: String?,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
     onOpen: () -> Unit,
@@ -678,7 +695,8 @@ private fun WaitingRequestRow(
         }
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2)) {
-            PrimaryButton(label = "Approve", onClick = onApprove)
+            if (passedMark == null) PrimaryButton(label = "Approve", onClick = onApprove)
+            else AuntieStatusPill(label = passedMark, tone = AuntieStatusTone.Warning)
             GhostButton(label = "Deny", onClick = onDeny)
             GhostButton(label = "Open", onClick = onOpen)
         }
@@ -698,6 +716,8 @@ private fun WaitingRequestRow(
 private fun NotificationRow(
     entry: NotificationEntry,
     pending: Set<String>?,
+    /** #2907: "Time passed" when the waiting request can no longer be booked. */
+    passedMark: String?,
     zone: kotlinx.datetime.TimeZone,
     selected: Boolean,
     onToggleSelect: (Boolean) -> Unit,
@@ -712,7 +732,10 @@ private fun NotificationRow(
     val dims = AuntieTheme.dims
     val typo = AuntieTheme.typography
     val unread = !entry.isRead
-    val actions = applicableActions(entry, pending)
+    val offered = applicableActions(entry, pending)
+    // Only a request still waiting carries the mark; an answered one shows how it ended.
+    val mark = passedMark?.takeIf { NotificationAction.ApproveBooking in offered }
+    val actions = if (mark == null) offered else offered - NotificationAction.ApproveBooking
 
     val border = if (unread) c.accent.copy(alpha = 0.4f) else c.border
 
@@ -760,6 +783,7 @@ private fun NotificationRow(
                     tone = if (outcome == "Booked") AuntieStatusTone.Success else AuntieStatusTone.Neutral,
                 )
             }
+            mark?.let { AuntieStatusPill(label = it, tone = AuntieStatusTone.Warning) }
 
             // Real, fail-loud quick actions (Stage 2 Step 4). Each maps to a
             // deployed callable; the parent surfaces any error loudly.
@@ -901,7 +925,6 @@ internal fun notificationsForFilter(
         NOTIF_UNREAD_FILTER -> all.filter { !it.isRead }
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }
     }
-
 
 /**
  * Map a notification to an icon-tile tone. Keyed off the category / key family so
