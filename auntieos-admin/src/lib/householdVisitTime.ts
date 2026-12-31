@@ -6,14 +6,17 @@ import { minutesOfDayFromHhmm } from './businessOperations';
  * #1863 / #2034: WHAT A HOUSEHOLD IS SHOWN FOR A VISIT, mirrored from the
  * server rule (`mytribe/functions/src/lib/bookingTimeBlocks.ts`:
  * `storedBookingMode`, `resolveBookingPolicy`, `householdBlockFor`). The
- * portal is told by the server; the office's own screens (the Bookings row)
- * use this copy so they say the same thing. Both run the shared case table in
+ * portal is told by the server; this copy lets the office's screens know it.
+ * Both run the shared case table in
  * `mytribe/functions/test/fixtures/householdVisitTime.json`.
  *
  * Operator rulings: one Business Settings mode, Time Blocks or Exact times
  * (2026-11-12). In Time Blocks mode the household sees only blocks, and a
  * clock time the office booked in no block is shown as "The nearest block"
  * (2026-11-13). In Exact times mode it sees the clock.
+ *
+ * #2906: the office's own rows are a different question, `officeBlockFor`: they
+ * print the block BESIDE the time, so a time in no block stands alone.
  */
 
 /** The one mode. Wire values, as `defaultBookingMode` stores them. */
@@ -129,10 +132,24 @@ export function servedHouseholdTimeMode(s: HouseholdTimeSettings): HouseholdTime
 }
 
 /**
- * The block for a business-local minute of the day (server
- * `nearestBlockForMinutes`): the booked block when the start is inside it,
- * else the first block containing it, else the nearest by distance to the
- * closer edge; a TIE goes to the earlier block.
+ * The block holding a business-local minute of the day, start-inclusive and
+ * end-exclusive: the booked block when the minute is inside it, else the first
+ * that contains it, else null.
+ */
+function containingBlockForMinutes(
+  minutes: number,
+  storedBlockId: string,
+  blocks: readonly HouseholdBlock[],
+): HouseholdBlock | null {
+  const holding = blocks.filter((b) => minutes >= b.start && minutes < b.end);
+  const booked = storedBlockId === '' ? undefined : holding.find((b) => b.id === storedBlockId);
+  return booked ?? holding[0] ?? null;
+}
+
+/**
+ * The HOUSEHOLD's block for a business-local minute of the day (server
+ * `nearestBlockForMinutes`): the block containing it, else the nearest by
+ * distance to the closer edge; a TIE goes to the earlier block.
  */
 export function nearestBlockForMinutes(
   minutes: number,
@@ -140,10 +157,7 @@ export function nearestBlockForMinutes(
   blocks: readonly HouseholdBlock[],
 ): HouseholdBlock | null {
   if (blocks.length === 0) return null;
-  const inside = (b: HouseholdBlock) => minutes >= b.start && minutes < b.end;
-  const booked = storedBlockId === '' ? undefined : blocks.find((b) => b.id === storedBlockId);
-  if (booked && inside(booked)) return booked;
-  const containing = blocks.find(inside);
+  const containing = containingBlockForMinutes(minutes, storedBlockId, blocks);
   if (containing) return containing;
   let best = blocks[0]!;
   let bestDistance = Number.POSITIVE_INFINITY;
@@ -157,22 +171,54 @@ export function nearestBlockForMinutes(
   return best;
 }
 
+interface VisitStart {
+  startMs: number | null;
+  timeBlockId?: string | null;
+  serviceId?: string | null;
+}
+
 /**
- * The block a household sees for a visit, or null when it sees the clock
- * (Exact times mode, no start, or a start-time KinCare). `startMs` is read on
- * the BUSINESS clock, never the device's.
+ * The visit's start as a business-local minute of the day, or null when no
+ * block is named for it at all (Exact times mode, no start, or a start-time
+ * KinCare). `startMs` is read on the BUSINESS clock, never the device's.
  */
-export function householdBlockFor(
-  visit: { startMs: number | null; timeBlockId?: string | null; serviceId?: string | null },
-  settings: HouseholdTimeSettings,
-  businessZone: string,
-): HouseholdBlock | null {
+function blockMinutesOf(visit: VisitStart, settings: HouseholdTimeSettings, businessZone: string): number | null {
   if (servedHouseholdTimeMode(settings) !== 'TIME_BLOCK') return null;
   if (visit.startMs === null || !Number.isFinite(visit.startMs)) return null;
   if (visit.serviceId && settings.startTimeServiceIds.includes(visit.serviceId)) return null;
-  const minutes = minutesOfDayFromHhmm(businessWallClock(visit.startMs, businessZone).hhmm);
+  return minutesOfDayFromHhmm(businessWallClock(visit.startMs, businessZone).hhmm);
+}
+
+/** The block a household sees for a visit, or null when it sees the clock. */
+export function householdBlockFor(
+  visit: VisitStart,
+  settings: HouseholdTimeSettings,
+  businessZone: string,
+): HouseholdBlock | null {
+  const minutes = blockMinutesOf(visit, settings, businessZone);
   if (minutes === null) return null;
   return nearestBlockForMinutes(
+    minutes,
+    (visit.timeBlockId ?? '').trim(),
+    usableBlocks(settings.timeBlocks, settings.defaultTimeBlockDurationHours),
+  );
+}
+
+/**
+ * #2906: the block an ADMIN row prints beside a visit's time, the one rule on
+ * this client (server `officeBlockFor`): the block whose window holds the
+ * start, or null, and the row then shows the time alone. Only the start
+ * decides, so a night that runs past midnight goes by when it begins. Never
+ * for anything a household reads.
+ */
+export function officeBlockFor(
+  visit: VisitStart,
+  settings: HouseholdTimeSettings,
+  businessZone: string,
+): HouseholdBlock | null {
+  const minutes = blockMinutesOf(visit, settings, businessZone);
+  if (minutes === null) return null;
+  return containingBlockForMinutes(
     minutes,
     (visit.timeBlockId ?? '').trim(),
     usableBlocks(settings.timeBlocks, settings.defaultTimeBlockDurationHours),

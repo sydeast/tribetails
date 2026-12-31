@@ -547,7 +547,7 @@ describe('Bookings screen', () => {
     const row = screen.getByText('The Whitfields').closest('.bookings__row') as HTMLElement;
     expect(within(row).getByText('The Whitfields')).toBeInTheDocument();
     // ONE line built by one formatter: service, the visit's own date and clock
-    // time, then in Time Blocks mode the block the household sees (09:00 sits
+    // time, then in Time Blocks mode the block that time falls in (09:00 sits
     // inside the Morning block above). Awaited because the mode comes from the
     // work-settings read: before it lands the row shows the clock only.
     expect(
@@ -555,12 +555,20 @@ describe('Bookings screen', () => {
     ).toBeInTheDocument();
     expect(within(row).getByText('SCHEDULED')).toBeInTheDocument();
   });
-  it('#2034: a visit the office moved off its block names the block the household now sees', async () => {
+
+  it('#2906: a visit at a time in no block shows the time alone', async () => {
     useCollection.mockReturnValue({ status: 'ready', data: [entry({ startTime: '2026-07-16T15:30:00' })] });
     render(<Bookings />);
     const row = screen.getByText('The Whitfields').closest('.bookings__row') as HTMLElement;
-    // 15:30 is in no block; Midday (to 15:00) is the nearest.
-    expect(await within(row).findByText('Dog Walking · Jul 16, 2026 15:30 · Midday block')).toBeInTheDocument();
+    // The settings read has landed once it was asked for and awaited, so a
+    // block that was going to be named would be on the row by now.
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    await act(async () => {
+      await getBusinessSettings.mock.results[0]?.value;
+    });
+    // 15:30 is in no block; Midday ends at 15:00.
+    expect(within(row).getByText('Dog Walking · Jul 16, 2026 15:30')).toBeInTheDocument();
+    expect(within(row).queryByText(/block/)).toBeNull();
   });
   it('#1863: in Exact times mode the row names the clock and no block, as the household sees it', async () => {
     getBusinessSettings.mockResolvedValue({

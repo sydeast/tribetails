@@ -3,7 +3,7 @@ import type { TimeBlockDefinition } from '../api/settings';
 import { str } from './coerce';
 import { initialWords, leadingLetters } from './initials';
 import { formatHHmm, formatYmd } from './time';
-import { householdBlockFor, type HouseholdTimeSettings } from './householdVisitTime';
+import { officeBlockFor, type HouseholdTimeSettings } from './householdVisitTime';
 import { serviceDurationMinutes, storedDurationMinutes } from './newBooking';
 
 /**
@@ -378,11 +378,10 @@ export interface BookingRowHouseholdTime {
  * Time Blocks mode "60Minute · Jul 22 · 9:30 AM · Morning block".
  *
  * Service, then the visit's date and clock time (the time the office booked,
- * which is what the visit drawer says), then in Time Blocks mode the block the
- * HOUSEHOLD is shown for it (#1863, #2034): decided by `householdBlockFor`,
- * the mirror of the server rule, so the row and the portal always name the
- * same block, the nearest one for a clock time in no block. In Exact times
- * mode no block is named, because the household sees the clock.
+ * which is what the visit drawer says), then in Time Blocks mode the block that
+ * time falls in (`officeBlockFor`). #2906: a time in no block stands alone. The
+ * household is still shown the nearest block for it, but "09:00 · Midday block"
+ * on one line contradicts itself. In Exact times mode no block is named.
  *
  * The fail-loud rules `bookingWhen` established are kept exactly: a stored
  * stamp that will not parse is printed VERBATIM rather than hidden, and a row
@@ -402,7 +401,7 @@ export function bookingMetaLine(
   // #1828: one moment, one shape ("Nov 10, 2026 22:32"), not a date and a clock apart.
   const base = `${service} · ${formatLocalDateTime(when)}`;
   if (household === null) return base;
-  const block = householdBlockFor(
+  const block = officeBlockFor(
     { startMs: when.getTime(), timeBlockId: row.timeBlockId ?? null, serviceId: service },
     household.settings,
     household.businessZone,

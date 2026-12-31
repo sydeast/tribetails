@@ -51,83 +51,83 @@ enum class InvoiceTermsCode(
     ),
     DUE_ON_FIRST_VISIT(
         "due_on_first_visit", InvoiceTermsBasis.FIRST_VISIT, 0,
-        "Due on the day of the first visit", "Due on the day of the first visit",
+        "Due on the day of the first KinCare session", "Due on the day of the first KinCare session",
     ),
     DUE_ON_LAST_VISIT(
         "due_on_last_visit", InvoiceTermsBasis.SERVICE, 0,
-        "Due on the day of the last visit", "Due on the day of the last visit",
+        "Due on the day of the last KinCare session", "Due on the day of the last KinCare session",
     ),
     NET_1_AFTER_LAST_VISIT(
         "net_1_after_last_visit", InvoiceTermsBasis.SERVICE, 1,
-        "Due 1 day after the last visit", "Due 1 day after the last visit",
+        "Due 1 day after the last KinCare session", "Due 1 day after the last KinCare session",
     ),
     NET_2_AFTER_LAST_VISIT(
         "net_2_after_last_visit", InvoiceTermsBasis.SERVICE, 2,
-        "Due 2 days after the last visit", "Due 2 days after the last visit",
+        "Due 2 days after the last KinCare session", "Due 2 days after the last KinCare session",
     ),
     NET_3_AFTER_LAST_VISIT(
         "net_3_after_last_visit", InvoiceTermsBasis.SERVICE, 3,
-        "Due 3 days after the last visit", "Due 3 days after the last visit",
+        "Due 3 days after the last KinCare session", "Due 3 days after the last KinCare session",
     ),
     NET_4_AFTER_LAST_VISIT(
         "net_4_after_last_visit", InvoiceTermsBasis.SERVICE, 4,
-        "Due 4 days after the last visit", "Due 4 days after the last visit",
+        "Due 4 days after the last KinCare session", "Due 4 days after the last KinCare session",
     ),
     NET_5_AFTER_LAST_VISIT(
         "net_5_after_last_visit", InvoiceTermsBasis.SERVICE, 5,
-        "Due 5 days after the last visit", "Due 5 days after the last visit",
+        "Due 5 days after the last KinCare session", "Due 5 days after the last KinCare session",
     ),
     NET_6_AFTER_LAST_VISIT(
         "net_6_after_last_visit", InvoiceTermsBasis.SERVICE, 6,
-        "Due 6 days after the last visit", "Due 6 days after the last visit",
+        "Due 6 days after the last KinCare session", "Due 6 days after the last KinCare session",
     ),
     NET_7_AFTER_LAST_VISIT(
         "net_7_after_last_visit", InvoiceTermsBasis.SERVICE, 7,
-        "Due 7 days after the last visit", "Due 7 days after the last visit",
+        "Due 7 days after the last KinCare session", "Due 7 days after the last KinCare session",
     ),
     NET_14_AFTER_LAST_VISIT(
         "net_14_after_last_visit", InvoiceTermsBasis.SERVICE, 14,
-        "Due 14 days after the last visit", "Due 14 days after the last visit",
+        "Due 14 days after the last KinCare session", "Due 14 days after the last KinCare session",
     ),
     NET_30_AFTER_LAST_VISIT(
         "net_30_after_last_visit", InvoiceTermsBasis.SERVICE, 30,
-        "Due 30 days after the last visit", "Due 30 days after the last visit",
+        "Due 30 days after the last KinCare session", "Due 30 days after the last KinCare session",
     ),
     NET_1_BEFORE_FIRST_VISIT(
         "net_1_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -1,
-        "Due 1 day before the first visit", "Due 1 day before the first visit",
+        "Due 1 day before the first KinCare session", "Due 1 day before the first KinCare session",
     ),
     NET_2_BEFORE_FIRST_VISIT(
         "net_2_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -2,
-        "Due 2 days before the first visit", "Due 2 days before the first visit",
+        "Due 2 days before the first KinCare session", "Due 2 days before the first KinCare session",
     ),
     NET_3_BEFORE_FIRST_VISIT(
         "net_3_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -3,
-        "Due 3 days before the first visit", "Due 3 days before the first visit",
+        "Due 3 days before the first KinCare session", "Due 3 days before the first KinCare session",
     ),
     NET_4_BEFORE_FIRST_VISIT(
         "net_4_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -4,
-        "Due 4 days before the first visit", "Due 4 days before the first visit",
+        "Due 4 days before the first KinCare session", "Due 4 days before the first KinCare session",
     ),
     NET_5_BEFORE_FIRST_VISIT(
         "net_5_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -5,
-        "Due 5 days before the first visit", "Due 5 days before the first visit",
+        "Due 5 days before the first KinCare session", "Due 5 days before the first KinCare session",
     ),
     NET_6_BEFORE_FIRST_VISIT(
         "net_6_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -6,
-        "Due 6 days before the first visit", "Due 6 days before the first visit",
+        "Due 6 days before the first KinCare session", "Due 6 days before the first KinCare session",
     ),
     NET_7_BEFORE_FIRST_VISIT(
         "net_7_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -7,
-        "Due 7 days before the first visit", "Due 7 days before the first visit",
+        "Due 7 days before the first KinCare session", "Due 7 days before the first KinCare session",
     ),
     NET_14_BEFORE_FIRST_VISIT(
         "net_14_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -14,
-        "Due 14 days before the first visit", "Due 14 days before the first visit",
+        "Due 14 days before the first KinCare session", "Due 14 days before the first KinCare session",
     ),
     NET_30_BEFORE_FIRST_VISIT(
         "net_30_before_first_visit", InvoiceTermsBasis.FIRST_VISIT, -30,
-        "Due 30 days before the first visit", "Due 30 days before the first visit",
+        "Due 30 days before the first KinCare session", "Due 30 days before the first KinCare session",
     ),
     NET_7(
         "net_7", InvoiceTermsBasis.INVOICE, 7,

@@ -72,7 +72,7 @@ describe('templateFieldWarnings (#2081)', () => {
   });
   it('the daily error digest is checked against the fields its repo copy uses (#1859)', () => {
     expect(sendersOf('error.daily-digest', none)).toEqual(['error.daily-digest']);
-    expect(checkTemplateFields('error.daily-digest', { body: '{{date}} {{sentryUrl}} {{total}} {{failureList}}' }, none).warnings).toEqual([]);
+    expect(checkTemplateFields('error.daily-digest', { body: '{{date}} {{sentryUrl}} {{total}} {{#each failures}}{{this}}{{/each}}' }, none).warnings).toEqual([]);
     expect(checkTemplateFields('error.daily-digest', { body: '{{date}} {{count}}' }, none).unknownFields).toEqual(['count']);
   });
 });

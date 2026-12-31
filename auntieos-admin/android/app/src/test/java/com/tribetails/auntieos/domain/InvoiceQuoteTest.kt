@@ -147,7 +147,7 @@ class InvoiceQuoteTest {
             convertQuoteTermsLine(inv("quote").copy(termsCode = "net_30", dueDate = "2026-07-10")),
         )
         assertEquals(
-            "It keeps the quote's payment terms: Due 7 days after the last visit.",
+            "It keeps the quote's payment terms: Due 7 days after the last KinCare session.",
             convertQuoteTermsLine(inv("draft", quoteDraft = true).copy(termsCode = " net_7_after_last_visit ")),
         )
         assertEquals(

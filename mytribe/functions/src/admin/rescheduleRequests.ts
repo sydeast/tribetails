@@ -18,7 +18,7 @@ import { HouseholdNoticeSchema, type HouseholdNotice } from './dispatchVisitNoti
 import {
   blockWindowText,
   CLOCK_ONLY_TIME_CONTEXT,
-  householdBlockFor,
+  officeBlockFor,
   householdTimeContextFrom,
   type HouseholdTimeContext,
 } from '../lib/bookingTimeBlocks';
@@ -415,10 +415,10 @@ export const RescheduleRequestDto = z
     proposedStartTimeMs: z.number().int().nullable(),
     proposedEndTimeMs: z.number().int().nullable(),
     /**
-     * #1920: the Time Block window the household sees for each time, as
-     * `blockWindowText` words it ("Midday (11 AM to 3 PM)"), by the same rule
-     * as the portal (`householdBlockFor`). Null for a clock time: Exact times
-     * mode, no block, or a start-time KinCare.
+     * #1920: the Time Block window each time falls in, as `blockWindowText`
+     * words it ("Midday (11 AM to 3 PM)"). #2906: the office reads it beside
+     * the clock, so it is null when the time is outside every block
+     * (`officeBlockFor`), and in Exact times mode or for a start-time KinCare.
      */
     currentWindow: z.string().nullable(),
     proposedWindow: z.string().nullable(),
@@ -522,9 +522,9 @@ export async function listRescheduleRequestsHandler(
   return validateResponse('listRescheduleRequests', ListResult, { requests });
 }
 
-/** The household's window for one time, or null when it reads as a clock time. */
+/** The block window one time falls in, or null when the office reads the clock alone (#2906). */
 function windowOf(time: HouseholdTimeContext, startTimeMs: number | null, timeBlockId: unknown, serviceId: unknown): string | null {
-  const block = householdBlockFor({ startTimeMs, timeBlockId, serviceId }, time.policy, time.timeZone);
+  const block = officeBlockFor({ startTimeMs, timeBlockId, serviceId }, time.policy, time.timeZone);
   return block ? blockWindowText(block) : null;
 }
 function millisOf(v: { toMillis?: () => number } | null | undefined): number | null {

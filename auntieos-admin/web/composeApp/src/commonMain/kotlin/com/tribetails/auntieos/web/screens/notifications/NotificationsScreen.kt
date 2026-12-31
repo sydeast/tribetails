@@ -896,6 +896,19 @@ internal const val NOTIF_UNREAD_FILTER = " unread"
 internal const val NOTIF_DECISION_FILTER = " decision"
 
 /**
+ * #2944: one row per waiting request, the first notice in [all] about it. The
+ * screen passes [all] newest first, so that is the newest. Two notices about one
+ * request are one decision, and the tile counts requests. As admin web's
+ * `notificationsNeedingDecision`. Pure; unit-tested.
+ */
+internal fun notificationsNeedingDecision(
+    all: List<NotificationEntry>,
+    pending: Set<String>?,
+): List<NotificationEntry> =
+    all.filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+        .distinctBy { notificationRequestKey(it) }
+
+/**
  * Visible notifications for the active filter: null = All, [NOTIF_UNREAD_FILTER] =
  * unread (driven by the real readAt field), else a category match (spec 21 item 2).
  * Pure; unit-tested.
@@ -907,7 +920,7 @@ internal fun notificationsForFilter(
     pending: Set<String>? = null,
 ): List<NotificationEntry> =
     when (filter) {
-        NOTIF_DECISION_FILTER -> all.filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+        NOTIF_DECISION_FILTER -> notificationsNeedingDecision(all, pending)
         null -> all
         NOTIF_UNREAD_FILTER -> all.filter { !it.isRead }
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }

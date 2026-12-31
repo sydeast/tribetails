@@ -217,9 +217,8 @@ internal fun AuntieTimeListScreen(
     val arrivalRule by produceState<Boolean?>(initialValue = null) {
         value = (client.arrivalRuleRequired() as? WriteResult.Ok)?.value
     }
-    // #1863 / #2034: the block the household sees for the visit, by the shared
-    // rule on the business clock: none in Exact times mode, the nearest block
-    // in Time Blocks mode.
+    // #2906: the block the visit's time falls in, by the office's shared rule on
+    // the business clock. A time in no block shows alone.
     val householdTime = remember(settingsState) {
         (settingsState as? FirestoreResult.Data)?.value?.let { HouseholdVisitTime.settingsOf(it) to it.serviceRates }
     }

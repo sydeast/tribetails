@@ -55,8 +55,8 @@ class InvoiceTermsPanelTest {
         mount(loaded) { saved = it }
         rule.onNodeWithText("Due on receipt").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Due 30 days before the first visit").assertExists()
-        rule.onNodeWithText("Due 14 days after the last visit").performClick()
+        rule.onNodeWithText("Due 30 days before the first KinCare session").assertExists()
+        rule.onNodeWithText("Due 14 days after the last KinCare session").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Save payment terms").assertIsEnabled().performClick()
         rule.waitForIdle()
@@ -79,7 +79,7 @@ class InvoiceTermsPanelTest {
     @Test
     fun `a stored setting reads back, and a value off the list reads as due on receipt`() {
         mount(loaded.copy(invoicePaymentTerms = "net_7_before_first_visit"))
-        rule.onNodeWithText("Due 7 days before the first visit").assertExists()
+        rule.onNodeWithText("Due 7 days before the first KinCare session").assertExists()
     }
 
     @Test

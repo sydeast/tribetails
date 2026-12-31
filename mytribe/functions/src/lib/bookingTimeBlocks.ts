@@ -409,15 +409,47 @@ export function householdBlockFor(
   policy: Pick<BookingPolicy, 'allowTimeBlockBooking' | 'timeBlocks' | 'startTimeServiceIds'>,
   timeZone: string,
 ): BookableTimeBlock | null {
+  const minutes = blockMinutesOf(visit, policy, timeZone);
+  return minutes === null ? null : nearestBlockForMinutes(minutes, storedBlockIdOf(visit), policy.timeBlocks);
+}
+
+/**
+ * #2906: THE BLOCK AN ADMIN ROW PRINTS BESIDE A VISIT'S TIME, the one rule.
+ *
+ * The office reads the clock and the block side by side, so the two must
+ * agree: the block whose window holds the start, and null when no window does
+ * ("Nov 17, 2026 09:00", not "09:00 · Midday"). Only the start decides, so a
+ * night that runs past midnight goes by when it begins.
+ *
+ * Null too wherever {@link householdBlockFor} is: Exact times mode, no start,
+ * a start-time KinCare. Never use this for anything a household reads; theirs
+ * is the nearest block, by the operator's ruling of 2026-11-13.
+ */
+export function officeBlockFor(
+  visit: { startTimeMs: number | null | undefined; timeBlockId?: unknown; serviceId?: unknown },
+  policy: Pick<BookingPolicy, 'allowTimeBlockBooking' | 'timeBlocks' | 'startTimeServiceIds'>,
+  timeZone: string,
+): BookableTimeBlock | null {
+  const minutes = blockMinutesOf(visit, policy, timeZone);
+  return minutes === null ? null : containingBlockForMinutes(minutes, storedBlockIdOf(visit), policy.timeBlocks);
+}
+
+/** The visit's start as a business-local minute of the day, or null when no block is named for it at all. */
+function blockMinutesOf(
+  visit: { startTimeMs: number | null | undefined; serviceId?: unknown },
+  policy: Pick<BookingPolicy, 'allowTimeBlockBooking' | 'timeBlocks' | 'startTimeServiceIds'>,
+  timeZone: string,
+): number | null {
   if (!policy.allowTimeBlockBooking || policy.timeBlocks.length === 0) return null;
   const startMs = visit.startTimeMs;
   if (typeof startMs !== 'number' || !Number.isFinite(startMs)) return null;
   if (typeof visit.serviceId === 'string' && policy.startTimeServiceIds.includes(visit.serviceId)) return null;
   const local = zonedNow(startMs, timeZone) ?? zonedNow(startMs, FALLBACK_BUSINESS_TIME_ZONE);
-  const minutes = local === null ? null : parseHHmm(local.timeHHmm);
-  if (minutes === null) return null;
-  const storedId = typeof visit.timeBlockId === 'string' ? visit.timeBlockId.trim() : '';
-  return nearestBlockForMinutes(minutes, storedId, policy.timeBlocks);
+  return local === null ? null : parseHHmm(local.timeHHmm);
+}
+
+function storedBlockIdOf(visit: { timeBlockId?: unknown }): string {
+  return typeof visit.timeBlockId === 'string' ? visit.timeBlockId.trim() : '';
 }
 
 /**
@@ -438,22 +470,46 @@ export const CLOCK_ONLY_TIME_CONTEXT: HouseholdTimeContext = {
 export function householdTimeContextFrom(settings: unknown): HouseholdTimeContext {
   return { policy: resolveBookingPolicy(settings).policy, timeZone: businessTimeZone(settings) };
 }
+
+interface BoundedBlock {
+  block: BookableTimeBlock;
+  start: number;
+  end: number;
+}
+
+/** The readable blocks with their edges in minutes, in start order. */
+function boundedBlocks(blocks: readonly BookableTimeBlock[]): BoundedBlock[] {
+  return blocks
+    .map((block) => ({ block, start: parseHHmm(block.startTime), end: parseDayBoundaryHHmm(block.endTime) }))
+    .filter((b): b is BoundedBlock => b.start !== null && b.end !== null && b.end > b.start)
+    .sort((a, b) => a.start - b.start || a.block.id.localeCompare(b.block.id));
+}
+
+/**
+ * The block holding a business-local minute of the day, start-inclusive and
+ * end-exclusive: the booked block when the minute is inside it, else the first
+ * that contains it, else null.
+ */
+function containingBlockForMinutes(
+  minutes: number,
+  storedBlockId: string,
+  blocks: readonly BookableTimeBlock[],
+): BookableTimeBlock | null {
+  const holding = boundedBlocks(blocks).filter((b) => minutes >= b.start && minutes < b.end);
+  const booked = storedBlockId === '' ? undefined : holding.find((b) => b.block.id === storedBlockId);
+  return (booked ?? holding[0])?.block ?? null;
+}
+
 /** {@link householdBlockFor} on a business-local minute of the day. Exported for the shared case table. */
 export function nearestBlockForMinutes(
   minutes: number,
   storedBlockId: string,
   blocks: readonly BookableTimeBlock[],
 ): BookableTimeBlock | null {
-  const bounded = blocks
-    .map((block) => ({ block, start: parseHHmm(block.startTime), end: parseDayBoundaryHHmm(block.endTime) }))
-    .filter((b): b is { block: BookableTimeBlock; start: number; end: number } => b.start !== null && b.end !== null && b.end > b.start)
-    .sort((a, b) => a.start - b.start || a.block.id.localeCompare(b.block.id));
+  const containing = containingBlockForMinutes(minutes, storedBlockId, blocks);
+  if (containing !== null) return containing;
+  const bounded = boundedBlocks(blocks);
   if (bounded.length === 0) return null;
-  const inside = (b: { start: number; end: number }) => minutes >= b.start && minutes < b.end;
-  const booked = storedBlockId === '' ? undefined : bounded.find((b) => b.block.id === storedBlockId);
-  if (booked && inside(booked)) return booked.block;
-  const containing = bounded.find(inside);
-  if (containing) return containing.block;
   let best = bounded[0]!;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const b of bounded) {
