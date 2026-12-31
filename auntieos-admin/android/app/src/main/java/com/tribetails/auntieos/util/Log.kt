@@ -68,6 +68,9 @@ object AuntieLog {
      * long as the device stays offline. It still gets a breadcrumb, carrying the
      * exception's own class and message, so it is visible on the timeline of a
      * *real* error reported moments later from the same session.
+     * AUNTIEOS-ADMIN-21: that includes an offline failure wrapped under another
+     * exception, and Firebase Auth's own [com.google.firebase.FirebaseNetworkException];
+     * see [isOfflineFailure].
      *
      * #1067 (AUNTIEOS-ADMIN-1X, AUNTIEOS-ADMIN-1Z): a coroutine cancellation,
      * bare or chained under a wrapper, is a scope being torn down (Compose
@@ -79,7 +82,7 @@ object AuntieLog {
         when {
             throwable == null -> Sentry.captureMessage(message, level)
             isCancellation(throwable) -> Unit
-            isTransportFailure(throwable) || isFcmUnavailable(throwable) -> {
+            isQuietFailure(throwable) -> {
                 Sentry.addBreadcrumb(
                     "$message (${throwable.javaClass.simpleName}: ${throwable.message})"
                 )
@@ -87,4 +90,18 @@ object AuntieLog {
             else -> Sentry.captureException(throwable)
         }
     }
+
+    /**
+     * Whether [throwable] is the device being offline (or push being
+     * unavailable), so it is a breadcrumb rather than an event. Walking the
+     * cause chain reads `cause` on every link, and a log call must never throw
+     * into its caller: if that read fails, the error is reported as usual, so
+     * nothing is hidden by the check itself.
+     */
+    private fun isQuietFailure(throwable: Throwable): Boolean =
+        try {
+            isOfflineFailure(throwable) || isFcmUnavailable(throwable)
+        } catch (e: RuntimeException) {
+            false
+        }
 }
