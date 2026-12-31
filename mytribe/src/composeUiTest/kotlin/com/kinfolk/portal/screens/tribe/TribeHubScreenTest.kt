@@ -126,6 +126,37 @@ class TribeHubScreenTest {
     }
 
     @Test
+    fun aKinNoLongerWithTheHousehold_isListedAsRemembrance_andNoKinYetIsNotSaid() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stubHub()
+        fake.stub("getMyKin", buildJsonObject {
+            put("kin", buildJsonArray {
+                add(buildJsonObject { put("id", "k2"); put("name", "Maple"); put("status", "noLongerWithUs") })
+            })
+        })
+        hub(fake)
+        waitForIdle()
+        onNodeWithText("Maple").assertIsDisplayed()
+        onNodeWithText("In our hearts").assertIsDisplayed()
+        onAllNodesWithText("No Kin yet", substring = true).assertCountEquals(0)
+    }
+    @Test
+    fun anActiveKinBesideARememberedOne_isNotMarked() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stubHub()
+        fake.stub("getMyKin", buildJsonObject {
+            put("kin", buildJsonArray {
+                add(buildJsonObject { put("id", "k1"); put("name", "Buddy"); put("status", "active") })
+                add(buildJsonObject { put("id", "k2"); put("name", "Maple"); put("status", "noLongerWithUs") })
+            })
+        })
+        hub(fake)
+        waitForIdle()
+        onNodeWithText("Buddy").assertIsDisplayed()
+        onNodeWithText("Maple").assertIsDisplayed()
+        onAllNodesWithText("In our hearts").assertCountEquals(1)
+    }
+    @Test
     fun homeInformationCard_keepsItsOwnEditLink() = runComposeUiTest {
         val fake = FakeFunctionsClient()
         fake.stubHub()

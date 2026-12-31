@@ -43,6 +43,7 @@ import com.kinfolk.portal.components.KinfolkAvatar
 import com.kinfolk.portal.components.KinfolkRemoteImage
 import com.kinfolk.portal.components.ScreenHeader
 import com.kinfolk.portal.portal.Kin
+import com.kinfolk.portal.portal.KinStatus
 import com.kinfolk.portal.portal.KinPhotosResult
 import com.kinfolk.portal.portal.PortalApi
 import com.kinfolk.portal.portal.TribeProfileResult
@@ -218,6 +219,10 @@ private fun SectionCard(
 private fun KinTile(kin: Kin, onOpen: (String) -> Unit) {
     val type = LocalKinfolkTypography.current
     val name = kin.name?.takeIf { it.isNotBlank() } ?: "Kin"
+    // #2938: a Kin no longer with the household is still listed, in the same
+    // remembrance colour and "In our hearts" words as the Kin page.
+    val memorial = kin.status == KinStatus.NoLongerWithUs
+    val ring = if (memorial) KinfolkBrand.FamilyPurple else KinfolkBrand.KinfolkOrange
     Column(
         modifier = Modifier
             .width(84.dp)
@@ -232,13 +237,21 @@ private fun KinTile(kin: Kin, onOpen: (String) -> Unit) {
             KinfolkAvatar(url = photo, contentDescription = name, size = 64.dp)
         } else {
             Box(
-                modifier = Modifier.size(64.dp).clip(CircleShape).border(2.dp, KinfolkBrand.KinfolkOrange, CircleShape),
+                modifier = Modifier.size(64.dp).clip(CircleShape).border(2.dp, ring, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(name.take(1).uppercase(), style = type.heritageTitle.copy(color = KinfolkBrand.KinfolkOrange))
+                Text(name.take(1).uppercase(), style = type.heritageTitle.copy(color = ring))
             }
         }
-        Text(name, style = type.sansMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            name,
+            style = if (memorial) type.sansMeta.copy(color = KinfolkBrand.FamilyPurple) else type.sansMeta,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (memorial) {
+            Text("In our hearts", style = type.sansMeta.copy(color = KinfolkBrand.FamilyPurple), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

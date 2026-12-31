@@ -184,6 +184,11 @@ h3.title { font-family: var(--serif); font-size: 20px; font-weight: 400; display
 .kinrow .pic { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; font-size: 25px; border: 2px solid; overflow: hidden; flex: 0 0 auto; }
 .kinrow.k1 .pic { border-color: var(--orange); } .kinrow.k2 .pic { border-color: var(--teal); } .kinrow.k3 .pic { border-color: var(--pink); } .kinrow.k4 .pic { border-color: var(--purple); }
 .kinrow b { font-size: 14.5px; font-weight: 600; } .kinrow small { display: block; font-size: 11.5px; color: var(--navy-muted); font-family: var(--mono); }
+.kinrow.memorial { background: rgba(116, 83, 138, .08); }
+.kinrow.memorial .pic { border-color: var(--purple); filter: grayscale(.2); }
+.kinrow.memorial b, .kinrow.memorial small { color: var(--purple); }
+.kinrow.memorial .mlabel { display: flex; width: fit-content; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--purple); background: rgba(116, 83, 138, .15); padding: 3px 9px; border-radius: 20px; margin-bottom: 4px; }
 .kinrow.add .pic { border: 2px dashed var(--hairline); color: var(--navy-muted); background: var(--glass-dim); font-size: 22px; }
 
 .footnote { font-family: var(--mono); font-size: 11px; color: var(--navy-muted); text-align: center; margin-top: 40px; }
