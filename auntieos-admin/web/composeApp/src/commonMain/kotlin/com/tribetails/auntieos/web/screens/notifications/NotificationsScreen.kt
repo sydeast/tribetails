@@ -76,7 +76,7 @@ import com.tribetails.auntieos.web.data.readOfficeNoticeLine
 import com.tribetails.auntieos.web.screens.booking.BookingSeries
 import com.tribetails.auntieos.web.screens.booking.householdLabel
 import com.tribetails.auntieos.web.screens.booking.subject
-import com.tribetails.auntieos.web.screens.booking.visitLines
+import com.tribetails.auntieos.web.screens.booking.whenLine
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.StatCard
@@ -234,6 +234,8 @@ fun NotificationsScreen(
     // day and who will be told, with the note box; nothing is sent from the row.
     var confirming by remember { mutableStateOf<Pair<NotificationEntry, Boolean>?>(null) }
     var answering by remember { mutableStateOf(false) }
+    // #2946: why the server refused the start times just sent from the open step.
+    var refusal by remember(confirming) { mutableStateOf<com.tribetails.auntieos.web.screens.booking.SeriesRefusal?>(null) }
     val onBookingAction: (NotificationEntry, String) -> Unit = { entry, action ->
         confirming = entry to (action != "APPROVE")
     }
@@ -468,17 +470,24 @@ fun NotificationsScreen(
         series = confirmSeries,
         decline = confirming?.second == true,
         zone = zone,
+        zoneRead = settingsState,
         busy = answering,
+        refusal = refusal,
+        onRefusalCleared = { refusal = null },
         onDismiss = { confirming = null },
-        onConfirm = { note ->
+        onConfirm = { note, approval ->
             val (entry, decline) = confirming ?: return@SeriesDecisionDialog
             answering = true
             scope.launch {
-                val answer = answerBookingRequest(client, entry, approve = !decline, note = note, visitCount = confirmSeries?.visitCount ?: 0)
+                val answer = answerBookingRequest(client, entry, approve = !decline, note = note, visitCount = confirmSeries?.visitCount ?: 0, approval = approval)
+                answering = false
+                if (answer.refusal != null) {
+                    refusal = answer.refusal
+                    return@launch
+                }
                 actionError = answer.error
                 actionNotice = answer.notice
                 if (answer.error == null) notificationRequestKey(entry)?.let { answeredHere.add(it) }
-                answering = false
                 confirming = null
             }
         },
@@ -674,7 +683,7 @@ private fun WaitingRequestRow(
 ) {
     val c = AuntieTheme.colors
     val typo = AuntieTheme.typography
-    val lines = series.visitLines(zone)
+    val whenLine = series.whenLine(zone)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -686,9 +695,9 @@ private fun WaitingRequestRow(
     ) {
         Text(series.householdLabel(), style = typo.labelMedium.copy(fontWeight = FontWeight.Bold), color = c.accent)
         Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = typo.titleMedium, color = c.textPrimary)
-        if (lines.isNotEmpty()) {
+        if (whenLine != null) {
             Text(
-                if (lines.size == 1) lines.first() else "${lines.first()} to ${lines.last()}",
+                whenLine,
                 style = typo.bodySmall,
                 color = c.textDim,
             )

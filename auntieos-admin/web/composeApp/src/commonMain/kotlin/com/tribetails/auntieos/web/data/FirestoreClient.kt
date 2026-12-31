@@ -2701,8 +2701,14 @@ class FirestoreClient {
      *  child visits). Returns the full [ManageSeriesResult] so the caller can fail
      *  loud on a partial failure (failedVisits > 0). A response missing the
      *  affectedVisits field is treated as an error, not a silent 0. */
-    suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String? = null): WriteResult<ManageSeriesResult> {
-        val payload = manageBookingSeriesPayload(action, kinfolkId, batchId, note)
+    suspend fun manageBookingSeries(
+        action: String,
+        kinfolkId: String,
+        batchId: String,
+        note: String? = null,
+        approval: SeriesApproval? = null,
+    ): WriteResult<ManageSeriesResult> {
+        val payload = manageBookingSeriesPayload(action, kinfolkId, batchId, note, approval)
         return when (val r = platformInvokeCallable("manageBookingSeries", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message, r.code, r.details)
             is WriteResult.Ok -> runCatchingCancellable {
@@ -6107,9 +6113,11 @@ data class KinCareVisit(
     val serviceType: String = "",
     val title: String = "",
     val window: String = "",
-    val startTime: String = "",
+    /** Blank on a night that waits for its start time: the server stores null there (#2946). */
+    @Serializable(with = BlankWhenNull::class) val startTime: String = "",
     val status: String = "",
-    val visitProgress: String = "",
+    /** The server stores null until the visit is under way. */
+    @Serializable(with = BlankWhenNull::class) val visitProgress: String = "",
     val notes: String = "",
     val createdAt: String = "",
     val updatedAt: String = "",
@@ -6134,6 +6142,8 @@ data class KinCareVisit(
      * [assignedAuntieUid].
      */
     val requestedDate: String? = null,
+    /** #2946: an Overnight asked for as a night. The office sets its start time when it books the request. */
+    val startTimePending: Boolean = false,
 ) {
     /** Splits [path] into [familyId-of-path, batchId, visitId] (empty if malformed). */
     val pathParts: Triple<String, String, String>
@@ -6165,6 +6175,26 @@ data class ManageSeriesResult(
     val householdNotified: Boolean? = null,
     /** #536: visits this call booked; 0 on a request that was already booked. Null when the server did not say. */
     val newlyConfirmed: Int? = null,
+)
+
+/**
+ * Reads a stored null as "", for a text field the server writes as null. The
+ * reader drops a whole document over one null on a field that cannot hold it.
+ */
+internal object BlankWhenNull : kotlinx.serialization.json.JsonTransformingSerializer<String>(
+    kotlinx.serialization.serializer<String>(),
+) {
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonNull) JsonPrimitive("") else element
+}
+
+/**
+ * #2946: what an approval with nights in it sends: each night's start (epoch ms
+ * by visit id), and the clashes the operator chose to approve over.
+ */
+data class SeriesApproval(
+    val startTimes: Map<String, Long>,
+    val overrides: Set<ScheduleOverride> = emptySet(),
 )
 
 /** The two manageBookingSeries actions. Centralized so the UI dispatch, the
@@ -6427,14 +6457,26 @@ internal fun decodeUnarchiveNotice(body: String): String = runCatching {
 /**
  * The `manageBookingSeries` payload. #2030: [note] is the operator's note for
  * the household, trimmed and withheld when blank, as the web and Android send it.
- * The server stamps it where the household's booking page reads it.
+ * The server stamps it where the household's booking page reads it. #2946:
+ * [approval] carries the nights' start times, and only the overrides chosen.
  */
-internal fun manageBookingSeriesPayload(action: String, kinfolkId: String, batchId: String, note: String?): JsonObject =
+internal fun manageBookingSeriesPayload(
+    action: String,
+    kinfolkId: String,
+    batchId: String,
+    note: String?,
+    approval: SeriesApproval? = null,
+): JsonObject =
     buildJsonObject {
         put("action", JsonPrimitive(action))
         put("kinfolkId", JsonPrimitive(kinfolkId))
         put("batchId", JsonPrimitive(batchId))
         note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", JsonPrimitive(it)) }
+        if (approval != null) {
+            put("startTimes", buildJsonObject { approval.startTimes.forEach { (id, ms) -> put(id, JsonPrimitive(ms)) } })
+            if (ScheduleOverride.BUSY in approval.overrides) put("overrideBusyConflict", JsonPrimitive(true))
+            if (ScheduleOverride.VISIT in approval.overrides) put("overrideVisitConflict", JsonPrimitive(true))
+        }
     }
 
 /** #2090: the `writeOffInvoice` request: the invoice and the balance the confirm showed. */

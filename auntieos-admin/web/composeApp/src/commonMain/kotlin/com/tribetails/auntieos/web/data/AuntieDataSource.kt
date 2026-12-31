@@ -137,7 +137,14 @@ interface AuntieDataSource {
     fun incomingKinCaresStream(): Flow<FirestoreResult<List<KinCareVisit>>> =
         kotlinx.coroutines.flow.flowOf(FirestoreResult.Data(emptyList()))
     /** #2030: [note] is the operator's note for the household on the answer; null or blank sends none. */
-    suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String? = null): WriteResult<ManageSeriesResult> =
+    suspend fun manageBookingSeries(
+        action: String,
+        kinfolkId: String,
+        batchId: String,
+        note: String? = null,
+        /** #2946: the nights' start times. Null for a request with no night in it, and for a decline. */
+        approval: SeriesApproval? = null,
+    ): WriteResult<ManageSeriesResult> =
         WriteResult.Err("manageBookingSeries not supported by this data source")
 
     fun businessSettingsStream(): Flow<FirestoreResult<BusinessSettings>>
