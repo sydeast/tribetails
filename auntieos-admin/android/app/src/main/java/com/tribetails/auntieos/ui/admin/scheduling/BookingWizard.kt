@@ -1,7 +1,6 @@
 package com.tribetails.auntieos.ui.admin.scheduling
 
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsBilling
-import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsCommunication
 import com.tribetails.auntieos.data.model.businessZone
 import com.tribetails.auntieos.data.repository.NewBookingVisit
 import java.time.LocalDate
@@ -145,8 +144,8 @@ data class BookingWizardState(
     val weeks: Int = 4,
     /** Step 4 -> `billing.mode`. */
     val billingMode: String = BILLING_MODE_NEW_INVOICE,
-    /** Step 5 -> `communication.emailConfirmation`. */
-    val emailConfirmation: Boolean = false,
+    // #2936: no email choice either. The household's confirmation is required on
+    // and goes out when the request is booked, under the business switch.
     // #1863: no per-booking "Exact times" choice. What a household sees is the
     // business's one Time Blocks | Exact times mode, set in Settings.
     /** Step 5 -> `notes` (omitted from the payload when blank, as on web). */
@@ -469,7 +468,6 @@ data class BookingWizardSubmission(
     val pattern: String,
     val weeklyDays: List<Int>?,
     val billing: CreateMultiDateBookingRequestArgsBilling,
-    val communication: CreateMultiDateBookingRequestArgsCommunication,
     val overrideBusyConflict: Boolean,
 )
 
@@ -501,8 +499,5 @@ fun bookingSubmission(
     pattern = bookingPattern(state),
     weeklyDays = bookingWeeklyDays(state),
     billing = CreateMultiDateBookingRequestArgsBilling(mode = state.billingMode),
-    communication = CreateMultiDateBookingRequestArgsCommunication(
-        emailConfirmation = state.emailConfirmation,
-    ),
     overrideBusyConflict = overrideBusyConflict,
 )

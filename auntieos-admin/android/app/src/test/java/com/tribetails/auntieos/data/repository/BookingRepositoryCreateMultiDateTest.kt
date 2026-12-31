@@ -7,7 +7,6 @@ import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.HttpsCallableReference
 import com.google.firebase.functions.HttpsCallableResult
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsBilling
-import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsCommunication
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -20,10 +19,10 @@ import org.junit.Test
 /**
  * ADR-0003 follow-up drift fix: `BookingRepository.createMultiDateBookingRequest`
  * used to build its own payload map by hand, and that map had NO slot at all
- * for `priceCents`, `billing`, `communication` or `overrideBusyConflict` --
+ * for `priceCents`, `billing` or `overrideBusyConflict` --
  * not "the UI doesn't collect them", but "there was nowhere on the wire for
  * them to go even if it did." Now the payload is built through the generated
- * `CreateMultiDateBookingRequestArgs`, which has a slot for all four. These
+ * `CreateMultiDateBookingRequestArgs`, which has a slot for all three. These
  * tests prove the wire payload actually carries them.
  *
  * The drift fix also opened a slot for a per-visit `location`. That one was
@@ -78,7 +77,7 @@ class BookingRepositoryCreateMultiDateTest {
         assertEquals(null, payload.captured["notes"])
     }
     @Test
-    fun `DRIFT FIX - billing and communication reach the wire when the caller supplies them`() = runBlocking {
+    fun `DRIFT FIX - billing reaches the wire, and no email choice does (#2936)`() = runBlocking {
         val functions = mockk<FirebaseFunctions>()
         val payload = stub(functions, mapOf("batchId" to "batch1", "visitIds" to listOf("v1"), "visitCount" to 1))
 
@@ -86,15 +85,10 @@ class BookingRepositoryCreateMultiDateTest {
             kinfolkId = "kf1",
             visits = listOf(NewBookingVisit(startTimeMs = 1000L, serviceName = "Dog Walking")),
             billing = CreateMultiDateBookingRequestArgsBilling(mode = "new-invoice"),
-            communication = CreateMultiDateBookingRequestArgsCommunication(emailConfirmation = true),
         )
 
         assertEquals(mapOf("mode" to "new-invoice"), payload.captured["billing"])
-        assertEquals(
-            // #1863: the retired "Exact times" choice is never sent.
-            mapOf("emailConfirmation" to true),
-            payload.captured["communication"],
-        )
+        assertFalse(payload.captured.containsKey("communication"))
     }
 
     @Test

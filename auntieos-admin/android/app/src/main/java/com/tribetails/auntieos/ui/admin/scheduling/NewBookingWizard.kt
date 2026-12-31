@@ -42,6 +42,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tribetails.auntieos.data.repository.NewBookingVisit
 import com.tribetails.auntieos.data.model.Kinfolk
+import com.tribetails.auntieos.domain.HouseholdNoticeKeys
 import com.tribetails.auntieos.domain.KinChoice
 import com.tribetails.auntieos.domain.RosterKin
 import com.tribetails.auntieos.ui.admin.ServiceOption
@@ -50,7 +51,6 @@ import com.tribetails.auntieos.ui.admin.serviceOptionsFromRates
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieCard
-import com.tribetails.auntieos.ui.components.AuntieCheckbox
 import com.tribetails.auntieos.ui.components.AuntieDropdownField
 import com.tribetails.auntieos.ui.components.AuntieFieldLabel
 import com.tribetails.auntieos.ui.components.AuntieTextBtn
@@ -105,7 +105,7 @@ import java.time.YearMonth
  * NOTHING IS DROPPED OR MERGED. All five steps exist, in order, and every field
  * web collects is collected here, including the ones the old single-page dialog
  * could not express at all: kin on the booking, per-visit place, several visits
- * on one day, billing mode, and the two communication switches.
+ * on one day, and billing mode.
  *
  * ---------------------------------------------------------------------------
  * CLOSURES AND CONFLICTS
@@ -813,7 +813,7 @@ private fun LazyListScope.invoiceStep() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 5: Review & Confirm  ->  communication.*, notes, submit
+// Step 5: Review & Confirm  ->  who is told once booked, notes, submit
 // ---------------------------------------------------------------------------
 
 private fun LazyListScope.reviewStep(
@@ -922,13 +922,17 @@ private fun LazyListScope.reviewStep(
 
     item("review-communication") {
         Column {
-            AuntieFieldLabel("Communication")
-            Spacer(Modifier.height(8.dp))
-            CheckRow(
-                checked = state.emailConfirmation,
-                label = "Email confirmation",
-                hint = "Send the household a confirmation email when this request is approved.",
-                onCheckedChange = { onState(state.copy(emailConfirmation = it)) },
+            // #2936: the household is told when the request is booked, not when
+            // it is created, and not by a choice made here. The server says who
+            // that reaches today; the step that books it asks again.
+            AuntieFieldLabel("Telling the household")
+            Spacer(Modifier.height(4.dp))
+            HintText("Creating this request sends them nothing.")
+            WhoWillBeTold(
+                familyId = state.kinfolkId,
+                key = HouseholdNoticeKeys.CONFIRM,
+                household = allKinfolk.firstOrNull { it.id == state.kinfolkId }?.displayName.orEmpty(),
+                heading = "Once it is booked",
             )
         }
     }
@@ -981,23 +985,6 @@ private fun ReviewRow(label: String, value: String, onEdit: () -> Unit) {
         }
         AuntieTextBtn(onClick = onEdit) {
             Text("Edit", textDecoration = TextDecoration.Underline)
-        }
-    }
-}
-
-@Composable
-private fun CheckRow(
-    checked: Boolean,
-    label: String,
-    hint: String,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.Top) {
-        AuntieCheckbox(checked = checked, onCheckedChange = onCheckedChange)
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(label, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
-            HintText(hint)
         }
     }
 }

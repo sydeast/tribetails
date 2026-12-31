@@ -20,6 +20,9 @@ import type { CollectionSpec } from '../lib/firestore';
  */
 
 const { useCollection } = vi.hoisted(() => ({ useCollection: vi.fn() }));
+vi.mock('../api/visitNoticePreview', () => ({
+  previewHouseholdNotice: vi.fn().mockResolvedValue({ willNotify: true, reason: null, name: 'Ada Wren', channels: ['email'] }),
+}));
 vi.mock('../lib/firestore', () => ({ useCollection }));
 vi.mock('../api/kinRoster', () => ({
   getHouseholdKinRoster: vi.fn().mockResolvedValue({ kin: [], chooseKin: false }),

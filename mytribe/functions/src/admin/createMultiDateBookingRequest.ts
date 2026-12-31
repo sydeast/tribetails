@@ -46,8 +46,8 @@ import { kinCareLengthForVisit } from '../lib/serviceDisplayName';
  * the two callables write the same envelope through the same `writeEnvelope`,
  * so a field one accepts and the other rejects would mean a booking an operator
  * can file and a household cannot, or the reverse. See requestBooking.ts for
- * what `billing` and `communication` mean, and for why a visit carries no
- * address; this file does not restate it.
+ * what `billing` means, why there is no per-booking email choice (#2936), and
+ * why a visit carries no address; this file does not restate it.
  *
  * `serviceId` is the one deliberate difference and predates this: the admin may
  * omit it (a service the operator has not put in the catalog yet), where the
@@ -98,9 +98,6 @@ const HandlerArgs = z.object({
   weeklyDays: z.array(z.number().int().min(0).max(6)).optional(),
   visits: z.array(VisitArgs).min(1).max(60),
   billing: z.object({ mode: z.enum(['new-invoice']) }).optional(),
-  communication: z
-    .object({ emailConfirmation: z.boolean(), timeVisibility: z.boolean().optional() })
-    .optional(),
   /**
    * Additive, optional. The admin booking picker (`NewBookingDialog.tsx` /
    * `bookingAvailability.ts`) already treats a busy-block clash as a warning
@@ -155,9 +152,6 @@ export const Args = z
     weeklyDays: z.array(z.number().int().min(0).max(6)).optional(),
     visits: z.array(ExportedVisitArgs).min(1).max(60),
     billing: z.object({ mode: z.enum(['new-invoice']) }).optional(),
-    communication: z
-      .object({ emailConfirmation: z.boolean(), timeVisibility: z.boolean().optional() })
-      .optional(),
     overrideBusyConflict: z.boolean().optional(),
   })
   .strict();
@@ -318,9 +312,6 @@ export async function createMultiDateBookingRequestHandler(
     visits: normalized,
     assignee: await resolveDefaultAssignee(),
     billing: args.billing ?? null,
-    // #1863: `timeVisibility` is accepted from an older app and never stored;
-    // what a household sees is the business's Time Blocks | Exact times mode.
-    ...(args.communication ? { communication: { emailConfirmation: args.communication.emailConfirmation } } : {}),
   });
 
   if (deduped) {
