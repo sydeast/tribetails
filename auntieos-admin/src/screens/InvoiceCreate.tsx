@@ -19,7 +19,7 @@ import {
 import { formatCentsUsd } from '../lib/invoiceReconcile';
 import { EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
-import { localDateIso } from '../lib/invoiceFormat';
+import { humanizeDate, localDateIso } from '../lib/invoiceFormat';
 import { parseDollarsToCents, normalizeMoneyText, MAX_UNIT_CENTS } from '../lib/invoiceMoneyInput';
 import { invoiceTermsDefs, resolveDueDate, TERMS_FALLBACK_TIME_ZONE, type InvoiceTermsCode } from '../lib/invoiceTerms';
 import { dueDateOrderProblem } from '../lib/invoiceDueOrder';
@@ -594,9 +594,9 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
           ? 'There are no visits on this invoice, so it is due on receipt.'
           : due.isPast
           ? isQuote
-            ? `Worked out from the terms, counting from ${due.basisDay ?? date}. That date has already passed.`
-            : `Worked out from the terms, counting from ${due.basisDay ?? date}. That date has already passed, so this invoice is overdue the moment it goes out.`
-          : `Worked out from the terms, counting from ${due.basisDay ?? date}. Choose "A date I pick myself" to set it by hand.`;
+            ? `Worked out from the terms, counting from ${humanizeDate(due.basisDay ?? date)}. That date has already passed.`
+            : `Worked out from the terms, counting from ${humanizeDate(due.basisDay ?? date)}. That date has already passed, so this invoice is overdue the moment it goes out.`
+          : `Worked out from the terms, counting from ${humanizeDate(due.basisDay ?? date)}. Choose "A date I pick myself" to set it by hand.`;
   const createLabel = isQuote ? 'Create quote' : 'Create invoice';
   const idBase = useId();
   const totalErrorId = `${idBase}-total-error`;

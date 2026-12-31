@@ -1574,19 +1574,13 @@ private fun datePrefix(createdAt: String): String? =
     createdAt.takeIf { it.length >= 10 }?.substring(0, 10)
 
 /**
- * Render a compact timestamp. createdAt is an ISO-8601 string; we surface the
- * date portion (and time when present) without fabricating a "2m / 18m / 1h"
- * delta the screen cannot compute without a clock.
+ * A notification's time as the admin writes every moment, "Nov 10, 2026 22:32"
+ * (#2914; it was the stored characters, "05-27 14:02", on the UTC clock). A
+ * stamp that is no readable time is shown as stored rather than hidden.
  */
-private fun relativeTime(createdAt: String): String {
+internal fun relativeTime(createdAt: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     if (createdAt.isBlank()) return "(no time)"
-    // ISO-8601 like 2026-05-27T14:02:11Z -> "05-27 14:02"
-    val t = createdAt.indexOf('T')
-    if (t <= 0) return createdAt.take(16)
-    val datePart = createdAt.substring(0, t)
-    val timePart = createdAt.substring(t + 1).take(5)
-    val shortDate = if (datePart.length >= 10) datePart.substring(5) else datePart
-    return "$shortDate $timePart"
+    return com.tribetails.auntieos.domain.AdminTime.storedDateTime(createdAt, zone) ?: createdAt.trim()
 }
 
 /**

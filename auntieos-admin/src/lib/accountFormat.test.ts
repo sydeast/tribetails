@@ -84,7 +84,7 @@ describe('roleLabel', () => {
 describe('authDateLabel (LOCAL, AO-18)', () => {
   it('formats an RFC-1123 auth timestamp in LOCAL time', () => {
     // 12:00 GMT is 07:00 in America/Chicago (CDT), same calendar day.
-    expect(authDateLabel('Thu, 16 Jul 2026 12:00:00 GMT')).toBe('Jul 16, 2026, 07:00');
+    expect(authDateLabel('Thu, 16 Jul 2026 12:00:00 GMT')).toBe('Jul 16, 2026 07:00');
   });
   it('is "Unknown" on blank, and echoes unparseable text verbatim', () => {
     expect(authDateLabel('')).toBe('Unknown');

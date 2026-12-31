@@ -29,6 +29,7 @@
 
 import { serviceOptionsFromRates } from './newBooking';
 import { formatUsd } from './invoiceFormat';
+import { formatCalendarDay, formatHHmm, formatYmd } from './time';
 
 // ── model ───────────────────────────────────────────────────────────────────
 
@@ -525,6 +526,29 @@ export function minutesToTime(mins: number): string {
   return `${h12}:${String(m).padStart(2, '0')} ${period}`;
 }
 
+/**
+ * Minutes since midnight → "07:30", the 24-hour clock the admin writes (#1828,
+ * #2914). The Package Builder's own controls, notes and warnings use this. The
+ * quote a household reads (`quoteText`, and the preview of it) keeps
+ * `minutesToTime`, because households read a 12-hour clock.
+ */
+export function minutesToClock(mins: number): string {
+  const wrapped = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return formatHHmm(Math.floor(wrapped / 60), wrapped % 60);
+}
+
+/**
+ * A "YYYY-MM-DD" start date + a day offset → "Nov 12, 2026", the admin's day
+ * shape. The count is on the calendar, with no time zone in it. '' when the
+ * start is not a day. (`dateLabel` still words the household quote.)
+ */
+export function adminDayLabel(startDate: string, offset = 0): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDate.trim());
+  if (m === null || formatCalendarDay(startDate) === null) return '';
+  const moved = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + offset));
+  return formatYmd(moved.getUTCFullYear(), moved.getUTCMonth() + 1, moved.getUTCDate());
+}
+
 /** Minutes since midnight → "HH:MM" for an `<input type="time">`. */
 export function minutesToInput(mins: number): string {
   const v = ((Math.round(mins) % 1440) + 1440) % 1440;
@@ -603,10 +627,10 @@ export function buildDayPatterns(
   const wakeEndMin = windowUsable ? rawEnd! : FALLBACK_WAKE_END;
   // A window that does not end after it starts cannot be honoured, and refusing
   // to build was the same as showing the operator nothing. Build on the shipped
-  // 7:00 AM to 10:00 PM day and say which day was used.
+  // 07:00 to 22:00 day and say which day was used.
   const windowNote = windowUsable
     ? ''
-    : 'Day window is not set (the end is not after the start), so this uses 7:00 AM to 10:00 PM.';
+    : 'Day window is not set (the end is not after the start), so this uses 07:00 to 22:00.';
 
   const pinned = pinnedTimes
     .map((p) => ({ ...p, minutes: timeToMinutes(p.time) }))
@@ -676,7 +700,7 @@ export function buildDayPatterns(
       const only = pick(fits.length ? fits : [sortedByPrice[0]!], strategy)!;
       const at = Math.round((wakeStartMin + wakeEndMin) / 2);
       touchpoints.push({ type: 'flex', label: 'Check-in', time: at, durationId: only.id, durationLabel: only.label, price: only.price });
-      const gapNote = `The ${formatGap(windowSize)} day fits inside the ${maxGapHours}h max gap, so this tier is one check-in at ${minutesToTime(at)}.`;
+      const gapNote = `The ${formatGap(windowSize)} day fits inside the ${maxGapHours}h max gap, so this tier is one check-in at ${minutesToClock(at)}.`;
       note = note === '' ? gapNote : `${note} ${gapNote}`;
     }
     touchpoints.sort((a, b) => a.time - b.time);
@@ -848,7 +872,7 @@ export function gapWarnings(
   const out: string[] = [];
   for (let i = 0; i < anchors.length - 1; i++) {
     const size = anchors[i + 1]! - anchors[i]!;
-    if (size > maxGap) out.push(`${minutesToTime(anchors[i]!)} → ${minutesToTime(anchors[i + 1]!)} is ${formatGap(size)}`);
+    if (size > maxGap) out.push(`${minutesToClock(anchors[i]!)} → ${minutesToClock(anchors[i + 1]!)} is ${formatGap(size)}`);
   }
   return out;
 }

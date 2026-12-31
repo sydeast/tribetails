@@ -18,21 +18,21 @@ class InvoiceRowDateLineTest {
 
     @Test
     fun onlyAPaidInvoiceReadsPaid() {
-        assertEquals("paid Oct 3", invoiceRowDateLine(inv("paid"), today))
+        assertEquals("paid Oct 3, 2026", invoiceRowDateLine(inv("paid"), today))
         for (status in listOf("cancelled", "credit", "redeemed", "zero", "sent", "")) {
-            assertEquals(status, "dated Oct 3", invoiceRowDateLine(inv(status), today))
+            assertEquals(status, "dated Oct 3, 2026", invoiceRowDateLine(inv(status), today))
         }
     }
 
     @Test
     fun aClosedRowWithADueDateStillDoesNotReadPaid() {
         // A cancelled bill keeps its dueDate; it is not due and it was not paid.
-        assertEquals("dated Oct 3", invoiceRowDateLine(inv("cancelled", dueDate = "2026-11-01"), today))
+        assertEquals("dated Oct 3, 2026", invoiceRowDateLine(inv("cancelled", dueDate = "2026-11-01"), today))
     }
 
     @Test
     fun anOpenBillReadsDueOrPastDue() {
-        assertEquals("due Nov 15", invoiceRowDateLine(inv("open", dueDate = "2026-11-15", amountDue = 40.0), today))
+        assertEquals("due Nov 15, 2026", invoiceRowDateLine(inv("open", dueDate = "2026-11-15", amountDue = 40.0), today))
         // #1976 (ruling 2026-12-01): the MyTribe portal's line for the same bill.
         assertEquals("Due Oct 29, 2026, now past due", invoiceRowDateLine(inv("open", dueDate = "2026-10-29", amountDue = 40.0), today))
         assertEquals("Due Oct 18, 2026, now past due", invoiceRowDateLine(inv("open", dueDate = "2026-10-18", amountDue = 40.0), today))
@@ -40,7 +40,7 @@ class InvoiceRowDateLineTest {
 
     @Test
     fun aStaleDueDateOnAPaidInvoiceIsNotOverdue() {
-        assertEquals("paid Oct 3", invoiceRowDateLine(inv("paid", dueDate = "2026-10-01"), today))
+        assertEquals("paid Oct 3, 2026", invoiceRowDateLine(inv("paid", dueDate = "2026-10-01"), today))
     }
 
     @Test
@@ -55,6 +55,6 @@ class InvoiceRowDateLineTest {
         assertEquals("quote", invoiceRowDateLine(inv("quote", dueDate = "2026-10-01"), today))
         assertEquals("draft", invoiceRowDateLine(inv("draft", dueDate = "2026-10-01"), today))
         assertEquals("no date", invoiceRowDateLine(inv("paid", date = ""), today))
-        assertEquals("due Nov 1", invoiceRowDateLine(inv("cancelled", date = "", dueDate = "2026-11-01"), today))
+        assertEquals("due Nov 1, 2026", invoiceRowDateLine(inv("cancelled", date = "", dueDate = "2026-11-01"), today))
     }
 }

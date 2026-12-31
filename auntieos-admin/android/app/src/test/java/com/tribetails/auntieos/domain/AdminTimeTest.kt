@@ -43,4 +43,21 @@ class AdminTimeTest {
         assertEquals("Nov 10, 2026 22:30", com.tribetails.auntieos.ui.inbox.shortDateTime("2026-11-11T04:30:00Z", 2026, chicago))
         assertEquals("Nov 10, 2026 22:30", com.tribetails.auntieos.ui.admin.kinTaleShortDateTime("2026-11-11T04:30:00Z", 2026, chicago))
     }
+
+    /** #2914: a bare day is a calendar day, an instant is read on the zone, anything else is not a day. */
+    @Test
+    fun stampDayKeepsACalendarDayAndReadsAnInstantOnTheZone() {
+        val la = ZoneId.of("America/Los_Angeles")
+        val auckland = ZoneId.of("Pacific/Auckland")
+        for (zone in listOf(la, auckland)) {
+            assertEquals("Nov 12, 2026", AdminTime.stampDay("2026-11-12", zone))
+        }
+        // 03:00Z is Nov 11 evening in Los Angeles and Nov 12 afternoon in Auckland.
+        assertEquals("Nov 11, 2026", AdminTime.stampDay("2026-11-12T03:00:00Z", la))
+        assertEquals("Nov 12, 2026", AdminTime.stampDay("2026-11-12T03:00:00Z", auckland))
+        assertEquals(null, AdminTime.stampDay("2026-02-30", la))
+        assertEquals(null, AdminTime.stampDay("Net 14", la))
+        assertEquals(null, AdminTime.stampDay("", la))
+        assertEquals(null, AdminTime.stampDay(null, la))
+    }
 }

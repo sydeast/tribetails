@@ -98,6 +98,48 @@ export function dayKeyLabel(key: string): string {
   return formatYmd(Number(m[1]), Number(m[2]), Number(m[3]));
 }
 
+/** A stored calendar day with nothing after it: `2026-11-10`. */
+const BARE_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** True when `year`, `month1` and `day` name a real day (no Feb 31 rolling into March). */
+function isRealDay(year: number, month1: number, day: number): boolean {
+  if (month1 < 1 || month1 > 12 || day < 1) return false;
+  const check = new Date(Date.UTC(year, month1 - 1, day));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month1 - 1 && check.getUTCDate() === day;
+}
+/**
+ * "Nov 10, 2026" for a stored CALENDAR DAY (`2026-11-10`), or null when the text
+ * is not exactly one. A calendar day has no clock, so no time zone may move it:
+ * the string is read by its own digits, never through `Date`, which would take
+ * `2026-11-10` as UTC midnight and print Nov 9 anywhere west of Greenwich.
+ */
+export function formatCalendarDay(raw: string | null | undefined): string | null {
+  const m = BARE_DAY.exec((raw ?? '').trim());
+  if (m === null) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return isRealDay(year, month, day) ? formatYmd(year, month, day) : null;
+}
+/**
+ * The day a stored stamp names, in the admin shape, for a value that may be
+ * either kind: a bare calendar day is read by its digits (see
+ * `formatCalendarDay`), anything else is an instant and is read in `timeZone`
+ * (the viewer's when none is given). Null when the value is absent or unreadable.
+ */
+export function formatStampDay(raw: FsTimeLike, timeZone?: string): string | null {
+  if (typeof raw === 'string') {
+    const bare = formatCalendarDay(raw);
+    if (bare !== null) return bare;
+  }
+  const d = tsToDate(raw);
+  if (!d) return null;
+  if (timeZone === undefined || timeZone === '') return formatYmd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+  try {
+    const z = zoneFields(d, timeZone);
+    return formatYmd(z.year, z.month, z.day);
+  } catch {
+    // A zone name this browser cannot read: the viewer's own day, not a throw in render.
+    return formatYmd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+  }
+}
 /**
  * LOCAL "Nov 10, 2026 22:32" for a row timestamp (companion to dayKey). Always
  * with the year (#1599: lists such as KinTales span more than a year). `now`
@@ -118,6 +160,11 @@ export function formatWhen(ts: FsTimeLike, now: Date = new Date()): string {
 export function formatWhenInZone(ts: FsTimeLike, timeZone?: string): string {
   const d = tsToDate(ts);
   if (!d) return '(no time)';
+  const z = zoneFields(d, timeZone);
+  return `${formatYmd(z.year, z.month, z.day)} ${formatHHmm(z.hour, z.minute)}`;
+}
+/** The wall-clock fields of an instant on a named IANA zone (the viewer's when none). */
+function zoneFields(d: Date, timeZone?: string): { year: number; month: number; day: number; hour: number; minute: number } {
   const parts = new Intl.DateTimeFormat('en-US', {
     year: 'numeric',
     month: 'numeric',
@@ -129,7 +176,7 @@ export function formatWhenInZone(ts: FsTimeLike, timeZone?: string): string {
   }).formatToParts(d);
   const part = (type: Intl.DateTimeFormatPartTypes): number =>
     Number(parts.find((p) => p.type === type)?.value ?? '0');
-  return `${formatYmd(part('year'), part('month'), part('day'))} ${formatHHmm(part('hour') % 24, part('minute'))}`;
+  return { year: part('year'), month: part('month'), day: part('day'), hour: part('hour') % 24, minute: part('minute') };
 }
 /**
  * LOCAL `HH:mm` alone, for a row whose day group header already carries the

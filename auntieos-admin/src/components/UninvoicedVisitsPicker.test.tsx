@@ -513,7 +513,7 @@ describe('UninvoicedVisitsPicker unreachable work', () => {
     );
     render(<Harness />);
     const banner = (await screen.findByText(/have no start time/i)).closest('[role]') ?? document.body;
-    expect(banner.textContent).toMatch(/The visits: .+, completed Jul 11; A visit\./);
+    expect(banner.textContent).toMatch(/The visits: .+, completed Jul 11, 2026; A visit\./);
     expect(document.body.textContent).not.toContain('lost1');
     expect(document.body.textContent).not.toContain('lost2');
     expect(document.body.textContent).not.toMatch(/Visit ids?:/);

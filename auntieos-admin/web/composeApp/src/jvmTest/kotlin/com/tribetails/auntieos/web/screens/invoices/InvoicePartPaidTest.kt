@@ -106,7 +106,7 @@ class InvoicePartPaidTest {
     fun aPlainOpenInvoiceKeepsItsOutstandingBadge() {
         val b = invoiceDetailBadgeFor(decode("""{"_id":"i1","status":"open","total":40.0,"amountDue":40.0,"dueDate":"2026-11-15"}"""), today)
         assertEquals("OUTSTANDING", b.label)
-        assertEquals("due 2026-11-15", b.amountTrend)
+        assertEquals("due Nov 15, 2026", b.amountTrend)
         assertNull(b.partPaid)
         assertEquals("Amount due", invoiceAmountDueLabelFor(b))
         val overdue = invoiceDetailBadgeFor(decode("""{"_id":"i1","status":"open","amountDue":40.0,"dueDate":"2026-10-01"}"""), today)

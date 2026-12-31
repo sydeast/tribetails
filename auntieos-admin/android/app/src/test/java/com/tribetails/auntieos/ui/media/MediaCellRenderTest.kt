@@ -48,7 +48,7 @@ class MediaCellRenderTest {
             }
         }
         composeRule.onNodeWithText("Profile").assertIsDisplayed()
-        composeRule.onNodeWithText("2026-05-27 · Jo").assertIsDisplayed()
+        composeRule.onNodeWithText("May 27, 2026 · Jo").assertIsDisplayed()
     }
 
     @Test
@@ -61,7 +61,7 @@ class MediaCellRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("2026-05-27").assertIsDisplayed()
+        composeRule.onNodeWithText("May 27, 2026").assertIsDisplayed()
     }
 
     @Test
@@ -76,7 +76,7 @@ class MediaCellRenderTest {
         }
         // Negative: the "Profile" badge must be ABSENT on a non-profile cell.
         composeRule.onAllNodesWithText("Profile").assertCountEquals(0)
-        composeRule.onNodeWithText("2026-05-27 · Jo").assertIsDisplayed()
+        composeRule.onNodeWithText("May 27, 2026 · Jo").assertIsDisplayed()
     }
 
     // ── #802: video duration badge ───────────────────────────────────────────

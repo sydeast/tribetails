@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.data.repository.EmailFrameRepository
 import com.tribetails.auntieos.data.repository.StaffMember
 
@@ -54,5 +55,5 @@ internal fun emailFrameDetail(frame: EmailFrameRepository.EmailFrameState, staff
     val savedAt = frame.updatedAt?.takeIf { it.isNotBlank() }
     if (frame.stored.isEmpty() || savedAt == null) return "Using the default frame"
     val by = actorLabel(frame.updatedBy, staff)
-    return "Last saved ${savedAt.take(10)}" + if (by.isEmpty()) "" else " by $by"
+    return "Last saved ${AdminTime.stampDay(savedAt) ?: savedAt}" + if (by.isEmpty()) "" else " by $by"
 }

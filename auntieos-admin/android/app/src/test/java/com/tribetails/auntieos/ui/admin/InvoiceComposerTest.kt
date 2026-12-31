@@ -49,8 +49,8 @@ class InvoiceComposerTest {
     @Test
     fun `#2095 the picker's day label is the business day`() {
         val chicago = java.time.ZoneId.of("America/Chicago")
-        assertEquals("Nov 11", visitDayLabel("2026-11-12T05:30:00.000Z", "2026-11-13", chicago))
-        assertEquals("Nov 11", visitDayLabel("2026-11-11T23:30:00", "2026-11-13", chicago))
+        assertEquals("Nov 11, 2026", visitDayLabel("2026-11-12T05:30:00.000Z", "2026-11-13", chicago))
+        assertEquals("Nov 11, 2026", visitDayLabel("2026-11-11T23:30:00", "2026-11-13", chicago))
         val line = buildBoundLines(
             listOf(session("s1", service = "visit_45", start = "2026-11-12T05:30:00.000Z")), setOf("s1"), emptyMap(), catalog, chicago,
         ).lines.single()
@@ -556,8 +556,8 @@ class InvoiceComposerTest {
     }
 
     @Test
-    fun `a visit day reads as a day, and carries its year only when it is not this one`() {
-        assertEquals("Aug 11", visitDayLabel("2026-08-11T15:00:00.000Z", "2026-08-19"))
+    fun `a visit day reads as a day and always carries its year`() {
+        assertEquals("Aug 11, 2026", visitDayLabel("2026-08-11T15:00:00.000Z", "2026-08-19"))
         assertEquals("Aug 11, 2025", visitDayLabel("2025-08-11", "2026-08-19"))
         // An unreadable date is worth seeing rather than blanking.
         assertEquals("sometime", visitDayLabel("sometime", "2026-08-19"))

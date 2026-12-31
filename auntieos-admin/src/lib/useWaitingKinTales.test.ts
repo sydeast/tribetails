@@ -70,7 +70,7 @@ describe("waitingTaleRows", () => {
       ["r1", "report"],
       ["a", "draft"],
     ]);
-    expect(rows[0]?.meta).toBe("DRAFT · The Whitfields · 2026-12-10");
+    expect(rows[0]?.meta).toBe("DRAFT · The Whitfields · Dec 10, 2026");
   });
   it("caps the list and leaves the count to the caller", () => {
     const w = waitingKinTales(

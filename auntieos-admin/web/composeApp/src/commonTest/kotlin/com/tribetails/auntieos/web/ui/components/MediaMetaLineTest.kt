@@ -12,24 +12,24 @@ class MediaMetaLineTest {
 
     @Test
     fun joinsDateAndAuthor() {
-        assertEquals("2026-05-27 · Jo", mediaMetaLine("2026-05-27T09:41:00Z", "Jo"))
+        assertEquals("May 27, 2026 · Jo", mediaMetaLine("2026-05-27T09:41:00Z", "Jo"))
     }
 
     /** #1882: the walk read "2026-07-20 · [email]" under a picture. */
     @Test
     fun leavesOffAnEmailOrAnUnknownUid() {
-        assertEquals("2026-05-27", mediaMetaLine("2026-05-27T09:41:00Z", "e2e-admin@tribetails.com"))
-        assertEquals("2026-05-27", mediaMetaLine("2026-05-27T09:41:00Z", "nppJNdMNYJfUigibGKUQj3n4obt2"))
+        assertEquals("May 27, 2026", mediaMetaLine("2026-05-27T09:41:00Z", "e2e-admin@tribetails.com"))
+        assertEquals("May 27, 2026", mediaMetaLine("2026-05-27T09:41:00Z", "nppJNdMNYJfUigibGKUQj3n4obt2"))
     }
 
     @Test
     fun dropsPlaceholderAuntieAuthor() {
-        assertEquals("2026-05-27", mediaMetaLine("2026-05-27T09:41:00Z", "auntie"))
+        assertEquals("May 27, 2026", mediaMetaLine("2026-05-27T09:41:00Z", "auntie"))
     }
 
     @Test
     fun dropsBlankAuthor() {
-        assertEquals("2026-05-27", mediaMetaLine("2026-05-27", ""))
+        assertEquals("May 27, 2026", mediaMetaLine("2026-05-27", ""))
     }
 
     @Test
@@ -47,7 +47,7 @@ class MediaMetaLineTest {
     fun showsTheUploadersNameForAKnownUid() {
         val names = mapOf("nppJNdMNYJfUigibGKUQj3n4obt2" to "E2E Admin")
         assertEquals(
-            "2026-05-27 · E2E Admin",
+            "May 27, 2026 · E2E Admin",
             mediaMetaLine("2026-05-27T09:41:00Z", "nppJNdMNYJfUigibGKUQj3n4obt2", names),
         )
     }

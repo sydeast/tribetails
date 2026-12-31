@@ -7,11 +7,11 @@ import kotlin.test.assertEquals
 /** #1599: list dates from another year say which year, on the desktop console. */
 class RowDateYearTest {
     @Test
-    fun humanizeDateAddsTheYearOnlyWhenItDiffers() {
-        assertEquals("Jul 2", humanizeDate("2026-07-02", "2026-11-06"))
+    fun humanizeDateAlwaysNamesTheYear() {
+        // #2914: a date alone is "Nov 10, 2026", this year or another.
+        assertEquals("Jul 2, 2026", humanizeDate("2026-07-02", "2026-11-06"))
         assertEquals("Jul 2, 2025", humanizeDate("2025-07-02", "2026-11-06"))
-        // Without a reference day the label stays bare, as before.
-        assertEquals("Jul 2", humanizeDate("2025-07-02"))
+        assertEquals("Jul 2, 2025", humanizeDate("2025-07-02"))
     }
 
     @Test

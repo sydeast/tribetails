@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.directory
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.util.profileJoinDateIsSound
 import com.tribetails.auntieos.util.profileJoinLine
 import com.composables.icons.lucide.*
@@ -854,7 +855,7 @@ private fun AuntieNotesPanel(
                 Field("Relationship with Auntie", dossier?.relationshipWithAuntie.orEmpty()),
                 Field("Internal notes", kinfolk.internalNotes),
                 Field("Referral source", kinfolk.referralSource),
-                Field("Last enriched", dossier?.lastReconciledAt.orEmpty().take(10), mono = true),
+                Field("Last enriched", dossier?.lastReconciledAt.orEmpty().let { AdminTime.stampDay(it) ?: it }, mono = true),
             )
         }
     }
@@ -987,7 +988,7 @@ internal fun TaleTile(report: KinCareReport, onOpen: (() -> Unit)?) {
     val c = AuntieTheme.colors
     val title = report.title.ifBlank { report.serviceType.orEmpty().ifBlank { "KinTale" } }
     val body = report.bodyCopy.trim().lineSequence().firstOrNull().orEmpty()
-    val whenStamp = (report.sentAt.orEmpty().ifBlank { report.visitDate }).take(10)
+    val whenStamp = (report.sentAt.orEmpty().ifBlank { report.visitDate }).let { AdminTime.stampDay(it) ?: it }
     Column(
         modifier = Modifier
             .fillMaxWidth()

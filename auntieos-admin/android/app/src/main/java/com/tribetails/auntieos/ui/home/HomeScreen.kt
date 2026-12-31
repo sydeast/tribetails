@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.home
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.composables.icons.lucide.*
 import com.composables.icons.lucide.Lucide
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1344,8 +1345,9 @@ internal fun pendingShownLine(shown: Int, total: Int): String? =
  * keeps only [Draft.isUnsent]), so the word is constant; the stored status
  * printed PENDING or GENERATED and disagreed with KinTales > Drafts. Pure; tested.
  */
-internal fun taleRowMeta(draft: Draft): String = buildString {
+internal fun taleRowMeta(draft: Draft, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String = buildString {
     append("DRAFT")
     if (!draft.kinfolkName.isNullOrBlank()) append(" · ${draft.kinfolkName}")
-    if (draft.createdOn.isNotBlank()) append(" · ${draft.createdOn.take(10)}")
+    // #2914: "Nov 10, 2026", not the first ten characters of the stored stamp.
+    AdminTime.stampDay(draft.createdOn, zone)?.let { append(" · $it") }
 }

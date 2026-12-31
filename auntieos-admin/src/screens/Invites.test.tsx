@@ -67,9 +67,9 @@ function invite(over: Partial<AdminInvite> = {}): AdminInvite {
     status,
     effectiveStatus: status,
     redeemable: status === 'PENDING' || status === 'EMAIL_SENT',
-    createdAt: '2026-08-01T00:00:00.000Z',
-    sentToInviteeAt: '2026-08-01T00:01:00.000Z',
-    expiresAt: '2026-08-15T00:00:00.000Z',
+    createdAt: '2026-08-01T12:00:00.000Z',
+    sentToInviteeAt: '2026-08-01T12:00:00.000Z',
+    expiresAt: '2026-08-15T12:00:00.000Z',
     revokedAt: null,
     acceptedUid: null,
     ...over,
@@ -189,7 +189,7 @@ describe('Invites', () => {
       invite({
         inviteId: 'i1',
         householdName: 'the Demos',
-        sentToInviteeAt: '2026-08-01T00:01:00.000Z',
+        sentToInviteeAt: '2026-08-01T12:00:00.000Z',
         expiresAt: null,
       }),
     ]);
@@ -197,7 +197,7 @@ describe('Invites', () => {
     render(<Invites />);
     const card = (await screen.findByRole('link', { name: 'the Demos' })).closest('li')!;
 
-    expect(within(card).getByText(/Sent 2026-08-01/)).toBeInTheDocument();
+    expect(within(card).getByText(/Sent Aug 1, 2026/)).toBeInTheDocument();
     // Not a blank, and not today's date: a missing expiry reads as missing.
     expect(within(card).getByText(/expires unknown/)).toBeInTheDocument();
   });
@@ -344,35 +344,35 @@ describe('inviteDateParts', () => {
    */
   it('names the date that matters for the state, and no other', () => {
     const base = {
-      sentToInviteeAt: '2026-05-26T00:00:00.000Z',
-      expiresAt: '2026-06-09T00:00:00.000Z',
-      revokedAt: '2026-05-19T00:00:00.000Z',
+      sentToInviteeAt: '2026-05-26T12:00:00.000Z',
+      expiresAt: '2026-06-09T12:00:00.000Z',
+      revokedAt: '2026-05-19T12:00:00.000Z',
     };
     expect(inviteDateParts(invite({ ...base, status: 'EMAIL_SENT' }))).toEqual([
-      'Sent 2026-05-26',
-      'expires 2026-06-09',
+      'Sent May 26, 2026',
+      'expires Jun 9, 2026',
     ]);
     expect(inviteDateParts(invite({ ...base, status: 'EXPIRED' }))).toEqual([
-      'Sent 2026-05-26',
-      'expired 2026-06-09',
+      'Sent May 26, 2026',
+      'expired Jun 9, 2026',
     ]);
     expect(inviteDateParts(invite({ ...base, status: 'REVOKED' }))).toEqual([
-      'Sent 2026-05-26',
-      'revoked 2026-05-19',
+      'Sent May 26, 2026',
+      'revoked May 19, 2026',
     ]);
     // No acceptance timestamp comes back from the server, so nothing is shown
     // for one: an expiry on an accepted invite is a date nobody acts on.
-    expect(inviteDateParts(invite({ ...base, status: 'ACCEPTED' }))).toEqual(['Sent 2026-05-26']);
+    expect(inviteDateParts(invite({ ...base, status: 'ACCEPTED' }))).toEqual(['Sent May 26, 2026']);
   });
   it('falls back to the creation date when the mail never went, and says unknown when it has nothing', () => {
     expect(
       inviteDateParts(
-        invite({ sentToInviteeAt: null, createdAt: '2026-05-27T00:00:00.000Z', expiresAt: null }),
+        invite({ sentToInviteeAt: null, createdAt: '2026-05-27T12:00:00.000Z', expiresAt: null }),
       ),
-    ).toEqual(['Created 2026-05-27', 'expires unknown']);
+    ).toEqual(['Created May 27, 2026', 'expires unknown']);
     expect(
       inviteDateParts(invite({ status: 'REVOKED', revokedAt: null })),
-    ).toEqual(['Sent 2026-08-01', 'revoked unknown']);
+    ).toEqual(['Sent Aug 1, 2026', 'revoked unknown']);
   });
 });
 describe('filterInvites', () => {

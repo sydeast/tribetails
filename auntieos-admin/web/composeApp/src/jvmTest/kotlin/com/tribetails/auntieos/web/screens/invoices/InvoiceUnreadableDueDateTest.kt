@@ -43,7 +43,7 @@ class InvoiceUnreadableDueDateTest {
     fun `the walk invoice is overdue and its row says how long`() {
         assertTrue(invoiceIsOverdue(open("July 14, 2026"), walkDay))
         assertEquals("Due Jul 14, 2026, now past due", invoiceRowDateLine(open("July 14, 2026"), walkDay))
-        assertEquals("Jul 14", humanizeDate("July 14, 2026"))
+        assertEquals("Jul 14, 2026", humanizeDate("July 14, 2026"))
     }
     @Test
     fun `an unreadable due date is flagged on the row and counted on the Overdue card`() {

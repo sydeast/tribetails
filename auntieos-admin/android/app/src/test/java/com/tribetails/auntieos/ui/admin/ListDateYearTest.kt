@@ -42,7 +42,7 @@ class ListDateYearTest {
     }
     @Test
     fun communicateDateNamesTheYearOutsideThisOne() {
-        assertEquals("Jul 2", humanizeDate("2026-07-02T14:00:00Z", 2026))
+        assertEquals("Jul 2, 2026", humanizeDate("2026-07-02T14:00:00Z", 2026))
         assertEquals("Jul 2, 2025", humanizeDate("2025-07-02T14:00:00Z", 2026))
     }
     @Test

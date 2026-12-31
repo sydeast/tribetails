@@ -113,9 +113,9 @@ function invite(over: Partial<HouseholdInvite> = {}): HouseholdInvite {
     status: 'EMAIL_SENT',
     effectiveStatus: 'EMAIL_SENT',
     redeemable: true,
-    createdAt: '2026-05-26T00:00:00.000Z',
-    sentToInviteeAt: '2026-05-26T00:00:00.000Z',
-    expiresAt: '2026-06-09T00:00:00.000Z',
+    createdAt: '2026-05-26T12:00:00.000Z',
+    sentToInviteeAt: '2026-05-26T12:00:00.000Z',
+    expiresAt: '2026-06-09T12:00:00.000Z',
     revokedAt: null,
     acceptedUid: null,
     ...over,
@@ -355,7 +355,7 @@ describe('HouseholdMembers REVOKED and EXPIRED invites (the case that matters mo
           status: 'EMAIL_SENT',
           effectiveStatus: 'EXPIRED',
           redeemable: false,
-          expiresAt: '2026-05-01T00:00:00.000Z',
+          expiresAt: '2026-05-01T12:00:00.000Z',
         }),
       ],
     });
@@ -374,14 +374,14 @@ describe('HouseholdMembers REVOKED and EXPIRED invites (the case that matters mo
           status: 'REVOKED',
           effectiveStatus: 'REVOKED',
           redeemable: false,
-          revokedAt: '2026-05-19T00:00:00.000Z',
+          revokedAt: '2026-05-19T12:00:00.000Z',
         }),
       ],
     });
 
     const row = (await screen.findByText('jane@example.com')).closest('li');
     expect(within(row as HTMLElement).getByText('Revoked')).toBeInTheDocument();
-    expect(screen.getByText(/revoked 2026-05-19/)).toBeInTheDocument();
+    expect(screen.getByText(/revoked May 19, 2026/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
   });
 
@@ -732,25 +732,25 @@ describe('HouseholdMembers PRIMARY RECOVERY', () => {
 describe('inviteMetaLine', () => {
   it('shows sent and expiry dates, never the invite id or the claim link (#1592)', () => {
     const line = inviteMetaLine(invite());
-    expect(line).toContain('Sent 2026-05-26');
-    expect(line).toContain('expires 2026-06-09');
+    expect(line).toContain('Sent May 26, 2026');
+    expect(line).toContain('expires Jun 9, 2026');
     expect(line).not.toContain('rq_8fk29');
     expect(line).not.toContain('?invite=');
   });
 
   it('falls back to the created date when the invite was never emailed', () => {
-    expect(inviteMetaLine(invite({ sentToInviteeAt: null, createdAt: '2026-05-27T00:00:00.000Z' })))
-      .toContain('Created 2026-05-27');
+    expect(inviteMetaLine(invite({ sentToInviteeAt: null, createdAt: '2026-05-27T12:00:00.000Z' })))
+      .toContain('Created May 27, 2026');
   });
 
   it('reads expired rather than expires once the invite has lapsed', () => {
-    expect(inviteMetaLine(invite({ effectiveStatus: 'EXPIRED' }))).toContain('expired 2026-06-09');
+    expect(inviteMetaLine(invite({ effectiveStatus: 'EXPIRED' }))).toContain('expired Jun 9, 2026');
   });
 
   // #1603: an accepted invite is spent, so its expiry date says nothing.
   it('#1603: drops the expiry date once the invite is accepted', () => {
     const line = inviteMetaLine(invite({ status: 'ACCEPTED', effectiveStatus: 'ACCEPTED' }));
-    expect(line).toContain('Sent 2026-05-26');
+    expect(line).toContain('Sent May 26, 2026');
     expect(line).not.toContain('expire');
   });
 
@@ -986,7 +986,7 @@ describe('HouseholdMembers mock structure', () => {
     expect(row).toHaveClass('hmembers__invite');
     expect(row.querySelector('.hmembers__invite-accent')).toHaveAttribute('data-tone', 'orange');
     expect(within(row).getByRole('img', { name: 'jane@example.com' })).toHaveTextContent('J');
-    expect(within(row).getByText(/Sent 2026-05-26/)).toHaveClass('hmembers__invite-meta');
+    expect(within(row).getByText(/Sent May 26, 2026/)).toHaveClass('hmembers__invite-meta');
     const pills = Array.from(row.querySelectorAll('.den-statuspill--compact')).map((p) => [
       p.textContent,
       p.getAttribute('data-tone'),

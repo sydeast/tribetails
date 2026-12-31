@@ -1,5 +1,5 @@
 import { str } from './coerce';
-import { tsToDate } from './time';
+import { formatStampDay } from './time';
 import { resolveBusinessTimeZone } from './businessOperations';
 import type { GeneratedDraftRow } from '../api/drafts';
 import type { HouseholdPushReason, HouseholdPushResult } from '../api/householdPush';
@@ -132,15 +132,7 @@ export function draftListPlace(draft: GeneratedDraftRow, nowMs: number): DraftLi
 
 /** "Nov 20, 2026" on the business's calendar, or blank when the stamp is missing or unreadable. */
 export function sentDayOf(iso: string, businessZone: string): string {
-  const d = tsToDate(iso);
-  return d
-    ? d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        timeZone: resolveBusinessTimeZone(businessZone),
-      })
-    : '';
+  return formatStampDay(iso, resolveBusinessTimeZone(businessZone)) ?? '';
 }
 
 export interface SentDraftNotice {
