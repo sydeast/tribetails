@@ -115,10 +115,10 @@ export function whenLabel(ms: number | null, zone: string): string {
 }
 
 /**
- * #1920: a reschedule time carries the Time Block window the household sees
- * beside the clock the office books by ("Nov 12, 2026 11:00 · Midday (11 AM
- * to 3 PM)"), the way a booking row adds its block. `window` comes from
- * listRescheduleRequests and is null for a clock-only time.
+ * #1920: a reschedule time carries the Time Block window it falls in beside the
+ * clock the office books by ("Nov 12, 2026 11:00 · Midday (11 AM to 3 PM)"),
+ * the way a booking row adds its block. `window` comes from
+ * listRescheduleRequests and is null when the time is in no block (#2906).
  */
 export function askWhenLabel(ms: number | null, window: string | null | undefined, zone: string): string {
   if (ms === null) return 'Not set';

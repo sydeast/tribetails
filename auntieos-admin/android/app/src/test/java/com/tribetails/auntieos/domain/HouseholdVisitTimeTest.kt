@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -21,19 +22,19 @@ import java.time.ZoneId
  */
 class HouseholdVisitTimeTest {
 
-    private val table: JsonObject by lazy {
+    private val table: JsonObject by lazy { fixture("householdVisitTime.json") }
+    private fun fixture(name: String): JsonObject {
         // Gradle runs unit tests from the module dir; walk up to the repo root
         // rather than trust a fixed depth.
         var dir: File? = File("").absoluteFile
         var found: File? = null
         while (dir != null && found == null) {
-            val candidate = File(dir, "mytribe/functions/test/fixtures/householdVisitTime.json")
+            val candidate = File(dir, "mytribe/functions/test/fixtures/$name")
             if (candidate.isFile) found = candidate
             dir = dir.parentFile
         }
-        JsonParser.parseString(requireNotNull(found) { "shared fixture not found" }.readText()).asJsonObject
+        return JsonParser.parseString(requireNotNull(found) { "shared fixture $name not found" }.readText()).asJsonObject
     }
-
     private fun blocksOf(json: com.google.gson.JsonArray) = json.map { e ->
         val o = e.asJsonObject
         TimeBlockDefinition(
@@ -96,35 +97,35 @@ class HouseholdVisitTimeTest {
         val ms = startMs("12:30")
         assertEquals("midday", householdBlockFor(ms, null, null, s)?.id)
         assertEquals("morning", householdBlockFor(ms, null, null, s, ZoneId.of("America/Los_Angeles"))?.id)
-        // A bare stored wall clock is the business's own clock; an ISO instant is an instant.
-        assertEquals("midday", householdBlockForStartString("2026-11-17T12:30:00", null, null, s)?.id)
-        assertEquals("midday", householdBlockForStartString("2026-11-17T18:30:00Z", null, null, s)?.id)
-        assertNull(householdBlockForStartString("", null, null, s))
+    }
+    @Test
+    fun `#2906 an office card runs every case of the shared admin table`() {
+        val cases = fixture("officeVisitBlock.json")["cases"].asJsonArray.map { it.asJsonObject }
+        assertTrue("the shared table must be read, not skipped", cases.size >= 20)
+        for (c in cases) {
+            val visit = c["visit"].asJsonObject
+            val time = visit["localTime"].takeUnless { it.isJsonNull }?.asString
+            // Stored both ways: the business's bare wall clock, and a UTC instant.
+            val stored = if (time == null) listOf("") else listOf("2026-11-17T$time:00", Instant.ofEpochMilli(startMs(time)).toString())
+            for (start in stored) {
+                assertEquals(
+                    "${c["name"].asString} ($start)",
+                    c["expect"].takeUnless { it.isJsonNull }?.asString,
+                    officeBlockLabel(start, visit["timeBlockId"]?.asString, visit["serviceId"]?.asString, settingsFor(c)),
+                )
+            }
+        }
     }
 
     @Test
-    fun `#2034 an office card names the block the household sees, by the visit's current start`() {
-        val blocks = blocksOf(table["blocks"].asJsonArray)
-        val settings = BusinessSettings(timeZone = "America/Chicago", timeBlocks = blocks)
+    fun `an office card names no block before the settings read lands, and reads a bare clock`() {
+        val settings = BusinessSettings(timeZone = "America/Chicago", timeBlocks = blocksOf(table["blocks"].asJsonArray))
             .withHouseholdTimeMode(TIME_BLOCK_MODE).householdTimeSettings()
-        // Moved to 12:30: still Midday. Moved to 16:30: Evening, never the old label.
-        assertEquals("Midday", householdBlockLabel("2026-11-17T12:30:00", "midday", "Dog Walking", settings))
-        assertEquals("Evening", householdBlockLabel("2026-11-17T16:30:00", "midday", "Dog Walking", settings))
-        // The tie: 15:30 is 30 minutes from Midday's end and Evening's start.
-        assertEquals("Midday", householdBlockLabel("2026-11-17T15:30:00", null, null, settings))
-        // Stored as a UTC instant, read on the business clock (12:30 CST).
-        assertEquals("Midday", householdBlockLabel("2026-11-17T18:30:00Z", null, null, settings))
-        // Exact times: no block name at all.
-        val exact = BusinessSettings(timeZone = "America/Chicago", timeBlocks = blocks)
-            .withHouseholdTimeMode(EXACT_TIMES_MODE).householdTimeSettings()
-        assertNull(householdBlockLabel("2026-11-17T12:30:00", "midday", null, exact))
-        // Before the settings read lands: none either.
-        assertNull(householdBlockLabel("2026-11-17T12:30:00", "midday", null, null))
-        // A start-time KinCare keeps its clock.
-        val overnight = settings.copy(startTimeServiceIds = listOf("Overnight"))
-        assertNull(householdBlockLabel("2026-11-17T19:00:00", null, "Overnight", overnight))
+        assertNull(officeBlockLabel("2026-11-17T12:30:00", "midday", null, null))
+        assertEquals("Midday", officeBlockLabel("12:30", null, null, settings))
+        assertNull(officeBlockLabel("15:30", null, null, settings))
+        assertNull(officeBlockLabel("not a time", null, null, settings))
     }
-
     @Test
     fun `each mode is written as all three stored fields`() {
         val legacy = BusinessSettings(allowTimeBlockBooking = true, allowSpecificTimeBooking = true, defaultBookingMode = "SPECIFIC_TIME")

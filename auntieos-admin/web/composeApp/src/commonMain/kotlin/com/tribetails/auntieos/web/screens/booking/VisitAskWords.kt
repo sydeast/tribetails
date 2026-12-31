@@ -92,9 +92,9 @@ fun askTimeLabel(ms: Long?, zone: TimeZone): String {
 }
 
 /**
- * #1920: a reschedule time carries the Time Block window the household sees
- * beside the clock the office books by, the way a booking row adds its block.
- * Mirrors web's `askWhenLabel`.
+ * #1920: a reschedule time carries the Time Block window it falls in beside the
+ * clock the office books by, the way a booking row adds its block. [window] is
+ * null when the time is in no block (#2906). Mirrors web's `askWhenLabel`.
  */
 fun askWhenLabel(ms: Long?, window: String?, zone: TimeZone): String {
     if (ms == null) return "Not set"
