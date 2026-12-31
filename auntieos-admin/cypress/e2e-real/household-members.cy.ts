@@ -60,10 +60,10 @@ describe('household members (real callables)', () => {
 
   it('Q3/Q4 adds a secondary kinfolk through saveSecondaryKinfolk, lists it after a reload, and removes it', () => {
     openMembers();
-    cy.contains('.den-panel-title', 'Secondary kinfolk').should('exist');
+    cy.contains('.den-panel-title', 'Secondary Kinfolk').should('exist');
     cy.contains('[data-testid="secondary-kinfolk-row"]', PERSON).should('not.exist');
 
-    cy.contains('button', 'Add secondary kinfolk').click();
+    cy.contains('button', 'Add secondary Kinfolk').click();
     cy.get('#skin-name').type(PERSON);
     cy.get('#skin-phone').type(PHONE);
     let t0 = 0;
@@ -92,8 +92,8 @@ describe('household members (real callables)', () => {
     cy.get('[role="dialog"]', { timeout: BUDGET_MS.WRITE }).should('not.exist');
 
     cy.reload();
-    cy.contains('.den-panel-title', 'Secondary kinfolk', { timeout: BUDGET_MS.RENDER }).should('exist');
-    cy.contains('button', 'Add secondary kinfolk', { timeout: BUDGET_MS.RENDER }).should('exist');
+    cy.contains('.den-panel-title', 'Secondary Kinfolk', { timeout: BUDGET_MS.RENDER }).should('exist');
+    cy.contains('button', 'Add secondary Kinfolk', { timeout: BUDGET_MS.RENDER }).should('exist');
     cy.contains('[data-testid="secondary-kinfolk-row"]', PERSON).should('not.exist');
   });
 });

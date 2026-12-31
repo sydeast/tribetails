@@ -74,18 +74,18 @@ describe('household members', () => {
     cy.get('#hmcontact-name').should('not.exist');
   });
 
-  // Operator rulings 2026-09-27. Q4: the panel reads "Secondary kinfolk". Q3: the
+  // Operator rulings 2026-09-27. Q4: the panel reads "Secondary Kinfolk". Q3: the
   // admin adds a secondary kinfolk with no invite and no portal access; only
   // their primary can invite them.
-  it('Q3/Q4: the Secondary kinfolk panel lists one with no portal access and adds another with no invite', () => {
+  it('Q3/Q4: the Secondary Kinfolk panel lists one with no portal access and adds another with no invite', () => {
     stubMembersCallables();
     cy.signIn();
     cy.visit('/household-members/e2e-kf-1');
-    cy.contains('.den-panel-title', 'Secondary kinfolk', { timeout: 8_000 }).should('exist');
+    cy.contains('.den-panel-title', 'Secondary Kinfolk', { timeout: 8_000 }).should('exist');
     cy.contains('.den-panel-title', 'Secondary contacts').should('not.exist');
     cy.contains('[data-testid="secondary-kinfolk-row"]', 'Sam Lee').should('contain.text', 'No portal access');
     cy.get('[data-testid="secondary-kinfolk"]').contains('button', /invite/i).should('not.exist');
-    cy.contains('button', 'Add secondary kinfolk').click();
+    cy.contains('button', 'Add secondary Kinfolk').click();
     cy.get('#skin-name').type('Jo Park');
     cy.contains('[role="dialog"] button', 'Save').click();
     cy.wait('@saveSecondaryKinfolk').its('request.body.data').should('deep.equal', { kinfolkId: 'e2e-kf-1', name: 'Jo Park', phone: null, email: null });
