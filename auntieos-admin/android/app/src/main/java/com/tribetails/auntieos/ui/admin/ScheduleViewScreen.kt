@@ -71,7 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tribetails.auntieos.data.admin.Event
 import com.tribetails.auntieos.data.admin.EventType
 import com.tribetails.auntieos.data.model.*
-import com.tribetails.auntieos.domain.householdBlockLabel
+import com.tribetails.auntieos.domain.officeBlockLabel
 import com.tribetails.auntieos.domain.householdTimeSettings
 import com.tribetails.auntieos.ui.admin.scheduling.*
 import java.time.LocalDate
@@ -240,12 +240,11 @@ private fun ScheduleViewScreenContent(
     val serviceCatalog = remember(state.businessSettings.serviceRates, state.businessSettings.serviceDurations) {
         ServiceCatalog(state.businessSettings.serviceRates, state.businessSettings.serviceDurations)
     }
-    // #1863 / #2034: the block the HOUSEHOLD sees for the booking, by the
-    // shared rule on the business clock: the nearest block in Time Blocks
-    // mode, none in Exact times mode.
+    // #2906: the block the booking's time falls in, by the office's shared rule
+    // on the business clock. A time in no block shows alone.
     val householdTime = remember(state.businessSettings) { state.businessSettings.householdTimeSettings() }
     val timeBlockLabelFor: (EnhancedBooking) -> String? = { b ->
-        householdBlockLabel(b.startDateTime, null, serviceCatalog.nameOf(b.baseServiceTitle), householdTime, bizZone)
+        officeBlockLabel(b.startDateTime, null, serviceCatalog.nameOf(b.baseServiceTitle), householdTime, bizZone)
     }
 
     var selectedServiceFilter by remember { mutableStateOf("All Services") }
@@ -3577,9 +3576,10 @@ private val NIGHT_MINUTE_STEPS = listOf(0, 15, 30, 45)
 
 /** "Not set" rather than an epoch, when the record carries no time. */
 /**
- * #1920: a reschedule time carries the Time Block window the household sees
- * beside the clock the office books by, the way a booking row adds its block.
- * `window` comes from listRescheduleRequests. Mirrors web's `askWhenLabel`.
+ * #1920: a reschedule time carries the Time Block window it falls in beside the
+ * clock the office books by, the way a booking row adds its block. `window`
+ * comes from listRescheduleRequests and is null when the time is in no block
+ * (#2906). Mirrors web's `askWhenLabel`.
  */
 internal fun visitAskTime(ms: Long?, window: String?, zone: ZoneId): String {
     if (ms == null) return "Not set"

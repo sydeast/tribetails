@@ -133,8 +133,7 @@ export interface InvoiceStatusInfo {
  * Friendly status label + chip/row CSS classes, shared by the list and
  * detail screens. Covers all eight states of the stored Invoice State Stamp
  * (ADR-0002) — LABELS ONLY, no classification: the server decides what an
- * invoice IS, this decides only what each state is called on screen. Open ->
- * "Pending" mirrors InvoicesScreen.kt's `invoiceStatusLabel` (the
+ * invoice IS, this decides only what each state is called on screen. Open -> * "Open" mirrors InvoicesScreen.kt's `invoiceStatusLabel` (the
  * already-implemented Kotlin reference); quote/zero/redeemed mirror the
  * admin's `invoiceStateInfo` labels (auntieos-admin/src/lib/invoiceFormat.ts).
  */
@@ -147,7 +146,7 @@ export function invoiceStatusInfo(status: InvoiceStatus, creditRedeemedAtMs: num
     case 'draft':
       return { label: 'Draft', chipLabel: 'DRAFT', cssClass: 'draft', invClass: 'draft' };
     case 'open':
-      return { label: 'Pending', chipLabel: 'PENDING', cssClass: 'pending', invClass: 'due' };
+      return { label: 'Open', chipLabel: 'OPEN', cssClass: 'pending', invClass: 'due' };
     case 'zero':
       // A genuinely $0 invoice. Not "Paid": nothing was collected.
       return { label: 'Zero balance', chipLabel: 'ZERO', cssClass: 'zero', invClass: '' };
@@ -256,7 +255,7 @@ export function savedCreditWords(
  * backend's own enum and a part-paid invoice is genuinely open, so it keeps its
  * bucket, its Pay button and its due-date treatment. What changes is only what
  * the household is TOLD, and that matters here more than anywhere else in this
- * codebase: this is the screen a paying customer looks at. "PENDING" alone hides
+ * codebase: this is the screen a paying customer looks at. "OPEN" alone hides
  * the $20 they already sent, and "PAID" hides the $20 they still owe. Neither is
  * a small inaccuracy when it is about someone's money.
  */

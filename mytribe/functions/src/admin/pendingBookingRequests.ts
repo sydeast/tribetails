@@ -7,6 +7,12 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import {
+  CLOCK_ONLY_TIME_CONTEXT,
+  householdTimeContextFrom,
+  officeBlockFor,
+  type HouseholdTimeContext,
+} from '../lib/bookingTimeBlocks';
 import { validateResponse } from '../lib/callableResponse';
 import { kinCareLengthMinutes } from '../portal/getServiceCatalog';
 import { assigneeNamesFor } from '../lib/assigneeName';
@@ -66,7 +72,11 @@ export const PendingBookingVisitDto = z
     startTimePending: z.boolean(),
     /** The night asked for, business-local `YYYY-MM-DD`, on a visit awaiting its start; null otherwise. */
     requestedDate: z.string().nullable(),
-    /** The time block the household picked, as labelled when they booked; null when booked by clock or awaiting a time. */
+    /**
+     * #2906: the time block the visit's start falls in, for the office to read
+     * beside the clock; null when it falls in none, in Exact times mode, for a
+     * start-time KinCare, and while awaiting a time.
+     */
     timeBlockLabel: z.string().nullable(),
     /**
      * How long the visit runs: its stored end minus its start, or, when there is
@@ -188,6 +198,7 @@ function visitOf(
   visitId: string,
   data: Record<string, unknown>,
   serviceDurations: unknown,
+  time: HouseholdTimeContext,
 ): PendingBookingVisit {
   const startTimeMs = millisOf(data['startTime'] as Timestamp | null | undefined);
   const endMs = millisOf(data['endTime'] as Timestamp | null | undefined);
@@ -207,7 +218,8 @@ function visitOf(
     startTimeMs,
     startTimePending,
     requestedDate: startTimePending ? stringOrNull(data['requestedDate']) : null,
-    timeBlockLabel: stringOrNull(data['timeBlockLabel']),
+    timeBlockLabel:
+      officeBlockFor({ startTimeMs, timeBlockId: data['timeBlockId'], serviceId }, time.policy, time.timeZone)?.label ?? null,
     lengthMinutes,
   };
 }
@@ -222,6 +234,8 @@ export function groupByEnvelope(
   rows: Array<{ path: string; data: Record<string, unknown> }>,
   /** `business_settings.serviceDurations`, for the length of a visit with no end (#1098). */
   serviceDurations?: unknown,
+  /** The business's blocks and clock, for the block beside each time (#2906). */
+  time: HouseholdTimeContext = CLOCK_ONLY_TIME_CONTEXT,
 ): Group[] {
   const byKey = new Map<string, Group>();
   for (const row of rows) {
@@ -250,7 +264,7 @@ export function groupByEnvelope(
 
     // #1098: a night awaiting its start time has no instant, so it is not in
     // `startTimeMsList`, but it IS a visit of this request and is listed.
-    const visit = visitOf(segments[5] ?? '', row.data, serviceDurations);
+    const visit = visitOf(segments[5] ?? '', row.data, serviceDurations, time);
     if (visit.visitId) group.visits.push(visit);
     if (visit.startTimeMs != null) group.startTimeMsList.push(visit.startTimeMs);
 
@@ -319,12 +333,16 @@ export async function listPendingBookingRequestsHandler(
     .get();
 
   // #1098: the KinCare lengths, for a night awaiting its start time (it has no
-  // end to measure). One read for the whole queue; a failed read only costs
-  // those visits their `lengthMinutes`.
+  // end to measure), and #2906: the blocks. One read for the whole queue; a
+  // failed read only costs those visits their `lengthMinutes`, and every visit
+  // its block, which leaves the clock.
   let serviceDurations: unknown;
+  let time = CLOCK_ONLY_TIME_CONTEXT;
   try {
     const settingsSnap = await db().doc('business_settings/business_settings').get();
-    serviceDurations = (settingsSnap.data() as Record<string, unknown> | undefined)?.['serviceDurations'];
+    const settings = settingsSnap.data() as Record<string, unknown> | undefined;
+    serviceDurations = settings?.['serviceDurations'];
+    time = householdTimeContextFrom(settings);
   } catch (err) {
     logEvent({
       severity: 'warn',
@@ -338,6 +356,7 @@ export async function listPendingBookingRequestsHandler(
   const groups = groupByEnvelope(
     snap.docs.map((doc) => ({ path: doc.ref.path, data: doc.data() as Record<string, unknown> })),
     serviceDurations,
+    time,
   );
 
   // #1870: a name for every assignee the visits stored without one.

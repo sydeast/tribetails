@@ -161,140 +161,140 @@ const DEFS: Readonly<Record<InvoiceTermsCode, InvoiceTermsDef>> = {
     basis: 'first_visit',
     days: 0,
     label: 'Due on the day of the first visit',
-    words: 'Due on the day of the first visit',
+    words: 'Due on the day of the first KinCare session',
   },
   due_on_last_visit: {
     code: 'due_on_last_visit',
     basis: 'service',
     days: 0,
     label: 'Due on the day of the last visit',
-    words: 'Due on the day of the last visit',
+    words: 'Due on the day of the last KinCare session',
   },
   net_1_after_last_visit: {
     code: 'net_1_after_last_visit',
     basis: 'service',
     days: 1,
     label: 'Due 1 day after the last visit',
-    words: 'Due 1 day after the last visit',
+    words: 'Due 1 day after the last KinCare session',
   },
   net_2_after_last_visit: {
     code: 'net_2_after_last_visit',
     basis: 'service',
     days: 2,
     label: 'Due 2 days after the last visit',
-    words: 'Due 2 days after the last visit',
+    words: 'Due 2 days after the last KinCare session',
   },
   net_3_after_last_visit: {
     code: 'net_3_after_last_visit',
     basis: 'service',
     days: 3,
     label: 'Due 3 days after the last visit',
-    words: 'Due 3 days after the last visit',
+    words: 'Due 3 days after the last KinCare session',
   },
   net_4_after_last_visit: {
     code: 'net_4_after_last_visit',
     basis: 'service',
     days: 4,
     label: 'Due 4 days after the last visit',
-    words: 'Due 4 days after the last visit',
+    words: 'Due 4 days after the last KinCare session',
   },
   net_5_after_last_visit: {
     code: 'net_5_after_last_visit',
     basis: 'service',
     days: 5,
     label: 'Due 5 days after the last visit',
-    words: 'Due 5 days after the last visit',
+    words: 'Due 5 days after the last KinCare session',
   },
   net_6_after_last_visit: {
     code: 'net_6_after_last_visit',
     basis: 'service',
     days: 6,
     label: 'Due 6 days after the last visit',
-    words: 'Due 6 days after the last visit',
+    words: 'Due 6 days after the last KinCare session',
   },
   net_7_after_last_visit: {
     code: 'net_7_after_last_visit',
     basis: 'service',
     days: 7,
     label: 'Due 7 days after the last visit',
-    words: 'Due 7 days after the last visit',
+    words: 'Due 7 days after the last KinCare session',
   },
   net_14_after_last_visit: {
     code: 'net_14_after_last_visit',
     basis: 'service',
     days: 14,
     label: 'Due 14 days after the last visit',
-    words: 'Due 14 days after the last visit',
+    words: 'Due 14 days after the last KinCare session',
   },
   net_30_after_last_visit: {
     code: 'net_30_after_last_visit',
     basis: 'service',
     days: 30,
     label: 'Due 30 days after the last visit',
-    words: 'Due 30 days after the last visit',
+    words: 'Due 30 days after the last KinCare session',
   },
   net_1_before_first_visit: {
     code: 'net_1_before_first_visit',
     basis: 'first_visit',
     days: -1,
     label: 'Due 1 day before the first visit',
-    words: 'Due 1 day before the first visit',
+    words: 'Due 1 day before the first KinCare session',
   },
   net_2_before_first_visit: {
     code: 'net_2_before_first_visit',
     basis: 'first_visit',
     days: -2,
     label: 'Due 2 days before the first visit',
-    words: 'Due 2 days before the first visit',
+    words: 'Due 2 days before the first KinCare session',
   },
   net_3_before_first_visit: {
     code: 'net_3_before_first_visit',
     basis: 'first_visit',
     days: -3,
     label: 'Due 3 days before the first visit',
-    words: 'Due 3 days before the first visit',
+    words: 'Due 3 days before the first KinCare session',
   },
   net_4_before_first_visit: {
     code: 'net_4_before_first_visit',
     basis: 'first_visit',
     days: -4,
     label: 'Due 4 days before the first visit',
-    words: 'Due 4 days before the first visit',
+    words: 'Due 4 days before the first KinCare session',
   },
   net_5_before_first_visit: {
     code: 'net_5_before_first_visit',
     basis: 'first_visit',
     days: -5,
     label: 'Due 5 days before the first visit',
-    words: 'Due 5 days before the first visit',
+    words: 'Due 5 days before the first KinCare session',
   },
   net_6_before_first_visit: {
     code: 'net_6_before_first_visit',
     basis: 'first_visit',
     days: -6,
     label: 'Due 6 days before the first visit',
-    words: 'Due 6 days before the first visit',
+    words: 'Due 6 days before the first KinCare session',
   },
   net_7_before_first_visit: {
     code: 'net_7_before_first_visit',
     basis: 'first_visit',
     days: -7,
     label: 'Due 7 days before the first visit',
-    words: 'Due 7 days before the first visit',
+    words: 'Due 7 days before the first KinCare session',
   },
   net_14_before_first_visit: {
     code: 'net_14_before_first_visit',
     basis: 'first_visit',
     days: -14,
     label: 'Due 14 days before the first visit',
-    words: 'Due 14 days before the first visit',
+    words: 'Due 14 days before the first KinCare session',
   },
   net_30_before_first_visit: {
     code: 'net_30_before_first_visit',
     basis: 'first_visit',
     days: -30,
     label: 'Due 30 days before the first visit',
-    words: 'Due 30 days before the first visit',
+    words: 'Due 30 days before the first KinCare session',
   },
   net_7: {
     code: 'net_7',
@@ -342,6 +342,20 @@ export function invoiceTermsDefs(): readonly InvoiceTermsDef[] {
  */
 export function invoiceTermsWords(code: InvoiceTermsCode): string {
   return DEFS[code].words;
+}
+
+/**
+ * The terms sentence as a household reads it, whatever was stored.
+ *
+ * `invoiceTermsWords` writes the sentence onto the invoice when it is made, so
+ * every invoice made before the wording changed still carries "Due 3 days after
+ * the last visit" on its document. A household never reads "visit": the portal
+ * runs the stored sentence through this on its way out, so those invoices read
+ * the same as new ones without rewriting a single stored document.
+ */
+export function householdTermsWords(stored: string | null): string | null {
+  if (stored === null) return null;
+  return stored.replace(/\b(first|last) visit\b/g, '$1 KinCare session');
 }
 
 /**

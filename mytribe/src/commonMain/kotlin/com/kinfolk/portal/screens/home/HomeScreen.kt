@@ -216,7 +216,7 @@ fun HomeScreen(
         when {
             data == null && error != null -> EmptyState(title = "Couldn't load Home", message = error ?: "")
             data == null -> KinLoading(
-                text = "Checking whether a visit is under way\u2026",
+                text = "Checking whether a KinCare session is under way\u2026",
                 onSync = { data = null; bookingsReloadKey += 1 },
             )
             else -> data?.liveVisitOrNull()?.let { live ->
@@ -424,7 +424,7 @@ private fun UpNextSection(
                 )
                 upNextOf(data.upcoming).isEmpty() -> SectionNote(
                     title = "Nothing scheduled",
-                    message = "Once your Auntie books visits, your upcoming care will appear here.",
+                    message = "Once your Auntie books KinCare sessions, your upcoming care will appear here.",
                 )
                 else -> KinStaggerReveal(
                     items = upNextOf(data.upcoming).take(limit),
@@ -494,7 +494,7 @@ private fun TalesSection(
                 )
                 tales.isEmpty() -> SectionNote(
                     title = "No tales yet",
-                    message = "After each visit, your Auntie's KinTale lands here.",
+                    message = "After each KinCare session, your Auntie's KinTale lands here.",
                 )
                 else -> KinStaggerReveal(
                     items = tales.take(limit),
@@ -547,7 +547,7 @@ private fun QuickStartSection(onBookVisit: () -> Unit) {
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(KinfolkSpacing.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             SectLabel("Quick start")
-            KinButton("Book a visit", onClick = onBookVisit, modifier = Modifier.fillMaxWidth())
+            KinButton("Book KinCare", onClick = onBookVisit, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -611,7 +611,7 @@ private fun LiveVisitCard(b: Booking, onOpen: () -> Unit) {
             ) {
                 Column {
                     Text(auntieName(b.auntieDisplayName) ?: "Auntie", style = type.heritageTitle.copy(color = Color.White))
-                    Text(b.serviceLabel ?: "Visit", style = type.sansLabel.copy(color = Color.White.copy(alpha = 0.88f)))
+                    Text(b.serviceLabel ?: "KinCare", style = type.sansLabel.copy(color = Color.White.copy(alpha = 0.88f)))
                 }
                 LivePill(label = if (arrived) "LIVE" else "ON THE WAY", onGradient = true)
             }

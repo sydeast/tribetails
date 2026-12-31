@@ -93,7 +93,7 @@ class DirectSessionReadTest {
             offenders.isEmpty(),
             "These lines reach for $collection outside the breadcrumbs subcollection. " +
                 "firestore.rules denies a kinfolk that read (#584), so this ships as a " +
-                "permission-denied on a household's phone. Load visits with " +
+                "permission-denied on a household's phone. Load KinCare sessions with " +
                 "PortalApi.getMyVisits instead: it projects the document and honours " +
                 "allowClientLocationSharing.\n" + offenders.joinToString("\n"),
         )
@@ -120,14 +120,14 @@ class DirectSessionReadTest {
         assertTrue(
             portalApi.readText().contains("fns.call(\"getMyVisits\""),
             "PortalApi no longer calls the getMyVisits callable. That callable is the only " +
-                "path a kinfolk has to a visit since #584 closed the direct document read.",
+                "path a kinfolk has to a KinCare session since #584 closed the direct document read.",
         )
 
         val schedule = File(root, "src/commonMain/kotlin/com/kinfolk/portal/screens/schedule/ScheduleScreen.kt")
         assertTrue(schedule.isFile, "ScheduleScreen.kt is not where this test expects it: $schedule")
         assertTrue(
             schedule.readText().contains("getMyVisits"),
-            "The Schedule screen no longer loads visits through getMyVisits.",
+            "The Schedule screen no longer loads KinCare sessions through getMyVisits.",
         )
     }
 }

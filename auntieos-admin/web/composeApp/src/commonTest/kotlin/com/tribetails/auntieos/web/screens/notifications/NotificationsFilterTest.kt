@@ -45,6 +45,32 @@ class NotificationsFilterTest {
     @Test
     fun decisionFilterShowsOnlyTheWaitingRequests() =
         assertEquals(listOf("r1"), notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, waiting).map { it._id })
+
+    // #2944: two notices about one request are one decision, and the newest speaks for it.
+    private val twoNotices = listOf(request("newer", "b1"), request("other", "b2"), request("older", "b1"))
+
+    @Test
+    fun decisionFilterShowsARequestWithTwoNoticesOnceAsTheNewest() =
+        assertEquals(
+            listOf("newer", "other"),
+            notificationsForFilter(twoNotices, NOTIF_DECISION_FILTER, setOf("kf1/b1", "kf1/b2")).map { it._id },
+        )
+
+    @Test
+    fun theSameRequestIdInTwoHouseholdsIsTwoDecisions() {
+        val otherHousehold = request("kf2row", "b1")
+            .copy(data = buildJsonObject { put("kinfolkId", JsonPrimitive("kf2")) })
+        assertEquals(
+            listOf("newer", "kf2row"),
+            notificationsForFilter(listOf(request("newer", "b1"), otherHousehold), NOTIF_DECISION_FILTER, setOf("kf1/b1", "kf2/b1"))
+                .map { it._id },
+        )
+    }
+
+    @Test
+    fun bothNoticesStayUnderAll() =
+        assertEquals(3, notificationsForFilter(twoNotices, null, waiting).size)
+
     @Test
     fun decisionFilterShowsNothingUntilTheQueueIsKnown() =
         assertEquals(emptyList(), notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, null))

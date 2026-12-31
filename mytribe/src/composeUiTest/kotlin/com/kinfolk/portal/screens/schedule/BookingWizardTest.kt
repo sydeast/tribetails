@@ -440,7 +440,7 @@ class BookingWizardTest {
         waitForIdle()
         onNodeWithText("Extra Love & Context").assertIsDisplayed()
         onNodeWithText("Invoice Options").assertDoesNotExist()
-        onNodeWithText("Anything your Auntie should know before she arrives? Optional.").assertIsDisplayed()
+        onNodeWithText("Anything your Auntie should know before they arrive? Optional.").assertIsDisplayed()
     }
 
     /**
@@ -476,7 +476,7 @@ class BookingWizardTest {
 
         onNodeWithText("Review & Confirm").assertIsDisplayed()
         onNodeWithText("$300.00").assertIsDisplayed()
-        onNodeWithText("2 visits").assertIsDisplayed()
+        onNodeWithText("2 KinCare sessions").assertIsDisplayed()
         // Every date named, in the spec's spelling, not summarised to a count.
         val nextMonth = shiftMonth(Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date, 1)
         for (day in listOf(10, 11)) {

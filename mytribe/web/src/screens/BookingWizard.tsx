@@ -513,7 +513,7 @@ export function BookingWizardBody(props: BookingWizardBodyProps) {
       // an anchored start would otherwise send a start the server calls past.
       // Visits still ahead are untouched, so the submission key holds.
       const visits = anchorOpenBlockVisits(plannedVisits, timing.blocks, Date.now());
-      if (visits.length === 0) throw new Error('No visits to book. Check the days and weeks.');
+      if (visits.length === 0) throw new Error('No KinCare sessions to book. Check the days and weeks.');
       const args = {
         ...(kinfolkId !== undefined ? { kinfolkId } : {}),
         kinIds: resolvedKinIds,
@@ -801,7 +801,7 @@ export function BookingWizardBody(props: BookingWizardBodyProps) {
                   <div className="sk">{pattern === 'weekly' ? 'Schedule' : 'Dates'}</div>
                   {visitCount > 0 ? (
                     <div className="sv">
-                      {visitCount} {visitCount === 1 ? 'visit' : 'visits'}
+                      {visitCount} {visitCount === 1 ? 'KinCare session' : 'KinCare sessions'}
                       <small>
                         {pattern === 'weekly'
                           ? `over ${weekCount} weeks`
@@ -970,7 +970,7 @@ function Step2KinCareSelect(props: {
     <>
       <h3 className="title">Choose KinCare Duration</h3>
       <p className="sub">
-        How long should each visit run? Add as many as this booking needs. Tap a duration twice for two of them in the same
+        How long should each KinCare session run? Add as many as this booking needs. Tap a duration twice for two of them in the same
         day.
       </p>
       {groups.map(([category, list]) => (
@@ -1173,10 +1173,10 @@ function Step3ScheduleDates(props: {
         differ here — by the clock in specific-time mode, and by the window in
         block mode.
       */}
-      <h4 style={{ marginTop: 18 }}>{mode === 'TIME_BLOCK' ? 'Time Blocks' : 'Visit Times'}</h4>
+      <h4 style={{ marginTop: 18 }}>{mode === 'TIME_BLOCK' ? 'Time Blocks' : 'KinCare Times'}</h4>
       {mode === 'TIME_BLOCK' && (slots.length === 0 || slots.some((s) => slotMode(s, timing) === 'TIME_BLOCK')) && (
         <p className="sub">
-          Your Auntie arrives at some point during the block you pick. That leaves her room to get between homes without rushing anyone.
+          Your Auntie arrives at some point during the block you pick. That leaves them room to get between homes without rushing anyone.
         </p>
       )}
       {slots.length === 0 ? (
@@ -1240,11 +1240,11 @@ function Step3ScheduleDates(props: {
       {pattern === 'weekly' ? (
         <>
           <p className={weeklyBlocker === null ? 'wiz-ok' : 'wiz-warn'}>
-            {weeklyBlocker ?? `${weeklyEmitted} visit(s) over ${weekCount} weeks. Your Auntie confirms each visit.`}
+            {weeklyBlocker ?? `${weeklyEmitted} KinCare session(s) over ${weekCount} weeks. Your Auntie confirms each KinCare session.`}
           </p>
           {weeklyCapped && (
             <p className="wiz-warn">
-              That&rsquo;s more than we can book at once. Only the first {MAX_RECURRING_VISITS} visits will be requested. Reduce the days or weeks
+              That&rsquo;s more than we can book at once. Only the first {MAX_RECURRING_VISITS} KinCare sessions will be requested. Reduce the days or weeks
               to send fewer.
             </p>
           )}
@@ -1254,7 +1254,7 @@ function Step3ScheduleDates(props: {
       ) : (
         <p className="wiz-ok">
           {props.selectedDates.size} {props.selectedDates.size === 1 ? 'date' : 'dates'} selected, {visitCount}{' '}
-          {visitCount === 1 ? 'visit' : 'visits'}
+          {visitCount === 1 ? 'KinCare session' : 'KinCare sessions'}
         </p>
       )}
 
@@ -1270,8 +1270,8 @@ function Step3ScheduleDates(props: {
       {pastVisitCount > 0 && (
         <p className="wiz-warn">
           {mode === 'TIME_BLOCK' && pastVisitsAllInBlocks
-            ? `${pastVisitCount === 1 ? '1 visit in this plan is in a block' : `${pastVisitCount} visits in this plan are in blocks`} that ${pastVisitCount === 1 ? 'has' : 'have'} ended or ${pastVisitCount === 1 ? 'closes' : 'close'} too soon to book today. Pick a later block, or drop today from the dates.`
-            : `${pastVisitCount === 1 ? '1 visit in this plan has' : `${pastVisitCount} visits in this plan have`} already started. Pick a later time, or drop today from the dates.`}
+            ? `${pastVisitCount === 1 ? '1 KinCare session in this plan is in a block' : `${pastVisitCount} KinCare sessions in this plan are in blocks`} that ${pastVisitCount === 1 ? 'has' : 'have'} ended or ${pastVisitCount === 1 ? 'closes' : 'close'} too soon to book today. Pick a later block, or drop today from the dates.`
+            : `${pastVisitCount === 1 ? '1 KinCare session in this plan has' : `${pastVisitCount} KinCare sessions in this plan have`} already started. Pick a later time, or drop today from the dates.`}
         </p>
       )}
     </>
@@ -1291,7 +1291,7 @@ function Step4ExtraLoveAndContext(props: { notes: string; onNotesChange: (v: str
   return (
     <>
       <h3 className="title">Extra Love &amp; Context</h3>
-      <p className="sub">Anything your Auntie should know before she arrives? Optional.</p>
+      <p className="sub">Anything your Auntie should know before they arrive? Optional.</p>
       <div className="field" style={{ marginTop: 14 }}>
         <label htmlFor="booking-notes">Extra Love &amp; Context</label>
         <textarea
@@ -1299,10 +1299,10 @@ function Step4ExtraLoveAndContext(props: { notes: string; onNotesChange: (v: str
           className="inp"
           value={props.notes}
           onChange={(e) => props.onNotesChange(e.target.value)}
-          placeholder="e.g. She's a bit shy today, or the gate is tricky to open…"
+          placeholder="e.g. Shy with new people today, or the gate is tricky to open…"
         />
         <span className="hint">
-          This note will be highlighted for Auntie during the visit.
+          This note will be highlighted for Auntie during the KinCare session.
         </span>
       </div>
     </>
@@ -1359,10 +1359,10 @@ function Step5Review(props: {
         that follow it name the same day the same way.
       */}
       <h4 style={{ marginTop: 18 }}>
-        {rendered.length === 1 ? '1 visit' : `${rendered.length} visits`}
+        {rendered.length === 1 ? '1 KinCare session' : `${rendered.length} KinCare sessions`}
       </h4>
       {rendered.length === 0 ? (
-        <p className="sub">No visits in this booking yet.</p>
+        <p className="sub">No KinCare sessions in this booking yet.</p>
       ) : (
         <ul className="visitlist">
           {rendered.map((v) => (
@@ -1374,7 +1374,7 @@ function Step5Review(props: {
         </ul>
       )}
 
-      {capped && <p className="wiz-warn">Capped at {MAX_RECURRING_VISITS} visits. Reduce days or weeks to request fewer.</p>}
+      {capped && <p className="wiz-warn">Capped at {MAX_RECURRING_VISITS} KinCare sessions. Reduce days or weeks to request fewer.</p>}
 
       <div className="sum-row" style={{ marginTop: 18 }}>
         <div className="sk">Extra Love &amp; Context</div>

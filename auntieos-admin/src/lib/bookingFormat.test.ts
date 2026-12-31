@@ -306,26 +306,27 @@ describe('bookingMetaLine', () => {
     settings: { ...blocksMode.settings, defaultBookingMode: 'SPECIFIC_TIME', allowTimeBlockBooking: false, allowSpecificTimeBooking: true },
     businessZone: zone,
   };
-  it('Time Blocks: the service, the date, the booked clock time and the block the household sees', () => {
+  it('Time Blocks: the service, the date, the booked clock time and the block it falls in', () => {
     expect(bookingMetaLine(row(), CATALOG, blocksMode)).toBe('60Minute · May 28, 2026 09:30 · Morning block');
   });
-  it('#2034: a moved visit names the block for where it now is, by the same rule as the portal', () => {
-    // 12:00 is in no ACTIVE block (Seasonal is off): one hour after Morning
-    // ends and five before Evening starts, so the household sees Morning.
-    expect(bookingMetaLine(row({ startTime: '2026-05-28T12:00:00' }), CATALOG, blocksMode)).toBe(
-      '60Minute · May 28, 2026 12:00 · Morning block',
-    );
-    expect(bookingMetaLine(row({ startTime: '2026-05-28T16:00:00', timeBlockId: 'morning' }), CATALOG, blocksMode)).toBe(
-      '60Minute · May 28, 2026 16:00 · Evening block',
+
+  it('#2906: a time outside every block stands alone', () => {
+    // 12:00 is in no ACTIVE block (Seasonal is off), and 14:00 and 16:00 fall
+    // between Morning and Evening. The household still sees the nearest block.
+    for (const at of ['12:00', '14:00', '16:00']) {
+      expect(bookingMetaLine(row({ startTime: `2026-05-28T${at}:00`, timeBlockId: 'morning' }), CATALOG, blocksMode)).toBe(
+        `60Minute · May 28, 2026 ${at}`,
+      );
+    }
+  });
+
+  it('#2034: a moved visit names the block it now sits in, never the one it was booked into', () => {
+    expect(bookingMetaLine(row({ startTime: '2026-05-28T18:00:00', timeBlockId: 'morning' }), CATALOG, blocksMode)).toBe(
+      '60Minute · May 28, 2026 18:00 · Evening block',
     );
   });
-  it('a tie goes to the earlier block, as the server rules', () => {
-    // 14:00 is 3 hours after Morning ends and 3 before Evening starts.
-    expect(bookingMetaLine(row({ startTime: '2026-05-28T14:00:00' }), CATALOG, blocksMode)).toBe(
-      '60Minute · May 28, 2026 14:00 · Morning block',
-    );
-  });
-  it('Exact times: no block is named, because the household sees the clock', () => {
+
+  it('Exact times: no block is named', () => {
     expect(bookingMetaLine(row(), CATALOG, exactMode)).toBe('60Minute · May 28, 2026 09:30');
   });
   it('a start-time KinCare keeps its clock in Time Blocks mode', () => {

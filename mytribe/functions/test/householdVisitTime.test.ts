@@ -5,11 +5,13 @@ import {
   householdBlockFor,
   householdTimeContextFrom,
   nearestBlockForMinutes,
+  officeBlockFor,
   resolveBookingPolicy,
   storedBookingMode,
 } from '../src/lib/bookingTimeBlocks';
 import { zonedNow } from '../src/lib/businessHours';
 import table from './fixtures/householdVisitTime.json';
+import officeTable from './fixtures/officeVisitBlock.json';
 
 /**
  * #1863 / #2034: what a household is shown for a visit, run over the SHARED
@@ -63,6 +65,31 @@ describe('#1863 household visit time: the shared case table', () => {
         timeZone,
       );
       expect(block?.id ?? null).toBe(c.expect.blockId);
+    });
+  }
+});
+
+describe('#2906 the block an admin row prints beside a time: the shared case table', () => {
+  type OfficeCase = Omit<Case, 'visit' | 'expect'> & {
+    visit: { localTime: string | null; timeBlockId?: string; serviceId?: string };
+    expect: string | null;
+  };
+  it('reads the whole shared table, as the three admin clients do', () => {
+    expect(officeTable.cases.length).toBeGreaterThanOrEqual(20);
+  });
+  for (const c of officeTable.cases as OfficeCase[]) {
+    it(c.name, () => {
+      const { policy, timeZone } = householdTimeContextFrom(settingsFor(c as unknown as Case));
+      const block = officeBlockFor(
+        {
+          startTimeMs: c.visit.localTime === null ? null : startMs(c.visit.localTime),
+          timeBlockId: c.visit.timeBlockId,
+          serviceId: c.visit.serviceId,
+        },
+        policy,
+        timeZone,
+      );
+      expect(block?.label ?? null).toBe(c.expect);
     });
   }
 });

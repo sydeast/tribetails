@@ -180,9 +180,9 @@ const descDomId = (catId: string) => `nf-desc-${catId}`;
 
 const CHANNEL_ROW_COPY: Partial<Record<string, Partial<Record<Channel, { icon: string; label: string; desc: string }>>>> = {
   visit: {
-    push: { icon: '\u{1F4F1}', label: 'Push', desc: 'Live alerts on your phone the moment a visit starts or ends.' },
-    email: { icon: '✉️', label: 'Email', desc: 'A recap in your inbox after every completed visit.' },
-    sms: { icon: '\u{1F4AC}', label: 'SMS', desc: 'Text messages for time sensitive visit updates.' },
+    push: { icon: '\u{1F4F1}', label: 'Push', desc: 'Live alerts on your phone the moment a KinCare session starts or ends.' },
+    email: { icon: '✉️', label: 'Email', desc: 'A recap in your inbox after every completed KinCare session.' },
+    sms: { icon: '\u{1F4AC}', label: 'SMS', desc: 'Text messages for time sensitive KinCare updates.' },
   },
   kintale: {
     push: { icon: '\u{1F4F1}', label: 'Push', desc: 'A nudge when a new KinTale is ready to read.' },
@@ -195,8 +195,8 @@ const CHANNEL_ROW_COPY: Partial<Record<string, Partial<Record<Channel, { icon: s
     sms: { icon: '\u{1F4AC}', label: 'SMS', desc: 'A text reminder before a payment is due.' },
   },
   schedule: {
-    push: { icon: '\u{1F4F1}', label: 'Push', desc: 'A reminder the day before a booked visit.' },
-    email: { icon: '✉️', label: 'Email', desc: 'A weekly look ahead at your scheduled visits.' },
+    push: { icon: '\u{1F4F1}', label: 'Push', desc: 'A reminder the day before booked KinCare.' },
+    email: { icon: '✉️', label: 'Email', desc: 'A weekly look ahead at your scheduled KinCare sessions.' },
   },
 };
 
@@ -229,7 +229,7 @@ function displayTitle(cat: CategoryDto): string {
 }
 
 function displayDescription(cat: CategoryDto): string {
-  return cat.id === 'schedule' ? 'Reminders before upcoming and pending visits on your calendar.' : cat.description;
+  return cat.id === 'schedule' ? 'Reminders before upcoming and pending KinCare sessions on your calendar.' : cat.description;
 }
 
 type ByCategoryState = Record<string, Partial<Record<Channel, boolean>>>;

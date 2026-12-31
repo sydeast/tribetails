@@ -391,10 +391,15 @@ function OpenRow(props: {
         </div>
         <div className="info">
           <b>{invoiceTitle(inv)}</b>
-          <small className="id">
-            {inv.client ? invoiceName(inv) : dueLabel}
-            {inv.client ? ` · ${dueLabel}` : ''}
-          </small>
+          {/* The due text is said once. Beside the amount, unless a part payment
+              takes that spot ("$20 of $50 paid"), and then here. With no household
+              name the title above is already the invoice's name. */}
+          {(inv.client || partPaid !== null) && (
+            <small className="id">
+              {inv.client ? invoiceName(inv) : dueLabel}
+              {inv.client && partPaid !== null ? ` · ${dueLabel}` : ''}
+            </small>
+          )}
         </div>
         <div className="amt">
           <span className="v">{formatUsd(inv.amountDue)}</span>
@@ -455,9 +460,7 @@ function PaidRow(props: { invoice: InvoiceDto; divider: boolean }) {
       </div>
       <div className="info">
         <b>{invoiceTitle(inv)}</b>
-        <small className="id">
-          {inv.client ? `${invoiceName(inv)} · ${paidLabel}` : paidLabel}
-        </small>
+        {inv.client && <small className="id">{invoiceName(inv)}</small>}
       </div>
       <div className="amt">
         <span className="v">{formatUsd(inv.total)}</span>

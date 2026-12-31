@@ -294,11 +294,11 @@ describe('InvoiceDetail — a part-paid invoice reads honestly', () => {
     expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
     expect(screen.queryByText(/ paid$/)).toBeNull();
   });
-  it('shows a PART PAID chip and both figures, not a bare PENDING', async () => {
+  it('shows a PART PAID chip and both figures, not a bare OPEN', async () => {
     await renderWith(PART_PAID);
     expect(await screen.findByText('PART PAID')).toBeInTheDocument();
     expect(screen.getByText('$20.00 of $50.00 paid')).toBeInTheDocument();
-    expect(screen.queryByText('PENDING')).toBeNull();
+    expect(screen.queryByText('OPEN')).toBeNull();
     expect(screen.queryByText('PAID')).toBeNull();
   });
   it('offers to pay the REMAINING balance, not the total', async () => {
@@ -1175,7 +1175,7 @@ describe('InvoiceDetail — coming back from a card checkout (#2366)', () => {
     vi.mocked(invoicesApi.getMyInvoices).mockResolvedValue(openRead);
     renderAt('/invoices/inv-open-1');
     expect(await screen.findByRole('button', { name: 'Pay with Credit Card' })).toBeInTheDocument();
-    expect(screen.getByText('PENDING')).toBeInTheDocument();
+    expect(screen.getByText('OPEN')).toBeInTheDocument();
     expect(screen.queryByTestId('payment-check')).toBeNull();
   });
   it('a finished checkout shows "Checking payment" and holds Pay back, and never says paid on its own', async () => {
@@ -1185,7 +1185,7 @@ describe('InvoiceDetail — coming back from a card checkout (#2366)', () => {
     expect(await screen.findByText('Checking payment…')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pay with Credit Card' })).toBeNull();
     // The server's status stands until the webhook changes it.
-    expect(screen.getByText('PENDING')).toBeInTheDocument();
+    expect(screen.getByText('OPEN')).toBeInTheDocument();
     expect(screen.queryByText('PAID')).toBeNull();
     // The marker is spent: a reload does not start a second check.
     await waitFor(() => expect(window.location.search).toBe(''));
@@ -1253,7 +1253,7 @@ describe('InvoiceDetail: a re-read that fails while a payment is checked (#2402)
   /** The invoice itself is on screen: its heading, its status and its amount. */
   function expectInvoiceOnScreen() {
     expect(screen.getByRole('heading', { name: /Invoice for The Test Family/ })).toBeInTheDocument();
-    expect(screen.getByText('PENDING')).toBeInTheDocument();
+    expect(screen.getByText('OPEN')).toBeInTheDocument();
     expect(screen.getByText('Amount Due')).toBeInTheDocument();
   }
   beforeEach(() => {

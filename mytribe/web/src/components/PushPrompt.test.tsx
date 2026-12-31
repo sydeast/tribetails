@@ -277,7 +277,7 @@ describe('PushPrompt', () => {
     it('default: shows the Enable card and does not register silently', async () => {
       render(<PushPrompt />);
       expect(await screen.findByText('Enable notifications')).toBeInTheDocument();
-      expect(screen.getByText('Get notified about visits')).toBeInTheDocument();
+      expect(screen.getByText('Get notified about KinCare')).toBeInTheDocument();
       expect(refreshPushRegistration).not.toHaveBeenCalled();
     });
     it('granted and failed: Maybe later hides the card for the session', async () => {
@@ -440,7 +440,7 @@ describe('PushPrompt', () => {
       );
       expect(
         screen.getByText(
-          'An iPhone will not send you a visit update from a Safari tab, only from the app on your home screen.',
+          'An iPhone will not send you a KinCare update from a Safari tab, only from the app on your home screen.',
         ),
       ).toBeInTheDocument();
     });

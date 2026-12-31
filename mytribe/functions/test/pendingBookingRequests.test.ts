@@ -197,12 +197,20 @@ describe('listPendingBookingRequests', () => {
  */
 describe('listPendingBookingRequests: per-visit detail (#1098)', () => {
   const HOUR = 3_600_000;
+  const BLOCKS = [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }];
   function dbWith(visits: Array<{ path: string; data: Record<string, unknown> }>) {
     return buildDbMock({
       docs: {
         'families/fam1': { displayName: 'The Rivera Home' },
         'families/fam1/bookings/req_1': { createdAt: ts(1000) },
-        'business_settings/business_settings': { serviceDurations: { Overnight: '720' } },
+        'business_settings/business_settings': {
+          serviceDurations: { Overnight: '720' },
+          timeZone: 'America/Chicago',
+          allowTimeBlockBooking: true,
+          allowSpecificTimeBooking: false,
+          defaultBookingMode: 'TIME_BLOCK',
+          timeBlocks: BLOCKS,
+        },
       },
       collectionGroupDocs: {
         kinCares: visits.map((v) => ({ id: v.path.split('/').pop()!, path: v.path, data: v.data })),
@@ -245,6 +253,19 @@ describe('listPendingBookingRequests: per-visit detail (#1098)', () => {
     ]);
   });
 
+  it('#2906: a visit names its block only while its time is inside one, whatever it was booked as', async () => {
+    // SEP4 is 11:00 in Chicago, Midday's first minute.
+    const booked = { status: 'requested', timeBlockId: 'midday', timeBlockLabel: 'Midday', serviceType: 'Dog Walk' };
+    const ctx = dbWith([
+      { path: visitPath('fam1', 'req_1', 'v1'), data: { ...booked, startTime: ts(SEP4 - 2 * HOUR) } },
+      { path: visitPath('fam1', 'req_1', 'v2'), data: { ...booked, startTime: ts(SEP4) } },
+      { path: visitPath('fam1', 'req_1', 'v3'), data: { ...booked, startTime: ts(SEP4 + 4 * HOUR) } },
+    ]);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const [row] = (await listPendingBookingRequestsHandler(req({}))).requests;
+    expect(row!.visits.map((v) => v.timeBlockLabel)).toEqual([null, 'Midday', null]);
+  });
+
   it('an all-night request has null instants, not a dropped row', async () => {
     const ctx = dbWith([
       {
@@ -266,7 +287,7 @@ describe('listPendingBookingRequests: per-visit detail (#1098)', () => {
     const [row] = (await listPendingBookingRequestsHandler(req({}))).requests;
     expect(row!.visits[0]).toEqual({
       visitId: 'v1', serviceId: null, serviceType: 'Dog Walk', startTimeMs: SEP4,
-      startTimePending: false, requestedDate: null, timeBlockLabel: null, lengthMinutes: null,
+      startTimePending: false, requestedDate: null, timeBlockLabel: 'Midday', lengthMinutes: null,
     });
   });
 });

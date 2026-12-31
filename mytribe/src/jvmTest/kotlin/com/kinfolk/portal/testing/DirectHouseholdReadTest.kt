@@ -92,10 +92,10 @@ class DirectHouseholdReadTest {
 
         assertTrue(
             offenders.isEmpty(),
-            "These lines read a bill or a visit document straight from Firestore. " +
+            "These lines read a bill or a KinCare session document straight from Firestore. " +
                 "firestore.rules gives a household no such read (#1906), so this ships as " +
                 "a permission-denied. Use PortalApi.getMyInvoices for bills and " +
-                "PortalApi.getMyBookings for visits.\n" + offenders.joinToString("\n"),
+                "PortalApi.getMyBookings for KinCare.\n" + offenders.joinToString("\n"),
         )
     }
 
@@ -136,7 +136,7 @@ class DirectHouseholdReadTest {
         )
         assertTrue(
             text.contains("\"getMyBookings\""),
-            "PortalApi no longer loads visits through getMyBookings, the one household read of visits.",
+            "PortalApi no longer loads KinCare sessions through getMyBookings, the one household read of KinCare sessions.",
         )
     }
 }

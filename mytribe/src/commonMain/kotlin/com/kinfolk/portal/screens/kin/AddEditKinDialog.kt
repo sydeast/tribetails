@@ -732,7 +732,7 @@ private fun RemovalRequestAction(
                 }
                 if (confirming) {
                     Text(
-                        "Ask to have ${kinName ?: "this Kin"} removed? Visits, invoices and KinTales on file are kept.",
+                        "Ask to have ${kinName ?: "this Kin"} removed? KinCare, invoices and KinTales on file are kept.",
                         style = type.sansMeta,
                     )
                     KinField(

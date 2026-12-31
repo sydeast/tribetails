@@ -32,15 +32,15 @@ function key(k: string, title: string): NotificationKeyDto {
 const CATEGORIES: CategoryDto[] = [
   {
     id: 'visit',
-    title: 'Visit Updates',
-    description: 'Arrivals, departures and KinTales from your visits.',
+    title: 'KinCare Updates',
+    description: 'Arrivals, departures and KinTales from your KinCare.',
     keys: ['a', 'b', 'c', 'd', 'e', 'f'].map((s) => key(`kincare.visit.${s}`, `Visit notice ${s}`)),
   },
   {
     id: 'schedule',
     title: 'Schedule Reminders',
-    description: 'Reminders before upcoming and pending visits on your calendar.',
-    keys: [key('kincare.reminder.day', 'Day before a visit')],
+    description: 'Reminders before upcoming and pending KinCare sessions on your calendar.',
+    keys: [key('kincare.reminder.day', 'Day before a KinCare session')],
   },
   {
     id: 'billing',
@@ -110,13 +110,13 @@ for (const width of [1280, 390]) {
       // The card title (`.nf-fold`), not the jump bar chip of the same name,
       // which can sit scrolled out of the bar's sideways strip at 390px.
       cy.contains('.nf-fold', 'Schedule Reminders').should('be.visible');
-      assertTipBesideIcon('About Schedule Reminders', 'Reminders before upcoming and pending visits on your calendar.', 60);
+      assertTipBesideIcon('About Schedule Reminders', 'Reminders before upcoming and pending KinCare sessions on your calendar.', 60);
     });
 
-    it('Notification settings: a tall card (Visit Updates) shows its tip at all', () => {
+    it('Notification settings: a tall card (KinCare Updates) shows its tip at all', () => {
       openSettings();
-      cy.contains('.nf-fold', 'Visit Updates').should('be.visible');
-      assertTipBesideIcon('About Visit Updates', 'Arrivals, departures and KinTales from your visits.', 60);
+      cy.contains('.nf-fold', 'KinCare Updates').should('be.visible');
+      assertTipBesideIcon('About KinCare Updates', 'Arrivals, departures and KinTales from your KinCare.', 60);
     });
   });
 }

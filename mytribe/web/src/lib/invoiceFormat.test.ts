@@ -154,7 +154,7 @@ describe('calTileFor', () => {
 describe('invoiceStatusInfo', () => {
   it('maps each status to its friendly label + chip/row classes', () => {
     expect(invoiceStatusInfo('draft', null)).toEqual({ label: 'Draft', chipLabel: 'DRAFT', cssClass: 'draft', invClass: 'draft' });
-    expect(invoiceStatusInfo('open', null)).toEqual({ label: 'Pending', chipLabel: 'PENDING', cssClass: 'pending', invClass: 'due' });
+    expect(invoiceStatusInfo('open', null)).toEqual({ label: 'Open', chipLabel: 'OPEN', cssClass: 'pending', invClass: 'due' });
     expect(invoiceStatusInfo('paid', null)).toEqual({ label: 'Paid', chipLabel: 'PAID', cssClass: 'paid', invClass: '' });
     expect(invoiceStatusInfo('cancelled', null)).toEqual({ label: 'Cancelled', chipLabel: 'CANCELLED', cssClass: 'cancelled', invClass: '' });
   });
@@ -206,7 +206,7 @@ describe('savedCreditWords (#2922)', () => {
 });
 describe('part-paid rendering (the portal must not call it paid or unpaid)', () => {
   const partPaid = { partiallyPaid: true, paidCents: 2000, total: 40 };
-  it('gives a part-paid invoice its own chip, distinct from PAID and from PENDING', () => {
+  it('gives a part-paid invoice its own chip, distinct from PAID and from OPEN', () => {
     const info = partPaidStatusInfo();
     expect(info.chipLabel).toBe('PART PAID');
     expect(info.chipLabel).not.toBe(invoiceStatusInfo('paid', null).chipLabel);
@@ -240,7 +240,7 @@ describe('a quote the household answered (issue #385)', () => {
       .toEqual(partPaidStatusInfo());
     // An ACCEPTED quote is an open invoice by then, and reads like one.
     expect(invoiceRowStatusInfo({ status: 'open', creditRedeemedAtMs: null, partiallyPaid: false, quoteDecision: 'accepted' }).chipLabel)
-      .toBe('PENDING');
+      .toBe('OPEN');
   });
   it('names the day a decision was made, and says nothing when there is none', () => {
     expect(longDateLabelFromMs(Date.UTC(2026, 7, 18, 18, 0))).toContain('2026');

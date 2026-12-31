@@ -362,7 +362,7 @@ fun NotificationSettingsScreen(
                     },
                 displayTitle = shownTitle(cat),
                 displayDescription = if (scheduleRelabel) {
-                    "Reminders before upcoming and pending visits on your calendar."
+                    "Reminders before upcoming and pending KinCare sessions on your calendar."
                 } else {
                     fillBusinessPlaceholders(cat.description, LocalBusinessName.current)
                 },

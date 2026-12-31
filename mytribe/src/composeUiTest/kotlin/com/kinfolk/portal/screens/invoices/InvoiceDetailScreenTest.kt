@@ -107,9 +107,9 @@ class InvoiceDetailScreenTest {
             InvoiceDetailScreen("The Foster", openInvoice(), onBack = {})
         }
         waitForIdle()
-        // Same mapping as the list chips: Open reads as "Pending", never "Open".
-        onNodeWithText("Pending").assertIsDisplayed()
-        onNodeWithText("Open").assertDoesNotExist()
+        // Same mapping as the list chips: Open reads as "Open" (D-2026-12-30-INVOICE-OPEN-LABEL), never "Pending".
+        onNodeWithText("Open").assertIsDisplayed()
+        onNodeWithText("Pending").assertDoesNotExist()
     }
 
     @Test
@@ -123,7 +123,7 @@ class InvoiceDetailScreenTest {
         onNodeWithText("Past due").assertIsDisplayed()
         onNodeWithText("Due Jan 1, 2020, now past due").assertIsDisplayed()
         onNodeWithText("\$95.00 of \$195.00 paid").assertIsDisplayed()
-        onNodeWithText("Pending").assertDoesNotExist()
+        onNodeWithText("Open").assertDoesNotExist()
     }
 
     // #2334: each payment on the bill, by what it was paid with, the day and the amount.
@@ -646,7 +646,7 @@ class InvoiceDetailScreenTest {
         onNodeWithText("Checking payment…").assertIsDisplayed()
         onNodeWithText("Pay with Credit Card").assertDoesNotExist()
         // The status is the server's until the webhook changes it.
-        onNodeWithText("Pending").assertIsDisplayed()
+        onNodeWithText("Open").assertIsDisplayed()
         onNodeWithText("Paid").assertDoesNotExist()
     }
     @Test
@@ -711,7 +711,7 @@ class InvoiceDetailScreenTest {
         // Not the line that claims a read.
         onNodeWithText("This payment has not shown up yet.", substring = true).assertDoesNotExist()
         // The invoice itself is still on screen, with the server's status.
-        onNodeWithText("Pending").assertIsDisplayed()
+        onNodeWithText("Open").assertIsDisplayed()
         onNodeWithText("Paid").assertDoesNotExist()
         onNodeWithText("Check again").performClick()
         waitForIdle()

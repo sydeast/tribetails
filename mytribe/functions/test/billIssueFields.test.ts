@@ -63,7 +63,7 @@ describe('billIssueFields: the Business Settings terms, counted from the send da
         dueDate: '2026-11-23',
         termsCode: 'net_2_after_last_visit',
         pickedTermsCode: 'net_2_after_last_visit',
-        terms: 'Due 2 days after the last visit',
+        terms: 'Due 2 days after the last KinCare session',
       },
     });
   });

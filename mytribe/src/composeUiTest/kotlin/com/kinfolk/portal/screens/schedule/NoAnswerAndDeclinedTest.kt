@@ -70,7 +70,7 @@ class NoAnswerAndDeclinedTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.sendReschedule() {
-        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        onNodeWithText("Reschedule KinCare").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("20").performScrollTo().performClick()
         onNodeWithTag("rescheduleTime").performTextInput("13:00")

@@ -352,7 +352,7 @@ describe('BookingWizard: #541/#543 more than one KinCare', () => {
   });
 
   /** #543: two KinCares on ONE day, submitted as two visits at two times. */
-  it('submits two visits on a single date, one per KinCare, at their own times', async () => {
+  it('submits two KinCare sessions on a single date, one per KinCare, at their own times', async () => {
     const user = userEvent.setup();
     renderWizard();
     await goToStep2(user);
@@ -376,7 +376,7 @@ describe('BookingWizard: #541/#543 more than one KinCare', () => {
   });
 
   /** #541: two DIFFERENT durations, both submitted, on every chosen date. */
-  it('submits one visit per date per duration when two durations are chosen', async () => {
+  it('submits one KinCare session per date per duration when two durations are chosen', async () => {
     const user = userEvent.setup();
     renderWizard();
     await goToStep2(user);
@@ -468,7 +468,7 @@ describe('BookingWizard: #545 no invoice options', () => {
  * plan moves. On the walk that filed #546 it read $25.00 next to three visits.
  */
 describe('BookingWizard: #546/#547 the estimate follows the plan', () => {
-  it('multiplies by the dates: 3 visits of a $42.00 KinCare estimate at $126.00', async () => {
+  it('multiplies by the dates: 3 KinCare sessions of a $42.00 KinCare estimate at $126.00', async () => {
     const user = userEvent.setup();
     renderWizard();
     await selectServiceAndGoToStep3(user, 'Daily Visit');
@@ -848,7 +848,7 @@ describe('BookingWizard: individual pattern', () => {
   });
 
 
-  it('submits exactly the tapped dates as visits, at the chosen time, for the chosen service', async () => {
+  it('submits exactly the tapped dates as KinCare sessions, at the chosen time, for the chosen service', async () => {
     const user = userEvent.setup();
     renderWizard();
     await selectServiceAndGoToStep3(user, 'Daily Visit');
@@ -984,16 +984,16 @@ describe('BookingWizard: weekly pattern (F35/F36 regression)', () => {
     await selectServiceAndGoToStep3(user, 'Daily Visit');
     await switchToWeeklyAndConfigure(user);
 
-    const previewText = (await screen.findByText(/visit\(s\) over 4 weeks/)).textContent ?? '';
-    const shownCount = Number(/^(\d+) visit/.exec(previewText)?.[1]);
+    const previewText = (await screen.findByText(/KinCare session\(s\) over 4 weeks/)).textContent ?? '';
+    const shownCount = Number(/^(\d+) KinCare session/.exec(previewText)?.[1]);
     expect(Number.isNaN(shownCount)).toBe(false);
     expect(shownCount).toBeGreaterThan(0);
 
     await goToReview(user);
 
     // Review must show the SAME count as Step 3's preview.
-    const reviewVisitsRow = (await screen.findAllByText(/visits?$/)).find((el) => /^\d+ visits?$/.test(el.textContent ?? ''));
-    expect(reviewVisitsRow?.textContent).toBe(shownCount === 1 ? '1 visit' : `${shownCount} visits`);
+    const reviewVisitsRow = (await screen.findAllByText(/sessions?$/)).find((el) => /^\d+ KinCare sessions?$/.test(el.textContent ?? ''));
+    expect(reviewVisitsRow?.textContent).toBe(shownCount === 1 ? '1 KinCare session' : `${shownCount} KinCare sessions`);
 
     await user.click(screen.getByRole('button', { name: 'Create Booking' }));
     await vi.waitFor(() => expect(requestBooking).toHaveBeenCalledTimes(1));
@@ -1022,7 +1022,7 @@ describe('BookingWizard: weekly pattern (F35/F36 regression)', () => {
     expect(warning.textContent).toContain(String(MAX_RECURRING_VISITS));
 
     await goToReview(user);
-    expect(screen.getByText(new RegExp(`Capped at ${MAX_RECURRING_VISITS} visits`))).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`Capped at ${MAX_RECURRING_VISITS} KinCare sessions`))).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Create Booking' }));
     await vi.waitFor(() => expect(requestBooking).toHaveBeenCalledTimes(1));
@@ -1055,7 +1055,7 @@ describe('BookingWizard: submit error handling', () => {
   // Review step, and does not close.
   it.each([
     'That time is outside our hours on Mondays (9 AM to 5 PM). Pick a time inside them.',
-    'We are closed on Sundays. Pick another day for this visit.',
+    'We are closed on Sundays. Pick another day for this KinCare session.',
     '2026-11-04: That time is outside our hours on Wednesdays (9 AM to 5 PM). Pick a time inside them.',
   ])('shows the server weekly-hours refusal verbatim: %s', async (refusal) => {
     requestBooking.mockRejectedValue(new Error(refusal));
@@ -1147,7 +1147,7 @@ describe('BookingWizard: time-block booking', () => {
     expect(screen.getByText(/, Midday \(11 AM to 3 PM\)/)).toBeInTheDocument();
   });
 
-  it('two KinCares in one block are two visits, not a duplicate', async () => {
+  it('two KinCares in one block are two KinCare sessions, not a duplicate', async () => {
     getBookingPolicy.mockResolvedValue(BLOCK_ONLY_POLICY);
     const user = userEvent.setup();
     renderWizard();
@@ -1229,7 +1229,7 @@ describe('BookingWizard: time-block booking', () => {
 
     expect(await screen.findByLabelText('1. Daily Visit')).toHaveAttribute('type', 'time');
     expect(screen.queryByRole('radio', { name: 'Time Blocks' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Visit Times' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'KinCare Times' })).toBeInTheDocument();
   });
 
   it('#2211: a failed policy read stops the wizard with a retry, never a clock picker', async () => {
@@ -1262,7 +1262,7 @@ describe('BookingWizard: time-block booking', () => {
       vi.useRealTimers();
     });
 
-    it('books the open window, starting the visit from now', async () => {
+    it('books the open window, starting the KinCare session from now', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate(), 12, 30));
       getBookingPolicy.mockResolvedValue(MIDDAY_ONLY);
@@ -1538,7 +1538,7 @@ describe('BookingWizard: #1300 / #1302 step behaviour', () => {
     await pickDay(user, TOMORROW);
     await setKinCareTime(user, 1, 'Daily Visit', '09:00');
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    const hint = await screen.findByText('This note will be highlighted for Auntie during the visit.');
+    const hint = await screen.findByText('This note will be highlighted for Auntie during the KinCare session.');
     expect(hint).toHaveClass('hint');
     expect(hint.getAttribute('style') ?? '').not.toMatch(/coral|red/);
   });

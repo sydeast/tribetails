@@ -371,7 +371,7 @@ describe('Account: kin list and Messages link are gone (#1465)', () => {
 
   it('carries no explanatory sentence under Secondary Kinfolk or Cared for by (#1476)', async () => {
     const { container, getByRole, queryByText } = await renderAccount();
-    const sentence = 'A backup person we can reach if we cannot reach you during a visit.';
+    const sentence = 'A backup person we can reach if we cannot reach you during a KinCare session.';
     const sk = Array.from(container.querySelectorAll('.sectlabel'))
       .find((el) => el.textContent === 'Recovery Contacts')!
       .closest('section')!;

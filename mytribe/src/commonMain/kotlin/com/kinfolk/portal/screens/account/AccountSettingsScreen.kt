@@ -58,7 +58,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** #1476: the sentence that sat under the Secondary Kinfolk title, now behind its info tip. */
-const val SECONDARY_KINFOLK_TIP = "A backup person we can reach if we cannot reach you during a visit."
+const val SECONDARY_KINFOLK_TIP = "A backup person we can reach if we cannot reach you during a KinCare session."
 @Composable
 fun AccountSettingsScreen(
     familyName: String,

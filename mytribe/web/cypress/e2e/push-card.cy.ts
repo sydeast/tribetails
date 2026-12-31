@@ -146,7 +146,7 @@ describe('portal notifications card (#1787)', () => {
     visitHomeWith('default');
     cy.get('.nav', { timeout: 30_000 }).should('exist');
     cy.contains('.push-prompt button', 'Enable notifications').should('be.visible');
-    cy.contains('.push-prompt', 'Get notified about visits').should('be.visible');
+    cy.contains('.push-prompt', 'Get notified about KinCare').should('be.visible');
   });
   it('denied permission shows the Chrome note instead of the Enable button, and Close hides it', () => {
     visitHomeWith('denied');

@@ -125,7 +125,7 @@ class VisitUnderWayTest {
         val opened = mutableListOf<String>()
         showSchedule(fakeWith(answer(visit("active", "active"), live = true)), opened)
 
-        onNode(onCard("VISIT IN PROGRESS")).assertIsDisplayed()
+        onNode(onCard("KINCARE IN PROGRESS")).assertIsDisplayed()
         onNode(onCard("Auntie Maya is at your place")).assertIsDisplayed()
         onNode(onCard("With Biscuit, Miso")).assertIsDisplayed()
         onNodeWithText("IN PROGRESS").assertIsDisplayed()
@@ -249,7 +249,7 @@ class VisitUnderWayTest {
         fake.stub("getMyVisits", buildJsonObject { put("visits", buildJsonArray {}) })
         showSchedule(fake)
         onNodeWithText("IN PROGRESS").assertIsDisplayed()
-        onNodeWithText("2 visits").assertIsDisplayed()
+        onNodeWithText("2 KinCare sessions").assertIsDisplayed()
     }
 
     // ---- The visit's own screen ----
@@ -310,7 +310,7 @@ class VisitUnderWayTest {
         showDetail(fake, id = "theirs")
         onNodeWithText("Booking not found.").assertIsDisplayed()
         onNodeWithText("30 Minute Quick Check").assertDoesNotExist()
-        assertTrue(fake.calls.none { it.first == "getBookingNotes" }, "no notes are asked for a visit that is not ours")
+        assertTrue(fake.calls.none { it.first == "getBookingNotes" }, "no notes are asked for a KinCare session that is not ours")
     }
 
     @Test

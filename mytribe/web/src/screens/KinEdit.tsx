@@ -578,7 +578,7 @@ export function KinEdit() {
                 {confirmingRemoval ? (
                   <>
                     <span className="sub">
-                      Ask to have {kinDoc.name ?? 'this Kin'} removed? Visits, invoices and KinTales on file are kept.
+                      Ask to have {kinDoc.name ?? 'this Kin'} removed? KinCare, invoices and KinTales on file are kept.
                     </span>
                     <div className="field full">
                       <label htmlFor="kin-removal-reason">Reason (optional)</label>

@@ -409,7 +409,7 @@ describe('#1970 updateInvoice unlinks a visit whose line it removes', () => {
       dueDate: '2026-06-09',
       termsCode: 'net_7_after_last_visit',
       pickedTermsCode: 'net_7_after_last_visit',
-      terms: 'Due 7 days after the last visit',
+      terms: 'Due 7 days after the last KinCare session',
     });
   });
 

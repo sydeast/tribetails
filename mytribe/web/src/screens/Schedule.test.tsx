@@ -93,7 +93,7 @@ describe('Schedule, signal lost with the tab open', () => {
     renderOffline();
 
     const upcomingTab = screen.getByRole('tab', { name: /Upcoming/ });
-    const pastTab = screen.getByRole('tab', { name: /Past Visits/ });
+    const pastTab = screen.getByRole('tab', { name: /Past KinCare/ });
 
     expect(upcomingTab.textContent).not.toContain('0');
     expect(pastTab.textContent).not.toContain('0');
@@ -103,8 +103,8 @@ describe('Schedule, signal lost with the tab open', () => {
 
   it('gives the live-visit hero a cue rather than letting it pop in from nothing', () => {
     renderOffline();
-    expect(screen.getByText(/we can.t check whether a visit is under way right now/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText('Visit in progress')).not.toBeInTheDocument();
+    expect(screen.getByText(/we can.t check whether KinCare is under way right now/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('KinCare in progress')).not.toBeInTheDocument();
   });
 
   it('the past-visits tab is covered too', async () => {
@@ -112,8 +112,8 @@ describe('Schedule, signal lost with the tab open', () => {
     mocks.search.current = { tab: 'past' };
     renderOffline();
 
-    expect(await screen.findByText(/your visit history has not loaded/)).toBeInTheDocument();
-    expect(screen.queryByText('No past visits')).not.toBeInTheDocument();
+    expect(await screen.findByText(/your KinCare history has not loaded/)).toBeInTheDocument();
+    expect(screen.queryByText('No past KinCare')).not.toBeInTheDocument();
   });
 });
 
@@ -156,7 +156,7 @@ describe('Schedule offers no Messages control (#1464)', () => {
     renderOnline([]);
     await screen.findByText('No upcoming bookings');
     const aside = screen.getByRole('region', { name: 'Schedule tips' });
-    expect(within(aside).getByText(/Set up a recurring visit/)).toBeInTheDocument();
+    expect(within(aside).getByText(/Set up a recurring KinCare/)).toBeInTheDocument();
     expect(within(aside).queryByText(/Message/i)).toBeNull();
     expect(screen.queryByText(/Message your Auntie/i)).toBeNull();
   });
@@ -164,7 +164,7 @@ describe('Schedule offers no Messages control (#1464)', () => {
     renderOnline([]);
     await screen.findByText('No upcoming bookings');
     const aside = screen.getByRole('region', { name: 'Schedule tips' });
-    expect(within(aside).getByText('Your Auntie confirms each week of a recurring visit before it is booked.')).toBeInTheDocument();
+    expect(within(aside).getByText('Your Auntie confirms each week of a recurring KinCare before it is booked.')).toBeInTheDocument();
     expect(within(aside).queryByText(/non-contract|contract/i)).toBeNull();
     expect(within(aside).queryByText(/suggestion/i)).toBeNull();
   });
@@ -197,7 +197,7 @@ function pendingOvernight() {
   };
 }
 
-describe('Schedule, a visit whose start time the Auntie sets (#1098)', () => {
+describe('Schedule, a KinCare session whose start time the Auntie sets (#1098)', () => {
   it('lists it on its night with who sets the start, never a made-up time', async () => {
     mocks.getMyBookings.mockResolvedValue({ liveVisit: null, upcoming: [pendingOvernight()], recent: [] });
     mocks.getMyVisits.mockResolvedValue({ visits: [] });
@@ -257,11 +257,11 @@ describe('Schedule, the open tab lives in the URL (#1304)', () => {
       </QueryClientProvider>,
     );
   }
-  it('opens on Past Visits when the URL says ?tab=past, as it does coming back from a past visit', async () => {
+  it('opens on Past KinCare when the URL says ?tab=past, as it does coming back from a past KinCare session', async () => {
     mocks.search.current = { tab: 'past' };
     renderOnline();
-    expect(await screen.findByRole('region', { name: 'Past visits' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Past Visits/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('region', { name: 'Past KinCare' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Past KinCare/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('region', { name: 'Upcoming bookings' })).toBeNull();
   });
   it('opens on Upcoming with no tab in the URL', async () => {
@@ -272,13 +272,13 @@ describe('Schedule, the open tab lives in the URL (#1304)', () => {
     renderOnline();
     await screen.findByRole('region', { name: 'Upcoming bookings' });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('tab', { name: /Past Visits/ }));
+    await user.click(screen.getByRole('tab', { name: /Past KinCare/ }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/schedule', search: { tab: 'past' }, replace: true });
     await user.click(screen.getByRole('tab', { name: /Upcoming/ }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/schedule', search: {}, replace: true });
   });
 });
-describe('Schedule, Past Visits reaches every past booking (#1921)', () => {
+describe('Schedule, Past KinCare reaches every past booking (#1921)', () => {
   const pastBooking = (i: number) => ({
     ...pendingOvernight(),
     id: `v-done-${i}`,
@@ -303,12 +303,12 @@ describe('Schedule, Past Visits reaches every past booking (#1921)', () => {
   }
   // The router's Link is mocked to a bare <a>, so a row is found by its class.
 
-  const rows = () => [...screen.getByRole('region', { name: 'Past visits' }).querySelectorAll('a.visit')];
+  const rows = () => [...screen.getByRole('region', { name: 'Past KinCare' }).querySelectorAll('a.visit')];
   const day = (row: Element) => row.querySelector('.cal .d')?.textContent;
   it('counts every past booking on the tab, shows the newest ten, and opens the rest under All history', async () => {
     renderPast(12);
-    await screen.findByRole('region', { name: 'Past visits' });
-    await waitFor(() => expect(within(screen.getByRole('tab', { name: /Past Visits/ })).getByText('12')).toBeInTheDocument());
+    await screen.findByRole('region', { name: 'Past KinCare' });
+    await waitFor(() => expect(within(screen.getByRole('tab', { name: /Past KinCare/ })).getByText('12')).toBeInTheDocument());
     expect(rows()).toHaveLength(10);
     expect(day(rows()[0]!)).toBe('30');
     expect(day(rows()[9]!)).toBe('21');
@@ -322,7 +322,7 @@ describe('Schedule, Past Visits reaches every past booking (#1921)', () => {
 
   it('offers no All history while ten or fewer fit', async () => {
     renderPast(10);
-    await screen.findByRole('region', { name: 'Past visits' });
+    await screen.findByRole('region', { name: 'Past KinCare' });
     await waitFor(() => expect(rows()).toHaveLength(10));
     expect(screen.queryByRole('button', { name: 'All history' })).toBeNull();
   });
@@ -340,14 +340,14 @@ describe('Schedule, nothing moves when the live-visit check finishes (#1305)', (
         <Schedule />
       </QueryClientProvider>,
     );
-    const line = await screen.findByText(/Checking whether a visit is under way/);
+    const line = await screen.findByText(/Checking whether KinCare is under way/);
     const slot = container.querySelector('.sched-tabbar > .livecheck');
     expect(slot).not.toBeNull();
     expect(slot).toContainElement(line);
     // Nothing between the tabs and the lists: the check is not a row of its own.
     expect(container.querySelector('.sched-tabbar')!.nextElementSibling?.classList.contains('cols')).toBe(true);
     finishBookings({ liveVisit: null, upcoming: [], recent: [] });
-    await waitFor(() => expect(screen.queryByText(/Checking whether a visit is under way/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Checking whether KinCare is under way/)).toBeNull());
     expect(container.querySelector('.sched-tabbar > .livecheck')).toBe(slot);
   });
   it('shows no count while the list is still loading, never a 0', async () => {
@@ -359,8 +359,8 @@ describe('Schedule, nothing moves when the live-visit check finishes (#1305)', (
         <Schedule />
       </QueryClientProvider>,
     );
-    expect(within(await screen.findByRole('tab', { name: /Past Visits/ })).queryByText('0')).toBeNull();
-    expect(within(screen.getByRole('tab', { name: /Past Visits/ })).getByText('…')).toBeInTheDocument();
+    expect(within(await screen.findByRole('tab', { name: /Past KinCare/ })).queryByText('0')).toBeNull();
+    expect(within(screen.getByRole('tab', { name: /Past KinCare/ })).getByText('…')).toBeInTheDocument();
   });
 });
 describe('Schedule rows are links styled by the stylesheet (#1286)', () => {

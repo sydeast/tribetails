@@ -500,7 +500,7 @@ fun BookingWizardScreen(
                                         timing.blocks,
                                         Clock.System.now().toEpochMilliseconds(),
                                     )
-                                    if (visits.isEmpty()) error("No visits to book. Check the days and weeks.")
+                                    if (visits.isEmpty()) error("No KinCare sessions to book. Check the days and weeks.")
                                     // The wizard groups its visits into one envelope; the
                                     // returned batchId is not used for nav, so just reload.
                                     // #644: one key per submission, not per tap.
@@ -738,7 +738,7 @@ private fun Step2KinCareSelect(
     ) {
         Text("Choose KinCare Duration", style = type.heritageTitle)
         Text(
-            "How long should each visit run? Add as many as this booking needs. Tap a duration twice for two of them in the same day.",
+            "How long should each KinCare session run? Add as many as this booking needs. Tap a duration twice for two of them in the same day.",
             style = type.sansBody,
         )
         services.groupBy { it.category ?: "KinCare Durations" }.forEach { (cat, list) ->
@@ -922,10 +922,10 @@ private fun Step3ScheduleDates(
         // of the same duration in a day are only two things at all because they
         // differ here — by the clock in specific-time mode, by the window in
         // block mode.
-        Text(if (mode == BookingMode.TimeBlock) "Time Blocks" else "Visit Times", style = type.sansLabel)
+        Text(if (mode == BookingMode.TimeBlock) "Time Blocks" else "KinCare Times", style = type.sansLabel)
         if (mode == BookingMode.TimeBlock && (slots.isEmpty() || slots.any { slotMode(it, timing) == SlotMode.TimeBlock })) {
             Text(
-                "Your Auntie arrives at some point during the block you pick. That leaves her room to get between homes without rushing anyone.",
+                "Your Auntie arrives at some point during the block you pick. That leaves them room to get between homes without rushing anyone.",
                 style = type.sansMeta,
             )
         }
@@ -964,13 +964,13 @@ private fun Step3ScheduleDates(
         if (pattern == BookingPattern.Weekly) {
             val blocker = weeklyVisitsBlocker(weeklyDays, weekCount, slots, timing)
             Text(
-                blocker ?: "$weeklyEmitted visit(s) over $weekCount weeks. Your Auntie confirms each visit.",
+                blocker ?: "$weeklyEmitted KinCare session(s) over $weekCount weeks. Your Auntie confirms each KinCare session.",
                 style = type.sansMeta.copy(color = if (blocker == null) KinfolkBrand.KinTeal else KinfolkBrand.SnuggleCoral),
             )
             if (weeklyCapped) {
                 // Fail-loud: never silently drop requested occurrences past the cap.
                 Text(
-                    "That's more than we can book at once. Only the first $MAX_RECURRING_VISITS visits will be requested. Reduce the days or weeks to send fewer.",
+                    "That's more than we can book at once. Only the first $MAX_RECURRING_VISITS KinCare sessions will be requested. Reduce the days or weeks to send fewer.",
                     style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
                 )
             }
@@ -986,7 +986,7 @@ private fun Step3ScheduleDates(
         } else {
             Text(
                 "${selectedDates.size} ${if (selectedDates.size == 1) "date" else "dates"} selected, " +
-                    "$visitCount ${if (visitCount == 1) "visit" else "visits"}",
+                    "$visitCount ${if (visitCount == 1) "KinCare session" else "KinCare sessions"}",
                 style = type.sansLabel.copy(color = KinfolkBrand.KinTeal),
             )
         }
@@ -1016,12 +1016,12 @@ private fun Step3ScheduleDates(
             // has ended or closes too soon to fit.
             val message = if (mode == BookingMode.TimeBlock && pastVisitsAllInBlocks) {
                 if (pastVisitCount == 1) {
-                    "1 visit in this plan is in a block that has ended or closes too soon to book today."
+                    "1 KinCare session in this plan is in a block that has ended or closes too soon to book today."
                 } else {
-                    "$pastVisitCount visits in this plan are in blocks that have ended or close too soon to book today."
+                    "$pastVisitCount KinCare sessions in this plan are in blocks that have ended or close too soon to book today."
                 } + " Pick a later block, or drop today from the dates."
             } else {
-                (if (pastVisitCount == 1) "1 visit in this plan has" else "$pastVisitCount visits in this plan have") +
+                (if (pastVisitCount == 1) "1 KinCare session in this plan has" else "$pastVisitCount KinCare sessions in this plan have") +
                     " already started. Pick a later time, or drop today from the dates."
             }
             Text(
@@ -1059,16 +1059,16 @@ private fun Step4ExtraLoveAndContext(notes: String, onNotesChange: (String) -> U
         verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
     ) {
         Text("Extra Love & Context", style = type.heritageTitle)
-        Text("Anything your Auntie should know before she arrives? Optional.", style = type.sansBody)
+        Text("Anything your Auntie should know before they arrive? Optional.", style = type.sansBody)
         KinField(
             value = notes,
             onValueChange = onNotesChange,
-            label = "e.g. She's a bit shy today, or the gate is tricky to open…",
+            label = "e.g. Shy with new people today, or the gate is tricky to open…",
             singleLine = false,
             modifier = Modifier.fillMaxWidth(),
         )
         Text(
-            "This note will be highlighted for Auntie during the visit.",
+            "This note will be highlighted for Auntie during the KinCare session.",
             // #1302: a helper line, not an error. Coral is the error colour here.
             style = type.sansLabel.copy(color = KinfolkBrand.NavyMuted),
         )
@@ -1109,7 +1109,7 @@ private fun Step5Review(
                 ReviewRow("Extra Love & Context", notes.ifBlank { "None added" })
                 if (capped) {
                     Text(
-                        "Capped at $MAX_RECURRING_VISITS visits. Reduce days or weeks to request fewer.",
+                        "Capped at $MAX_RECURRING_VISITS KinCare sessions. Reduce days or weeks to request fewer.",
                         style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
                     )
                 }
@@ -1126,11 +1126,11 @@ private fun Step5Review(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
                 Text(
-                    if (rendered.size == 1) "1 visit" else "${rendered.size} visits",
+                    if (rendered.size == 1) "1 KinCare session" else "${rendered.size} KinCare sessions",
                     style = type.heritageSection,
                 )
                 if (rendered.isEmpty()) {
-                    Text("No visits in this booking yet.", style = type.sansMeta)
+                    Text("No KinCare sessions in this booking yet.", style = type.sansMeta)
                 } else {
                     rendered.forEach { v ->
                         Row(

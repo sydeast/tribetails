@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   bookingModeFields,
   householdBlockFor,
+  officeBlockFor,
   servedHouseholdTimeMode,
   startTimeServiceIdsFrom,
   storedHouseholdTimeMode,
@@ -61,6 +62,36 @@ describe('#1863 household visit time, admin mirror: the shared case table', () =
         table.timeZone,
       );
       expect(block?.id ?? null).toBe(c.expect.blockId);
+    });
+  }
+});
+
+describe('#2906 the block an admin row prints beside a time: the shared case table', () => {
+  type OfficeCase = Omit<Case, 'visit' | 'expect'> & {
+    visit: { localTime: string | null; timeBlockId?: string; serviceId?: string };
+    expect: string | null;
+  };
+  const office = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../../mytribe/functions/test/fixtures/officeVisitBlock.json', import.meta.url)),
+      'utf8',
+    ),
+  ) as { cases: OfficeCase[] };
+  it('reads the table (a missing file would pass every case vacuously)', () => {
+    expect(office.cases.length).toBeGreaterThanOrEqual(20);
+  });
+  for (const c of office.cases) {
+    it(c.name, () => {
+      const block = officeBlockFor(
+        {
+          startMs: c.visit.localTime === null ? null : startMs(c.visit.localTime),
+          timeBlockId: c.visit.timeBlockId ?? null,
+          serviceId: c.visit.serviceId ?? null,
+        },
+        settingsFor(c as unknown as Case),
+        table.timeZone,
+      );
+      expect(block?.label ?? null).toBe(c.expect);
     });
   }
 });

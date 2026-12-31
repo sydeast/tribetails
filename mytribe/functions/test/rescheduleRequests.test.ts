@@ -292,14 +292,14 @@ describe('listRescheduleRequestsHandler', () => {
     expect(res.requests[0]?.kinIds).toEqual([]);
   });
 
-  describe('#1920: each time carries the window the household sees', () => {
+  describe('#1920: each time carries the window it falls in', () => {
     /** 2030-11-21 is CST (UTC-6) in America/Chicago. */
     const at = (day: number, hh: number) => Date.UTC(2030, 10, day, hh + 6, 0);
     const BLOCKS = [
       { id: 'morning', label: 'Morning', startTime: '08:00', endTime: '11:00', active: true },
       { id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true },
     ];
-    async function list(mode: Record<string, unknown> | null) {
+    async function list(mode: Record<string, unknown> | null, visit: Record<string, unknown> = {}) {
       const ctx = buildDbMock({
         docs: mode
           ? { 'business_settings/business_settings': { ...mode, timeZone: 'America/Chicago', timeBlocks: BLOCKS } }
@@ -315,6 +315,7 @@ describe('listRescheduleRequestsHandler', () => {
                 rescheduleRequestedStartTime: ts(at(22, 11)),
                 rescheduleRequestedTimeBlockId: 'midday',
                 rescheduleRequestedAt: ts(1_700_000_000_000),
+                ...visit,
               }),
             },
           ],
@@ -328,6 +329,17 @@ describe('listRescheduleRequestsHandler', () => {
       const row = await list({ allowTimeBlockBooking: true, allowSpecificTimeBooking: false, defaultBookingMode: 'TIME_BLOCK' });
       expect(row.currentWindow).toBe('Midday (11 AM to 3 PM)');
       expect(row.proposedWindow).toBe('Midday (11 AM to 3 PM)');
+    });
+
+    it('#2906: a time in no block carries no window, whichever side of the move it is on', async () => {
+      const blocks = { allowTimeBlockBooking: true, allowSpecificTimeBooking: false, defaultBookingMode: 'TIME_BLOCK' };
+      const from = await list(blocks, { startTime: ts(at(21, 17)), timeBlockId: null });
+      expect(from.currentWindow).toBeNull();
+      expect(from.proposedWindow).toBe('Midday (11 AM to 3 PM)');
+      // Exactly at Midday's end is outside it.
+      const to = await list(blocks, { rescheduleRequestedStartTime: ts(at(22, 15)) });
+      expect(to.currentWindow).toBe('Midday (11 AM to 3 PM)');
+      expect(to.proposedWindow).toBeNull();
     });
     it('Exact times: no window, the clock stands', async () => {
       const row = await list({ allowTimeBlockBooking: false, allowSpecificTimeBooking: true, defaultBookingMode: 'SPECIFIC_TIME' });

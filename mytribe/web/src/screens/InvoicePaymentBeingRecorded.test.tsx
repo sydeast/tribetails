@@ -175,7 +175,7 @@ describe('#2437: the invoice page', () => {
     expect(screen.queryByRole('button', { name: 'Pay with Credit Card' })).toBeNull();
     // The wait is visible, and the invoice still reads as the server left it.
     expect(screen.getByText('Checking payment…')).toBeInTheDocument();
-    expect(screen.getByText('PENDING')).toBeInTheDocument();
+    expect(screen.getByText('OPEN')).toBeInTheDocument();
     expect(screen.queryByText("Couldn't open checkout. Try again.")).toBeNull();
     expect(payInvoice).toHaveBeenCalledTimes(1);
   });

@@ -578,7 +578,7 @@ export function TribeProfile() {
                           value={wifi}
                           onChange={setWifi}
                         />
-                        <span className="hint">Handy for overnight stays and rainy day visits.</span>
+                        <span className="hint">Handy for overnight stays and rainy day KinCare.</span>
                       </div>
                     </div>
                     {visibleHomeFields.length > 0 && (

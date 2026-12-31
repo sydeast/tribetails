@@ -231,7 +231,7 @@ export async function findKinHistory(
 export function deleteRefusalMessage(kinName: string | null, blockedBy: readonly KinHistoryKind[]): string {
   const who = kinName && kinName.trim().length > 0 ? kinName.trim() : 'This Kin';
   const words: Record<KinHistoryKind, string> = {
-    visits: 'visits',
+    visits: 'KinCare',
     tales: 'KinTales',
     photos: 'photos',
     records: 'records',

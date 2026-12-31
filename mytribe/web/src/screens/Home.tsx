@@ -183,7 +183,7 @@ export function Home() {
           // needs to speak for itself; here the Up next card below is fed by
           // this same query and already says what is happening.
           const liveVisitSection = !liveVisit ? (
-            bookingsView.kind === 'offline' ? <OfflineNotice compact what="whether a visit is under way" /> : null
+            bookingsView.kind === 'offline' ? <OfflineNotice compact what="whether KinCare is under way" /> : null
           ) : (
             // #1832: the card opens the visit, and it says On the way while the
             // Auntie is on the way. It used to read "Checked in N minutes ago"
@@ -202,16 +202,16 @@ export function Home() {
                   <p>
                     {/* #2109: counted from the arrival tap, never the booked start. */}
                     {liveVisit.arrivedAtMs != null ? checkedInAgo(liveVisit.arrivedAtMs) : 'Checked in'} for{' '}
-                    {visitTitleOf(liveVisit) ?? 'a visit'}. You&rsquo;ll get a KinTale the moment they wrap up.
+                    {visitTitleOf(liveVisit) ?? 'a KinCare session'}. You&rsquo;ll get a KinTale the moment they wrap up.
                   </p>
                 ) : (
-                  <p>{visitTitleOf(liveVisit) ?? 'Your visit'} starts when they arrive.</p>
+                  <p>{visitTitleOf(liveVisit) ?? 'Your KinCare session'} starts when they arrive.</p>
                 )}
                 <div className="lwho">
                   <div className="lav">{speciesEmoji(null)}</div>
                   <div style={{ flex: '0 0 auto' }}>
                     <b>{liveVisit.kinNames.join(', ') || 'Your Kin'}</b>
-                    <small>{(serviceLabelOf(liveVisit) ?? visitTitleOf(liveVisit) ?? 'Visit').toUpperCase()}</small>
+                    <small>{(serviceLabelOf(liveVisit) ?? visitTitleOf(liveVisit) ?? 'KinCare').toUpperCase()}</small>
                   </div>
                   <div className="track">
                     <i />
@@ -259,7 +259,7 @@ export function Home() {
                         <div className="d">{tile.day}</div>
                       </div>
                       <div className="info">
-                        <b>{visitTitleOf(b) ?? 'Visit'}</b>
+                        <b>{visitTitleOf(b) ?? 'KinCare'}</b>
                         <small>{bookingSubtitle(b)}</small>
                         {change && <small className="pending-change" data-testid="pending-change">{change}</small>}
                       </div>
@@ -295,7 +295,7 @@ export function Home() {
               {talesView.kind === 'offline' ? (
                 <OfflineNotice what="your KinTales" />
               ) : talesView.kind === 'empty' ? (
-                <p className="sub">Your first KinTale will show up here after a visit.</p>
+                <p className="sub">Your first KinTale will show up here after a KinCare session.</p>
               ) : talesView.kind === 'error' ? (
                 <p className="sub">KinTales unavailable right now.</p>
               ) : talesView.kind !== 'data' ? (
@@ -327,7 +327,7 @@ export function Home() {
               <div className="sectlabel">Quick start</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <Link className="btn grad block" to="/schedule/book" search={{ weekly: false }}>
-                  {'\u{1F4C5}'} Book a visit
+                  {'\u{1F4C5}'} Book KinCare
                 </Link>
               </div>
             </section>

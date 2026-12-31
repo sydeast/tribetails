@@ -494,13 +494,13 @@ describe('Invoices: a row prints the invoice number, never the stored id (#1848)
 
   it('an open row', async () => {
     await renderWith({ open: [{ ...OPEN_INVOICE, id: ID, invoiceNumber: '1042' }], paid: [], credits: [], accountBalanceCents: 0 });
-    expect(await screen.findByText(/^Invoice #1042 · /)).toBeInTheDocument();
+    expect(await screen.findByText("Invoice #1042")).toBeInTheDocument();
     noIdOnScreen();
   });
 
   it('an open row with no number', async () => {
     await renderWith({ open: [{ ...OPEN_INVOICE, id: ID, invoiceNumber: null }], paid: [], credits: [], accountBalanceCents: 0 });
-    expect(await screen.findByText(/^Invoice with no number · /)).toBeInTheDocument();
+    expect(await screen.findByText("Invoice with no number")).toBeInTheDocument();
     noIdOnScreen();
   });
 
@@ -536,8 +536,8 @@ describe('Invoices: a row prints the invoice number, never the stored id (#1848)
       credits: [],
       accountBalanceCents: 0,
     });
-    expect(await screen.findByText(/^Invoice #1042 · /)).toBeInTheDocument();
-    expect(screen.getByText(/^Invoice with no number · /)).toBeInTheDocument();
+    expect(await screen.findByText("Invoice #1042")).toBeInTheDocument();
+    expect(screen.getByText("Invoice with no number")).toBeInTheDocument();
     noIdOnScreen();
   });
 
@@ -595,7 +595,8 @@ describe('Invoices: a past-due bill reads PAST DUE (#1976)', () => {
     );
     expect(await screen.findByText('PAST DUE')).toBeInTheDocument();
     expect(screen.queryByText('PART PAID')).toBeNull();
-    expect(screen.getAllByText(/Due Jan 1, 2020, now past due/).length).toBeGreaterThan(0);
+    // Once per row: beside the amount, not again under the invoice number (#2920).
+    expect(screen.getAllByText(/Due Jan 1, 2020, now past due/)).toHaveLength(1);
     expect(screen.getByText('$20.00 of $50.00 paid')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Pay now/ })).toBeInTheDocument();
   });

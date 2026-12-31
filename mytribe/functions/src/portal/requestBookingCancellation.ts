@@ -101,7 +101,7 @@ export async function requestBookingCancellationHandler(
     `families/${kinfolkId}/bookings/${args.batchId}/kinCares/${args.visitId}`,
   );
   const snap = await visitRef.get();
-  if (!snap.exists) throw new HttpsError('not-found', 'Visit not found.');
+  if (!snap.exists) throw new HttpsError('not-found', 'That KinCare session was not found.');
   const data = snap.data() as {
     status?: string;
     cancelRequestedAt?: unknown;
@@ -113,7 +113,7 @@ export async function requestBookingCancellationHandler(
   if (!CANCELABLE.has(data.status ?? '')) {
     throw new HttpsError(
       'failed-precondition',
-      'Only an upcoming requested or confirmed visit can ask for a cancellation.',
+      'Only an upcoming requested or confirmed KinCare session can ask for a cancellation.',
     );
   }
   if (pendingAskOn(data)) {
@@ -133,7 +133,7 @@ export async function requestBookingCancellationHandler(
   if (data.rescheduleRequestStatus === 'pending') {
     throw new HttpsError(
       'failed-precondition',
-      `A new time is already waiting on ${businessLabel(await loadBusinessName('requestBookingCancellation'))} for this visit. Wait for their answer before asking to cancel.`,
+      `A new time is already waiting on ${businessLabel(await loadBusinessName('requestBookingCancellation'))} for this KinCare session. Wait for their answer before asking to cancel.`,
     );
   }
   await visitRef.set(

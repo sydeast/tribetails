@@ -246,6 +246,20 @@ class NotificationRequestConfirmTest {
         rule.onNodeWithText("Approve").assertExists()
     }
 
+    // #2944: the older notice comes first here, so the screen has to pick the newest itself.
+    @Test
+    fun aRequestWithTwoNoticesIsListedOnceAsTheNewest() {
+        val older = row.copy(id = "n0", title = "An earlier notice", createdAt = "2026-11-09T16:50:00Z")
+        coEvery { repo.getNotifications() } returns Result.success(listOf(older, row))
+        mount(listOf(series))
+        assertEquals(2, rule.onAllNodesWithText("Approve").fetchSemanticsNodes().size)
+        openDecisions()
+        assertEquals(1, rule.onAllNodesWithText("Approve").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithText("Deny").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Kinfolk requested a KinCare visit").assertExists()
+        rule.onNodeWithText("An earlier notice").assertDoesNotExist()
+    }
+
     @Test
     fun anAccountOfficeNoticesDoNotGoToIsToldSo() {
         coEvery { repo.getNotifications() } returns Result.success(emptyList())

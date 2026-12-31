@@ -189,12 +189,12 @@ function RouteMapBody(props: { route: RoutePoint[]; distanceMeters?: number | un
             className="routemap-map"
             data-testid="routemap-map"
             role="img"
-            aria-label="Visit route map"
+            aria-label="KinCare route map"
             aria-hidden={phase !== 'ready'}
           />
         )}
         {showFallback && (
-          <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="routemap-canvas" role="img" aria-label="Visit route map">
+          <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="routemap-canvas" role="img" aria-label="KinCare route map">
             {points.length >= 2 && <path d={pathD} fill="none" stroke="var(--teal)" strokeWidth={2.5} />}
             {start && <circle cx={start.x} cy={start.y} r={5} fill="var(--orange)" stroke="#fff" strokeWidth={1.5} />}
             {end && <circle cx={end.x} cy={end.y} r={5} fill="var(--pink)" stroke="#fff" strokeWidth={1.5} />}

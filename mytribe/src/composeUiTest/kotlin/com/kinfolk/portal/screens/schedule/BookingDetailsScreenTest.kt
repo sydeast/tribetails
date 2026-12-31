@@ -116,7 +116,7 @@ class BookingDetailsScreenTest {
         }
         waitForIdle()
 
-        onNodeWithText("Notes locked (visit starts in under 3hr).").assertIsDisplayed()
+        onNodeWithText("Notes locked (KinCare session starts in under 3hr).").assertIsDisplayed()
         onNodeWithText("Save Note").assertIsNotEnabled()
     }
 
@@ -321,7 +321,7 @@ class BookingDetailsScreenTest {
         onNodeWithText("Request cancellation").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Send request").performScrollTo().assertIsDisplayed()
-        onNodeWithText("Keep visit").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Keep KinCare").performScrollTo().assertIsDisplayed()
 
         onNodeWithText("Send request").performScrollTo().performClick()
         waitForIdle()
@@ -357,7 +357,7 @@ class BookingDetailsScreenTest {
         waitForIdle()
 
         onNodeWithText(
-            "Your Auntie is keeping this visit on the books. Inside the 48-hour window.",
+            "Your Auntie is keeping this KinCare session on the books. Inside the 48-hour window.",
         ).assertIsDisplayed()
         onNodeWithText("Ask again").assertIsDisplayed()
     }
@@ -389,9 +389,9 @@ class BookingDetailsScreenTest {
         }
         waitForIdle()
         onNodeWithText(
-            "Test Business is keeping this visit on the books. Inside the 48-hour window.",
+            "Test Business is keeping this KinCare session on the books. Inside the 48-hour window.",
         ).assertIsDisplayed()
-        onNodeWithText("Your Auntie is keeping this visit on the books.", substring = true).assertDoesNotExist()
+        onNodeWithText("Your Auntie is keeping this KinCare session on the books.", substring = true).assertDoesNotExist()
     }
     @Test
     fun cancelAccepted_saysTheVisitIsCancelledAndOffersNoAction() = runComposeUiTest {
@@ -417,7 +417,7 @@ class BookingDetailsScreenTest {
         }
         waitForIdle()
 
-        onNodeWithText("This visit is cancelled. No charge for this one.").assertIsDisplayed()
+        onNodeWithText("This KinCare session is cancelled. No charge for this one.").assertIsDisplayed()
         onNodeWithText("Request cancellation").assertDoesNotExist()
         onNodeWithText("Ask again").assertDoesNotExist()
     }

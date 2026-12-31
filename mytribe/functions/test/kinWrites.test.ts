@@ -551,7 +551,7 @@ describe('deleteKinHandler (#1314)', () => {
       deleteKinHandler({ data: { kinfolkId: '3', kinId: 'k1', confirm: true }, auth: { uid: 'u1' } } as any),
     ).rejects.toMatchObject({
       code: 'failed-precondition',
-      message: 'Buddy has visits on file, so this profile cannot be deleted from here.',
+      message: 'Buddy has KinCare on file, so this profile cannot be deleted from here.',
     });
     expect(ctx.deletes).toEqual([]);
     expect(ctx.writes).toEqual([]);
@@ -707,10 +707,10 @@ describe('deleteKinHandler (#1314)', () => {
 describe('deleteRefusalMessage (#1314)', () => {
   it('names the kin and lists every kind of history in one sentence', async () => {
     const { deleteRefusalMessage } = await import('../src/portal/kinWrites');
-    expect(deleteRefusalMessage('Buddy', ['visits'])).toBe('Buddy has visits on file, so this profile cannot be deleted from here.');
-    expect(deleteRefusalMessage('Buddy', ['visits', 'tales'])).toBe('Buddy has visits and KinTales on file, so this profile cannot be deleted from here.');
+    expect(deleteRefusalMessage('Buddy', ['visits'])).toBe('Buddy has KinCare on file, so this profile cannot be deleted from here.');
+    expect(deleteRefusalMessage('Buddy', ['visits', 'tales'])).toBe('Buddy has KinCare and KinTales on file, so this profile cannot be deleted from here.');
     expect(deleteRefusalMessage(null, ['visits', 'tales', 'photos', 'records'])).toBe(
-      'This Kin has visits, KinTales, photos and records on file, so this profile cannot be deleted from here.',
+      'This Kin has KinCare, KinTales, photos and records on file, so this profile cannot be deleted from here.',
     );
   });
 });
