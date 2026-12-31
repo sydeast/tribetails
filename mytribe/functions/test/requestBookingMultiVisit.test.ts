@@ -348,7 +348,7 @@ describe('requestBookingHandler wizard fields', () => {
    * that still sends the key has it stripped and its request still writes --
    * asserted here, because refusing it would break every unreloaded browser.
    */
-  it('persists booking-level billing and communication, and drops a location an old client sends', async () => {
+  it('persists booking-level billing, and drops the location and email choice an old client sends', async () => {
     const ctx = portalDb();
     mocks.dbFn.mockReturnValue(ctx.db);
     const { requestBookingHandler } = await import('../src/portal/requestBooking');
@@ -366,15 +366,15 @@ describe('requestBookingHandler wizard fields', () => {
     } as any);
     const envelope = ctx.writes.find((w) => w.path === `families/3/bookings/${res.batchId}`);
     expect(envelope?.data?.billing).toEqual({ mode: 'new-invoice' });
-    // #1863: the retired "Exact times" choice an older app sends is never stored.
-    expect(envelope?.data?.communication).toEqual({ emailConfirmation: true });
+    // #2936, #1863: neither retired choice an older app sends is stored.
+    expect(envelope?.data).not.toHaveProperty('communication');
     const visit = ctx.writes.find((w) =>
       w.path.startsWith(`families/3/bookings/${res.batchId}/kinCares/`),
     );
     expect(visit?.data).not.toHaveProperty('location');
     expect(envelope?.data).not.toHaveProperty('location');
   });
-  it('a payload with none of the new fields still writes, with the email off', async () => {
+  it('a payload with none of the new fields still writes', async () => {
     const ctx = portalDb();
     mocks.dbFn.mockReturnValue(ctx.db);
     const { requestBookingHandler } = await import('../src/portal/requestBooking');
@@ -388,7 +388,7 @@ describe('requestBookingHandler wizard fields', () => {
     } as any);
     const envelope = ctx.writes.find((w) => w.path === `families/3/bookings/${res.batchId}`);
     expect(envelope?.data?.billing).toBeNull();
-    expect(envelope?.data?.communication).toEqual({ emailConfirmation: false });
+    expect(envelope?.data).not.toHaveProperty('communication');
   });
   it('the LEGACY single-visit payload still writes its 1-visit envelope unchanged', async () => {
     const ctx = portalDb();
@@ -402,7 +402,7 @@ describe('requestBookingHandler wizard fields', () => {
     const envelope = ctx.writes.find((w) => w.path === `families/3/bookings/${res.batchId}`);
     expect(envelope?.data?.visitCount).toBe(1);
     expect(envelope?.data?.billing).toBeNull();
-    expect(envelope?.data?.communication).toEqual({ emailConfirmation: false });
+    expect(envelope?.data).not.toHaveProperty('communication');
     const visit = ctx.writes.find((w) =>
       w.path.startsWith(`families/3/bookings/${res.batchId}/kinCares/`),
     );

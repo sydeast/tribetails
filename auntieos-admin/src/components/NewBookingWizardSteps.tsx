@@ -29,6 +29,8 @@ import { shortDayLabel } from '../lib/bookingAvailability';
 import { businessWallClock } from '../lib/businessZoneTime';
 import { useRovingTabs } from '../lib/useRovingTabs';
 import { useIsAuntie } from '../lib/useIsAuntie';
+import { householdNoticeConfirmLine } from '../lib/householdNoticeWords';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
 import { type KinRosterState } from '../lib/kinChoice';
 import { GhostButton } from './Buttons';
 import { KinChoiceField } from './KinChoiceField';
@@ -640,6 +642,11 @@ export function ReviewStep({
   const total = wizardTotal(state, options);
   // #2185: the unpriced line's remedy names the owner for an Auntie, not Settings.
   const auntie = useIsAuntie();
+  // #2936: the household is told when the request is booked, not when it is
+  // created, and not by a choice made here. The server's dry run says who that
+  // reaches today; the step that books it asks again.
+  const toldPreview = useHouseholdNoticePreview(state.kinfolkId, 'kincare.booking.confirm');
+  const toldLine = householdNoticeConfirmLine(toldPreview, householdLabel, auntie);
   const days = plannedDayCount(state);
   // Read off the BUILT visits, never off `state.serviceName`. Step 2 sets a
   // DEFAULT: it rewrites the template, and days already snapshotted keep the
@@ -734,27 +741,16 @@ export function ReviewStep({
       </section>
 
       <section className="nbw__panel">
-        <h4 className="nbw__panel-title">Communication</h4>
-        <label className="nbw__toggle">
-          <input
-            type="checkbox"
-            checked={state.communication.emailConfirmation}
-            onChange={(e) =>
-              onChange({
-                ...state,
-                communication: { ...state.communication, emailConfirmation: e.target.checked },
-              })
-            }
-          />
-          <span>
-            Email confirmation
-            <span className="nbw__toggle-blurb">
-              {state.communication.emailConfirmation
-                ? 'The household gets a confirmation email.'
-                : 'No confirmation email is sent.'}
+        <h4 className="nbw__panel-title">Telling the household</h4>
+        <span className="nbw__review-sub">Creating this request sends them nothing.</span>
+        {toldLine !== null && (
+          <div className="nbw__told">
+            <span className="nbw__review-head">Once it is booked</span>
+            <span className="nbw__review-sub" role="status">
+              {toldLine}
             </span>
-          </span>
-        </label>
+          </div>
+        )}
       </section>
 
       <label className="new-booking__field">

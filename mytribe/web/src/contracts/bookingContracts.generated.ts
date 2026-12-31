@@ -248,14 +248,6 @@ export interface CreateMultiDateBookingRequestArgsBilling {
 }
 
 /**
- * Nested in the `createMultiDateBookingRequest` contract.
- */
-export interface CreateMultiDateBookingRequestArgsCommunication {
-  emailConfirmation: boolean;
-  timeVisibility?: boolean;
-}
-
-/**
  * Request payload for the `createMultiDateBookingRequest` callable.
  */
 export interface CreateMultiDateBookingRequestArgs {
@@ -268,7 +260,6 @@ export interface CreateMultiDateBookingRequestArgs {
   weeklyDays?: number[];
   visits: CreateMultiDateBookingRequestArgsVisit[];
   billing?: CreateMultiDateBookingRequestArgsBilling;
-  communication?: CreateMultiDateBookingRequestArgsCommunication;
   overrideBusyConflict?: boolean;
 }
 
@@ -418,14 +409,6 @@ export interface RequestBookingArgsBilling {
 }
 
 /**
- * Nested in the `requestBooking` contract.
- */
-export interface RequestBookingArgsCommunication {
-  emailConfirmation: boolean;
-  timeVisibility?: boolean;
-}
-
-/**
  * Request payload for the `requestBooking` callable.
  */
 export interface RequestBookingArgs {
@@ -437,7 +420,6 @@ export interface RequestBookingArgs {
   weeklyDays?: number[];
   visits?: RequestBookingArgsVisit[];
   billing?: RequestBookingArgsBilling;
-  communication?: RequestBookingArgsCommunication;
   serviceType?: string;
   title?: string;
   startTimeMs?: number;

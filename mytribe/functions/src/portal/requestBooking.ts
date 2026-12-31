@@ -182,32 +182,19 @@ const BillingArgs = z
   .optional();
 
 /**
- * What the household is told, and how much of it.
+ * NO `communication` ON A BOOKING (#2936). It held two per-booking choices from
+ * the wizard's mock, and nothing ever read either:
+ *   - `timeVisibility`: what a household sees is the business's one Time
+ *     Blocks | Exact times mode (#1863, ruling of 2026-11-12).
+ *   - `emailConfirmation`: `kincare.booking.confirm` is required on for the
+ *     household and cannot be disabled (ruling of 2026-11-20), and the
+ *     business switch for household notices holds it until go-live. A
+ *     per-booking switch could honour neither.
  *
- * Both default FALSE, per the mock, which shows both with a red cross:
- * "Email confirmation: Won't send" and "Time visibility: Time windows".
- *
- *   emailConfirmation  send the household a confirmation email for this
- *                      booking. Off means the operator is telling them another
- *                      way.
- *   timeVisibility     RETIRED (#1863). Accepted so an older app's payload is
- *                      not refused, and never stored: what a household sees is
- *                      the business's one Time Blocks | Exact times mode, the
- *                      operator ruling of 2026-11-12. It was stored and never
- *                      read before that.
- *
- * Optional as a whole: an absent object means both false, so a legacy payload
- * and an explicit `{ emailConfirmation: false, timeVisibility: false }` persist
- * identically. Neither field is optional WITHIN the object: a half-specified
- * preference is a caller bug, and defaulting one of two booleans silently is
- * how a household gets an email nobody chose to send.
+ * An installed app still sends the key. `MultiArgs` is not `.strict()`, so it is
+ * dropped and the request goes through. Bookings written before this keep the
+ * stored object; nothing reads it.
  */
-const CommunicationArgs = z
-  .object({
-    emailConfirmation: z.boolean(),
-    timeVisibility: z.boolean().optional(),
-  })
-  .optional();
 
 const MultiArgs = z.object({
   kinfolkId: z.string().optional(),
@@ -219,7 +206,6 @@ const MultiArgs = z.object({
   weeklyDays: z.array(z.number().int().min(0).max(6)).optional(),
   visits: z.array(VisitArgs).min(1),
   billing: BillingArgs,
-  communication: CommunicationArgs,
 });
 
 /**
@@ -294,7 +280,6 @@ export const Args = z
     /** Multi-visit (preferred) shape. Present <=> this is a multi-visit request. */
     visits: z.array(ExportedVisitArgs).optional(),
     billing: BillingArgs,
-    communication: CommunicationArgs,
     /** Legacy single-visit shape. See the header above: no live caller sends this today. */
     serviceType: z.string().min(1).optional(),
     title: z.string().optional(),
@@ -305,16 +290,6 @@ export const Args = z
 
 /** The billing preference as persisted. `null` when the caller stated none. */
 export type BookingBilling = { mode: 'new-invoice' } | null;
-
-/** The communication preference as persisted. Always concrete, never null. */
-export interface BookingCommunication {
-  emailConfirmation: boolean;
-}
-
-/** Both preferences default to the mock's OFF, so an absent object is not an absent decision. */
-export const COMMUNICATION_DEFAULT: BookingCommunication = {
-  emailConfirmation: false,
-};
 
 /**
  * Both write paths (multi and legacy) return the identical shape, and both
@@ -889,16 +864,11 @@ export async function writeEnvelope(opts: {
   assignee: Assignee | null;
   /** Stated billing intent, or null when the caller stated none. */
   billing?: BookingBilling;
-  /** Stated communication preference. Absent means both false, never "unknown". */
-  communication?: BookingCommunication;
 }): Promise<{ batchId: string; visitIds: string[]; deduped: boolean }> {
   const { kinfolkId, uid, batchId, pattern, weeklyDays, kinIds, notes, visits, assignee } = opts;
   // Resolved HERE rather than at each call site, so every writer, portal and
-  // admin, persists the same concrete pair. A missing preference is a decision
-  // (the mock's default is off for both), not an unknown to leave undefined for
-  // a reader to guess at.
+  // admin, persists the same value: null when none was stated, never undefined.
   const billing = opts.billing ?? null;
-  const communication = opts.communication ?? COMMUNICATION_DEFAULT;
   const firestore = db();
   const parentRef = firestore.doc(`families/${kinfolkId}/bookings/${batchId}`);
 
@@ -974,11 +944,9 @@ export async function writeEnvelope(opts: {
       kinIds: kinIdUnion,
       kinNames,
       notes,
-      // Booking-level preferences, stated once for the whole request. They are
-      // not per-visit: an operator does not send one confirmation email per
-      // visit, and does not bill half a series to a different invoice.
+      // Stated once for the whole request, not per visit: an operator does not
+      // bill half a series to a different invoice.
       billing,
-      communication,
       visitCount: visits.length,
       confirmedCount: 0,
       completedCount: 0,
@@ -1263,7 +1231,6 @@ export async function requestBookingHandler(
       visits: normalized,
       assignee: await resolveDefaultAssignee(),
       billing: args.billing ?? null,
-      ...(args.communication ? { communication: { emailConfirmation: args.communication.emailConfirmation } } : {}),
     });
 
     if (written.deduped) {

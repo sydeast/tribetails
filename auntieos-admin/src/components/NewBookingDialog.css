@@ -527,18 +527,8 @@
   font-size: var(--type-body-sm-size);
   color: var(--color-text-dim);
 }
-.nbw__toggle {
+.nbw__told {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  cursor: pointer;
-}
-.nbw__toggle input {
-  margin-top: 0.2rem;
-  accent-color: var(--color-primary);
-}
-.nbw__toggle-blurb {
-  display: block;
-  font-size: var(--type-body-sm-size);
-  color: var(--color-text-dim);
+  flex-direction: column;
+  margin-top: var(--space-3);
 }
