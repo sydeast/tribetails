@@ -1,5 +1,4 @@
 import { FieldValue, type Timestamp } from 'firebase-admin/firestore';
-import type { BookingCommunication } from '../portal/requestBooking';
 
 /**
  * #1575 / #1726: the booking record behind a visit the OFFICE put on the
@@ -74,9 +73,6 @@ export function officeBookingRecordDocs(o: OfficeBookingRecordInput): {
     kinNames: o.kinNames,
     notes: o.householdNote,
     billing: null,
-    // `COMMUNICATION_DEFAULT` (portal/requestBooking.ts), spelled out so this
-    // module does not load the portal callable's module at cold start.
-    communication: { emailConfirmation: false } satisfies BookingCommunication,
     visitCount: 1,
     confirmedCount: o.backdated ? 0 : 1,
     completedCount: o.backdated ? 1 : 0,

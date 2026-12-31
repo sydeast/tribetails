@@ -25,6 +25,10 @@ vi.mock('../api/kinRoster', () => ({ getHouseholdKinRoster }));
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
 vi.mock('../api/settings', () => ({ getBusinessSettings }));
 
+// #2936: who the confirmation would reach once the request is booked.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
+
 import { NewBookingDialog } from './NewBookingDialog';
 
 // The date math is LOCAL (see lib/bookingAvailability.ts's header). Pin the zone
@@ -113,6 +117,9 @@ beforeEach(() => {
   // Default: a never-configured install, so the fallback text input is in play
   // and no business hours are set. Tests that care set their own fixture.
   getBusinessSettings.mockReset().mockResolvedValue({ serviceRates: {}, businessHours: {}, timeZone: '' });
+  previewHouseholdNotice
+    .mockReset()
+    .mockResolvedValue({ willNotify: true, reason: null, name: 'Jamie Halbrook', channels: ['email'] });
   feed();
 });
 
@@ -948,36 +955,73 @@ describe('NewBookingDialog steps 4 and 5: invoice options and review', () => {
     );
   });
 
-  it('sends both communication toggles off by default, as the mock has them', async () => {
+  it('offers no email or time choice, and sends none', async () => {
     createMultiDateBookingRequest.mockResolvedValue({ batchId: 'r', visitIds: ['v'], visitCount: 1 });
     render(<NewBookingDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     await toDates();
     await pickDay(/Mon, Aug 23/);
     await toReview();
-    expect(screen.getByRole('checkbox', { name: /Email confirmation/ })).not.toBeChecked();
+    // #2936: the household's confirmation is not a per-booking choice.
+    expect(screen.queryByRole('checkbox', { name: /Email confirmation/ })).toBeNull();
     // #1863: no per-booking "Exact times" box; the business's one mode decides.
     expect(screen.queryByRole('checkbox', { name: /Exact times/ })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /create 1 visit/i }));
 
     await waitFor(() => expect(createMultiDateBookingRequest).toHaveBeenCalledTimes(1));
     const arg = createMultiDateBookingRequest.mock.calls[0]![0];
-    expect(arg.communication).toEqual({ emailConfirmation: false });
+    expect(arg).not.toHaveProperty('communication');
     expect(arg.billing).toEqual({ mode: 'new-invoice' });
   });
 
-  it('sends the toggles the operator turned on, and the private notes', async () => {
+  // #2936: what the household hears is the server's to say.
+  it('says nothing goes out now, and who is told once it is booked', async () => {
+    render(<NewBookingDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await toDates();
+    await pickDay(/Mon, Aug 23/);
+    await toReview();
+    expect(screen.getByText('Creating this request sends them nothing.')).toBeInTheDocument();
+    expect(await screen.findByText('Jamie Halbrook will get an email.')).toBeInTheDocument();
+    expect(screen.getByText('Once it is booked')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.booking.confirm');
+  });
+
+  it('says nobody will be told while notices to households are off', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: null, channels: [] });
+    render(<NewBookingDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await toDates();
+    await pickDay(/Mon, Aug 23/);
+    await toReview();
+    expect(
+      await screen.findByText('Nobody will be told: notices to households are off in Settings.'),
+    ).toBeInTheDocument();
+  });
+
+  it('claims nothing about later when the server cannot be asked, and still creates', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    previewHouseholdNotice.mockRejectedValue(new Error('offline'));
     createMultiDateBookingRequest.mockResolvedValue({ batchId: 'r', visitIds: ['v'], visitCount: 1 });
     render(<NewBookingDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     await toDates();
     await pickDay(/Mon, Aug 23/);
     await toReview();
-    await userEvent.click(screen.getByRole('checkbox', { name: /Email confirmation/ }));
+    await waitFor(() => expect(screen.queryByText('Once it is booked')).toBeNull());
+    expect(screen.getByText('Creating this request sends them nothing.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /create 1 visit/i }));
+    await waitFor(() => expect(createMultiDateBookingRequest).toHaveBeenCalledTimes(1));
+    warn.mockRestore();
+  });
+
+  it('sends the private notes as the office\'s own', async () => {
+    createMultiDateBookingRequest.mockResolvedValue({ batchId: 'r', visitIds: ['v'], visitCount: 1 });
+    render(<NewBookingDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await toDates();
+    await pickDay(/Mon, Aug 23/);
+    await toReview();
     await userEvent.type(screen.getByLabelText(/Private notes/), 'Gate code 1234');
     await userEvent.click(screen.getByRole('button', { name: /create 1 visit/i }));
 
     await waitFor(() => expect(createMultiDateBookingRequest).toHaveBeenCalledTimes(1));
     const arg = createMultiDateBookingRequest.mock.calls[0]![0];
-    expect(arg.communication).toEqual({ emailConfirmation: true });
     // #1626: private, so it travels as staffNotes and never as the household-visible notes.
     expect(arg.staffNotes).toBe('Gate code 1234');
     expect(arg.notes).toBeUndefined();

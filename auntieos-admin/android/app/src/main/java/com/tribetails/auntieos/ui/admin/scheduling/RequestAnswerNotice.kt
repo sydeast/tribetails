@@ -136,7 +136,13 @@ val LocalHouseholdNoticeAsk =
  * asked, so the step never claims what it does not know.
  */
 @Composable
-internal fun WhoWillBeTold(familyId: String, key: String?, household: String) {
+internal fun WhoWillBeTold(
+    familyId: String,
+    key: String?,
+    household: String,
+    /** Drawn above the line, and only with it, where the notice goes out later than this step. */
+    heading: String? = null,
+) {
     val ask = LocalHouseholdNoticeAsk.current
     var preview by remember(familyId, key) {
         mutableStateOf(if (key == null) NO_NOTICE else HouseholdNoticePreview.Checking)
@@ -145,6 +151,9 @@ internal fun WhoWillBeTold(familyId: String, key: String?, household: String) {
         if (key != null) preview = if (familyId.isBlank()) HouseholdNoticePreview.Unknown else ask(familyId, key)
     }
     householdNoticeConfirmLine(preview, household)?.let {
+        if (heading != null) {
+            Text(text = heading, style = AuntieTheme.typography.titleSmall, color = AuntieTheme.colors.textPrimary)
+        }
         Text(text = it, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
     }
 }

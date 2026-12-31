@@ -21,7 +21,6 @@ import com.tribetails.auntieos.data.admin.Event
 import com.tribetails.auntieos.data.admin.EventType
 import com.tribetails.auntieos.data.model.*
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsBilling
-import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsCommunication
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.BOOKING_BUSY_CONFLICT_CODE
 import com.tribetails.auntieos.data.repository.BookingRequestRefusedException
@@ -3239,12 +3238,11 @@ class EnhancedSchedulingViewModel(
         pattern: String,
         weeklyDays: List<Int>?,
         overrideBusyConflict: Boolean = false,
-        // D1: the three fields the five-step wizard added. Defaulted to null so
+        // D1: the fields the five-step wizard added. Defaulted to null so
         // the AO-25 call shape stays valid and the callable keeps receiving the
         // same payload it always did from any caller that has no wizard.
         kinIds: List<String>? = null,
         billing: CreateMultiDateBookingRequestArgsBilling? = null,
-        communication: CreateMultiDateBookingRequestArgsCommunication? = null,
     ) {
         if (_state.value.newRequestInFlight) return
         _state.value = _state.value.copy(
@@ -3264,7 +3262,7 @@ class EnhancedSchedulingViewModel(
         // if that refusal had in fact been a lost reply the shared key is what
         // stops the override booking it twice.
         val idempotencyKey = requestKeyFor(
-            listOf(kinfolkId, visits, staffNotes, pattern, weeklyDays, kinIds, billing, communication).toString(),
+            listOf(kinfolkId, visits, staffNotes, pattern, weeklyDays, kinIds, billing).toString(),
         )
         viewModelScope.launch {
             bookingRepository.createMultiDateBookingRequest(
@@ -3275,7 +3273,6 @@ class EnhancedSchedulingViewModel(
                 weeklyDays = weeklyDays,
                 kinIds = kinIds?.takeIf { it.isNotEmpty() },
                 billing = billing,
-                communication = communication,
                 overrideBusyConflict = overrideBusyConflict,
                 idempotencyKey = idempotencyKey,
             ).onSuccess { result ->

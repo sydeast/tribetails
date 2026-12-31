@@ -517,22 +517,6 @@ data class CreateMultiDateBookingRequestArgsBilling(
     }
 }
 
-/** Nested in the `createMultiDateBookingRequest` contract. */
-data class CreateMultiDateBookingRequestArgsCommunication(
-    val emailConfirmation: Boolean,
-    /** Optional: omitted from the payload when null. */
-    val timeVisibility: Boolean? = null,
-) {
-    /**
-     * The wire payload for this request, in the `recordPaymentPayload` convention:
-     * a pure map, no Firebase types, so a test can assert it without static init.
-     */
-    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
-        put("emailConfirmation", emailConfirmation)
-        if (timeVisibility != null) put("timeVisibility", timeVisibility)
-    }
-}
-
 /** Request payload for the `createMultiDateBookingRequest` callable. */
 data class CreateMultiDateBookingRequestArgs(
     val kinfolkId: String,
@@ -555,8 +539,6 @@ data class CreateMultiDateBookingRequestArgs(
     /** Optional: omitted from the payload when null. */
     val billing: CreateMultiDateBookingRequestArgsBilling? = null,
     /** Optional: omitted from the payload when null. */
-    val communication: CreateMultiDateBookingRequestArgsCommunication? = null,
-    /** Optional: omitted from the payload when null. */
     val overrideBusyConflict: Boolean? = null,
 ) {
     /**
@@ -573,7 +555,6 @@ data class CreateMultiDateBookingRequestArgs(
         if (weeklyDays != null) put("weeklyDays", weeklyDays)
         put("visits", visits.map { it.toPayload() })
         if (billing != null) put("billing", billing.toPayload())
-        if (communication != null) put("communication", communication.toPayload())
         if (overrideBusyConflict != null) put("overrideBusyConflict", overrideBusyConflict)
     }
 }
@@ -878,22 +859,6 @@ data class RequestBookingArgsBilling(
     }
 }
 
-/** Nested in the `requestBooking` contract. */
-data class RequestBookingArgsCommunication(
-    val emailConfirmation: Boolean,
-    /** Optional: omitted from the payload when null. */
-    val timeVisibility: Boolean? = null,
-) {
-    /**
-     * The wire payload for this request, in the `recordPaymentPayload` convention:
-     * a pure map, no Firebase types, so a test can assert it without static init.
-     */
-    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
-        put("emailConfirmation", emailConfirmation)
-        if (timeVisibility != null) put("timeVisibility", timeVisibility)
-    }
-}
-
 /** Request payload for the `requestBooking` callable. */
 data class RequestBookingArgs(
     /** Optional: omitted from the payload when null. */
@@ -916,8 +881,6 @@ data class RequestBookingArgs(
     /** Optional: omitted from the payload when null. */
     val billing: RequestBookingArgsBilling? = null,
     /** Optional: omitted from the payload when null. */
-    val communication: RequestBookingArgsCommunication? = null,
-    /** Optional: omitted from the payload when null. */
     val serviceType: String? = null,
     /** Optional: omitted from the payload when null. */
     val title: String? = null,
@@ -939,7 +902,6 @@ data class RequestBookingArgs(
         if (weeklyDays != null) put("weeklyDays", weeklyDays)
         if (visits != null) put("visits", visits.map { it.toPayload() })
         if (billing != null) put("billing", billing.toPayload())
-        if (communication != null) put("communication", communication.toPayload())
         if (serviceType != null) put("serviceType", serviceType)
         if (title != null) put("title", title)
         if (startTimeMs != null) put("startTimeMs", startTimeMs)

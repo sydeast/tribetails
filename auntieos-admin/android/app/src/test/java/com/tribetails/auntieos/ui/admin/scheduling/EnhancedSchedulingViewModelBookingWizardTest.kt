@@ -3,7 +3,6 @@ package com.tribetails.auntieos.ui.admin.scheduling
 import com.tribetails.auntieos.ReleaseMocksRule
 import org.junit.ClassRule
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsBilling
-import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsCommunication
 import com.tribetails.auntieos.data.model.BusinessSettings
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.BOOKING_BUSY_CONFLICT_CODE
@@ -102,13 +101,13 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     /** The chosen household's live Kin roster, as the wizard reads it. */
     private val roster = listOf("kin-a", "kin-b")
 
-    /** A complete wizard state: household, kin, service, two dates, both switches, notes. */
+    /** A complete wizard state: household, kin, service, two dates, notes. */
     private fun readySubmission(): BookingWizardSubmission = bookingSubmission(
         BookingWizardState(kinfolkId = "kf1", allKinMode = false, kinIds = listOf("kin-a"))
             .withServiceName("Dog Walking")
             .toggleDate(monday)
             .toggleDate(monday.plusDays(1))
-            .copy(emailConfirmation = true, notes = "Gate code 1234"),
+            .copy(notes = "Gate code 1234"),
         roster,
     )
 
@@ -122,7 +121,6 @@ class EnhancedSchedulingViewModelBookingWizardTest {
             overrideBusyConflict = s.overrideBusyConflict,
             kinIds = s.kinIds,
             billing = s.billing,
-            communication = s.communication,
         )
 
     // -----------------------------------------------------------------------
@@ -133,7 +131,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `the whole happy path reaches the repository with every wizard field`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.success(MultiDateBookingResult("batch1", listOf("v1", "v2"), 2))
 
@@ -151,9 +149,6 @@ class EnhancedSchedulingViewModelBookingWizardTest {
                 weeklyDays = null,
                 kinIds = listOf("kin-a"),
                 billing = CreateMultiDateBookingRequestArgsBilling("new-invoice"),
-                communication = CreateMultiDateBookingRequestArgsCommunication(
-                    emailConfirmation = true,
-                ),
                 overrideBusyConflict = false,
                 idempotencyKey = any(),
             )
@@ -176,7 +171,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `covering every kin sends the whole roster, not an omitted field`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.success(MultiDateBookingResult("batch1", listOf("v1"), 1))
 
@@ -192,7 +187,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
 
         coVerify {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), roster, any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), roster, any(), any(), any(),
             )
         }
     }
@@ -201,7 +196,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `a household with no kin on file is sent as an omitted field, not an empty array`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.success(MultiDateBookingResult("batch1", listOf("v1"), 1))
 
@@ -215,7 +210,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         )
         advanceUntilIdle()
 
-        coVerify { bookingRepo.createMultiDateBookingRequest(any(), any(), any(), any(), any(), null, any(), any(), any(), any()) }
+        coVerify { bookingRepo.createMultiDateBookingRequest(any(), any(), any(), any(), any(), null, any(), any(), any()) }
     }
 
     @Test
@@ -226,7 +221,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
             val inFlight = CompletableDeferred<Result<MultiDateBookingResult>>()
             coEvery {
                 bookingRepo.createMultiDateBookingRequest(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(),
                 )
             } coAnswers { inFlight.await() }
             val vm = buildViewModel()
@@ -236,7 +231,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
             submit(vm, readySubmission())
             coVerify(exactly = 1) {
                 bookingRepo.createMultiDateBookingRequest(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(),
                 )
             }
             // Closing is refused while in flight too: the request is already sent.
@@ -256,7 +251,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `a busy-conflict refusal is surfaced and offered as overridable`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.failure(
             BookingRequestRefusedException(
@@ -283,7 +278,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         runTest(testDispatcher) {
             coEvery {
                 bookingRepo.createMultiDateBookingRequest(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(),
                 )
             } returns Result.failure(
                 BookingRequestRefusedException(BOOKING_BUSY_CONFLICT_CODE, "busy"),
@@ -295,7 +290,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
 
             coVerify {
                 bookingRepo.createMultiDateBookingRequest(
-                    any(), any(), any(), any(), any(), any(), any(), any(), overrideBusyConflict = true, idempotencyKey = any(),
+                    any(), any(), any(), any(), any(), any(), any(), overrideBusyConflict = true, idempotencyKey = any(),
                 )
             }
             assertFalse(
@@ -308,7 +303,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `Create anyway succeeds and closes the wizard`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), overrideBusyConflict = true, idempotencyKey = any(),
+                any(), any(), any(), any(), any(), any(), any(), overrideBusyConflict = true, idempotencyKey = any(),
             )
         } returns Result.success(MultiDateBookingResult("batch1", listOf("v1", "v2"), 2))
 
@@ -336,13 +331,13 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         val keys = mutableListOf<String?>()
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } answers {
-            // Positional: `idempotencyKey` is the tenth parameter. Read off the
+            // Positional: `idempotencyKey` is the ninth parameter. Read off the
             // call rather than captured into a slot, so a nullable argument
             // records as the null it was.
-            keys.add(arg<String?>(9))
+            keys.add(arg<String?>(8))
             if (failFirst && keys.size == 1) {
                 Result.failure(BookingRequestRefusedException(BOOKING_BUSY_CONFLICT_CODE, "That window is busy."))
             } else {
@@ -418,7 +413,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
             BookingWizardState(kinfolkId = "kf1", allKinMode = false, kinIds = listOf("kin-a"))
                 .withServiceName("Dog Walking")
                 .toggleDate(monday)
-                .copy(emailConfirmation = true, notes = "Gate code 5678"),
+                .copy(notes = "Gate code 5678"),
             roster,
         ))
         advanceUntilIdle()
@@ -433,7 +428,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `a company-holiday refusal is surfaced but is NEVER overridable`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.failure(
             BookingRequestRefusedException(
@@ -458,7 +453,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `a refusal with no machine-readable code is not overridable`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.failure(BookingRequestRefusedException(null, "Kinfolk not found: kf1"))
 
@@ -474,7 +469,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `a transport failure with no message still fails loud`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.failure(RuntimeException())
 
@@ -490,7 +485,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     fun `opening the wizard clears a refusal left over from last time`() = runTest(testDispatcher) {
         coEvery {
             bookingRepo.createMultiDateBookingRequest(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns Result.failure(BookingRequestRefusedException(BOOKING_BUSY_CONFLICT_CODE, "busy"))
 
@@ -797,7 +792,7 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         runTest(testDispatcher) {
             coEvery {
                 bookingRepo.createMultiDateBookingRequest(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(),
                 )
             } returns Result.success(MultiDateBookingResult("batch1", listOf("v1", "v2"), 2))
             val first = heldRoster("kf1")

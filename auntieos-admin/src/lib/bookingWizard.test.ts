@@ -398,11 +398,10 @@ describe('the submission, and the one refusal an operator may override', () => {
   });
 
   it('carries the whole payload, so a new callable field cannot be silently dropped', () => {
-    let state = toggleDay(
+    const state = toggleDay(
       ready({ allKinMode: false, kinIds: ['k1'], notes: '  gate code 1234  ' }),
       '2026-08-03',
     );
-    state = { ...state, communication: { emailConfirmation: true } };
     expect(bookingSubmission(state, ROSTER, true)).toEqual({
       kinfolkId: 'kf1',
       kinIds: ['k1'],
@@ -410,7 +409,6 @@ describe('the submission, and the one refusal an operator may override', () => {
       pattern: 'individual',
       visits: buildVisits(state),
       billing: { mode: 'new-invoice' },
-      communication: { emailConfirmation: true },
       overrideBusyConflict: true,
     });
   });
