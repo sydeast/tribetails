@@ -405,7 +405,7 @@ describe('#1978: a closed day with kept hours still reads as Closed', () => {
   });
 
   it('a booking on that day is refused, by instant and by date', () => {
-    const sentence = 'We are closed on Tuesdays. Pick another day for this visit.';
+    const sentence = 'We are closed on Tuesdays. Pick another day for this KinCare session.';
     expect(
       weeklyHoursRefusal(raw, 'America/Chicago', { startTimeServiceIds: [] }, {
         startTimeMs: THE_CALL_MS,

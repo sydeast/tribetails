@@ -260,7 +260,7 @@ describe('KinTales: photo-first cards', () => {
     await screen.findByText('Just a story, no photos.');
     expect(container.querySelectorAll('.tcstrip')).toHaveLength(0);
     expect(screen.getByText('Lore Only')).toBeInTheDocument();
-    expect(screen.getByText('No photos this visit')).toBeInTheDocument();
+    expect(screen.getByText('No photos this KinCare session')).toBeInTheDocument();
   });
 
   it('the full-gallery button is present on a tale whose media all fit in the strip, and absent on a tale with none', async () => {
@@ -357,7 +357,7 @@ describe('KinTales: visit facts', () => {
     expect(screen.getByText(new RegExp(`Departed ${isoTime(DEPARTED_ISO)}`))).toBeInTheDocument();
   });
 
-  it('a visit with an arrival but no recorded departure shows only the arrival, not a fabricated departure', async () => {
+  it('a KinCare session with an arrival but no recorded departure shows only the arrival, not a fabricated departure', async () => {
     mocks.getMyKinTales.mockResolvedValue({
       tales: [tale({ title: 'Arrival only', arrivedAtIso: ARRIVED_ISO, departedAtIso: null })],
       hasMore: false,
@@ -369,7 +369,7 @@ describe('KinTales: visit facts', () => {
     expect(screen.queryByText(/Departed/)).not.toBeInTheDocument();
   });
 
-  it('a visit with neither time recorded renders no visit-facts line at all', async () => {
+  it('a KinCare session with neither time recorded renders no visit-facts line at all', async () => {
     mocks.getMyKinTales.mockResolvedValue({
       tales: [tale({ title: 'No times', arrivedAtIso: null, departedAtIso: null })],
       hasMore: false,
@@ -553,7 +553,7 @@ describe('what a tale is about', () => {
     expect(container.textContent).not.toMatch(/undefined|null|NaN/);
   });
 
-  it('a tale with only a visit day shows the day and no empty first line', async () => {
+  it('a tale with only a KinCare session day shows the day and no empty first line', async () => {
     mocks.getMyKinTales.mockResolvedValue({
       tales: [tale({ title: 'Day only', visitDate: '2026-11-10' })],
       hasMore: false,

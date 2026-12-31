@@ -83,19 +83,19 @@ private val EMAIL_ONLY = setOf(EMAIL)
 val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
     CategoryDef(
         id = "visit",
-        title = "Visit Updates",
-        description = "Real-time status as your Auntie arrives, departs, or marks a visit unavailable.",
+        title = "KinCare Updates",
+        description = "Real-time status as your Auntie arrives, departs, or a KinCare session cannot go ahead.",
         keys = listOf(
             NotificationKey(
                 key = "kincare.auntie.on_my_way",
                 title = "Your Auntie is on the way",
-                description = "When your Auntie is en route to your KinCare visit.",
+                description = "When your Auntie is en route to your KinCare session.",
                 allowedChannels = ALL,
             ),
             NotificationKey(
                 key = "kincare.auntie.arrived",
                 title = "Your Auntie has arrived",
-                description = "When your Auntie checks in at the start of a visit.",
+                description = "When your Auntie checks in at the start of a KinCare session.",
                 allowedChannels = ALL,
             ),
             NotificationKey(
@@ -109,8 +109,8 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             // below) on 2026-07-24 and is now a server-side alias.
             NotificationKey(
                 key = "kincare.unavailable",
-                title = "A visit can't go ahead",
-                description = "When a KinCare visit can't go ahead, for example when your Auntie can't get into your home.",
+                title = "A KinCare session can't go ahead",
+                description = "When a KinCare session can't go ahead, for example when your Auntie can't get into your home.",
                 allowedChannels = ALL,
             ),
         ),
@@ -123,7 +123,7 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "kintale.published",
                 title = "Your KinTale is ready",
-                description = "When your Auntie publishes the written report from a KinCare visit.",
+                description = "When your Auntie publishes the written report from a KinCare session.",
                 allowedChannels = ALL,
                 // Ruling on #2382 (2026-11-20): a required confirmation; email is
                 // always on and the household cannot turn it off. Text and push stay theirs.
@@ -187,12 +187,12 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
     CategoryDef(
         id = "schedule",
         title = "Upcoming Care",
-        description = "Reminders for KinCare visits coming up on your calendar.",
+        description = "Reminders for KinCare sessions coming up on your calendar.",
         keys = listOf(
             NotificationKey(
                 key = "kincare.upcoming.reminder",
-                title = "Reminder before your visit",
-                description = "A reminder before each KinCare visit on your schedule.",
+                title = "Reminder before your KinCare session",
+                description = "A reminder before each KinCare session on your schedule.",
                 allowedChannels = ALL,
             ),
         ),

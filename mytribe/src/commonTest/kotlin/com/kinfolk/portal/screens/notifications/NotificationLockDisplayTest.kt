@@ -397,7 +397,7 @@ class NotificationLockDisplayTest {
             householdDescription = household,
             allowedChannels = setOf(NotificationChannel.EMAIL),
         )
-        assertEquals("When you request a visit.", keyDescriptionLine(k("Kinfolk requested a KinCare visit.", "When you request a visit.")))
+        assertEquals("When you request a KinCare session.", keyDescriptionLine(k("Kinfolk requested a KinCare visit.", "When you request a KinCare session.")))
         assertEquals("Sent by an older server.", keyDescriptionLine(k("Sent by an older server.", null)))
         assertEquals("Sent by an older server.", keyDescriptionLine(k("Sent by an older server.", "  ")))
     }

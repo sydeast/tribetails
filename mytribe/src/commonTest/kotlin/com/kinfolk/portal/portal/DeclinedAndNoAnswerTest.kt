@@ -87,7 +87,7 @@ class DeclinedAndNoAnswerTest {
     fun `a call that ran out of time is told apart from a refusal`() {
         assertTrue(isNoAnswerError(IllegalStateException("DEADLINE_EXCEEDED")))
         assertTrue(isNoAnswerError(RuntimeException("wrapped", IllegalStateException("functions/deadline-exceeded"))))
-        assertFalse(isNoAnswerError(IllegalStateException("A new time is already waiting on your Auntie for this visit.")))
+        assertFalse(isNoAnswerError(IllegalStateException("A new time is already waiting on your Auntie for this KinCare session.")))
         assertFalse(isNoAnswerError(CancellationException("left the screen")))
     }
 

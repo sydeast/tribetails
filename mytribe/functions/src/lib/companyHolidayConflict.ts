@@ -143,7 +143,7 @@ export function findCompanyHolidayConflicts(
 
 /** One human-readable, fail-loud message naming every conflicting visit and date, never just the first. */
 export function formatCompanyHolidayConflictMessage(conflicts: readonly CompanyHolidayConflict[]): string {
-  const parts = conflicts.map((c) => `visit ${c.visitIndex + 1} (${c.dateIso}) falls on ${c.holidayName}`);
+  const parts = conflicts.map((c) => `KinCare session ${c.visitIndex + 1} (${c.dateIso}) falls on ${c.holidayName}`);
   return `This date is not available: ${parts.join('; ')}. The business is closed.`;
 }
 

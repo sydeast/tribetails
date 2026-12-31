@@ -147,7 +147,7 @@ describe('#1863: in Time Blocks mode the stored line names the window, never the
       bookingTime: '12:30 PM',
       householdBookingTime: 'Midday (11 AM to 3 PM)',
     });
-    expect(doc.description).toContain('3 visits starting Tue, Nov 17 at Midday (11 AM to 3 PM)');
+    expect(doc.description).toContain('3 KinCare sessions starting Tue, Nov 17 at Midday (11 AM to 3 PM)');
     expect(String(doc.description)).not.toContain('12:30');
   });
 });

@@ -533,7 +533,7 @@ export function InvoiceDetail() {
                         // the same empty key.
                         <tr key={item.lineId}>
                           <td className="svc">
-                            <b>{item.label || 'Visit'}</b>
+                            <b>{item.label || 'KinCare'}</b>
                             {/* Shown only when it adds something. A quantity of
                                 one just repeats the amount column, while a line
                                 billed 3 x $20 should not read as a bare $60. */}

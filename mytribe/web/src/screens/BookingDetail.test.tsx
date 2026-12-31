@@ -210,7 +210,7 @@ describe('BookingDetail: lookup', () => {
     expect(screen.getByText('CONFIRMED')).toBeInTheDocument();
   });
 
-  it('#1464: keeps its own link to Messages for this visit', async () => {
+  it('#1464: keeps its own link to Messages for this KinCare session', async () => {
     // The Schedule page lost its "Message your Auntie" button; the per-booking
     // link is where a household messages about a visit, so it must stay.
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
@@ -299,7 +299,7 @@ describe('BookingDetail: what the office told the household (#2030)', () => {
     { id: 'n9', kind: 'visitNote' as const, body: 'Treats are on the shelf.', createdAtMs: at(11), authorName: null },
     { id: 'request-accepted', kind: 'requestAccepted' as const, body: 'Booked. Bring the spare key.', createdAtMs: at(15), authorName: 'Syd' },
   ];
-  it('shows the accept note, the decline note and the visit note, each with what it is, who wrote it and when', async () => {
+  it('shows the accept note, the decline note and the KinCare session note, each with what it is, who wrote it and when', async () => {
     mocks.getMyHome.mockResolvedValue({ businessName: 'Test Business' });
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [], fromBusiness });
@@ -383,7 +383,7 @@ describe('BookingDetail: the notes you already wrote (#1283)', () => {
     renderScreen();
     expect(await within(await screen.findByTestId('saved-notes')).findByRole('button', { name: /try again/i })).toBeInTheDocument();
   });
-  it('asks for nothing on a visit with no booking envelope', async () => {
+  it('asks for nothing on a KinCare session with no booking envelope', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ batchId: null })] }));
     renderScreen();
     await screen.findByText(/linked to a booking yet/i);
@@ -490,7 +490,7 @@ describe('BookingDetail: request cancellation', () => {
     );
     renderScreen();
     const declined = await screen.findByTestId('cancel-declined');
-    expect(declined).toHaveTextContent(/keeping this visit/i);
+    expect(declined).toHaveTextContent(/keeping this KinCare session/i);
     expect(declined).toHaveTextContent('Inside the 48-hour window.');
     expect(screen.getByRole('button', { name: /Ask again/i })).toBeInTheDocument();
   });
@@ -504,15 +504,15 @@ describe('BookingDetail: request cancellation', () => {
     );
     const named = renderScreen();
     await waitFor(() =>
-      expect(screen.getByTestId('cancel-declined')).toHaveTextContent('Test Business is keeping this visit on the books.'),
+      expect(screen.getByTestId('cancel-declined')).toHaveTextContent('Test Business is keeping this KinCare session on the books.'),
     );
     expect(screen.getByTestId('cancel-declined')).not.toHaveTextContent(/Tribe Tails/);
     named.unmount();
     mocks.getMyHome.mockResolvedValue({ businessName: '' });
     renderScreen();
-    expect(await screen.findByTestId('cancel-declined')).toHaveTextContent('Your Auntie is keeping this visit on the books.');
+    expect(await screen.findByTestId('cancel-declined')).toHaveTextContent('Your Auntie is keeping this KinCare session on the books.');
   });
-  it('#438: says the visit is cancelled once the office accepted', async () => {
+  it('#438: says the KinCare session is cancelled once the office accepted', async () => {
     mocks.getMyBookings.mockResolvedValue(
       bookingsResult({
         recent: [
@@ -527,7 +527,7 @@ describe('BookingDetail: request cancellation', () => {
     );
     renderScreen();
     const accepted = await screen.findByTestId('cancel-accepted');
-    expect(accepted).toHaveTextContent(/this visit is cancelled/i);
+    expect(accepted).toHaveTextContent(/this KinCare session is cancelled/i);
     expect(accepted).toHaveTextContent('No charge for this one.');
     expect(screen.queryByRole('button', { name: /Request cancellation/i })).not.toBeInTheDocument();
   });
@@ -567,7 +567,7 @@ describe('BookingDetail: status timeline', () => {
     expect(timeline.getByText('In progress')).toBeInTheDocument();
   });
 
-  it('marks En route done and In progress current once the visit is active', async () => {
+  it('marks En route done and In progress current once the KinCare session is active', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ status: 'active' })] }));
     renderScreen();
     const timeline = await findTimeline();
@@ -598,14 +598,14 @@ describe('BookingDetail: reschedule request', () => {
   it('offers a real button, not the inert span it replaced', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     renderScreen();
-    const button = await screen.findByRole('button', { name: /reschedule visit/i });
+    const button = await screen.findByRole('button', { name: /reschedule KinCare/i });
     expect(button).toBeEnabled();
   });
   it('uses the booking wizard\'s day grid, not a raw date-time input (#1284)', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     expect(await within(form).findByRole('button', { name: /previous month/i })).toBeInTheDocument();
     expect(form.querySelector('input[type="datetime-local"]')).toBeNull();
@@ -617,10 +617,10 @@ describe('BookingDetail: reschedule request', () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     expect(await screen.findByText(/loading the days and times you can pick/i)).toBeInTheDocument();
   });
-  it('sends the chosen day and time on the Chicago clock, with the reason, and never touches the visit itself', async () => {
+  it('sends the chosen day and time on the Chicago clock, with the reason, and never touches the KinCare session itself', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     mocks.requestBookingReschedule.mockResolvedValue({
       ok: true,
@@ -631,7 +631,7 @@ describe('BookingDetail: reschedule request', () => {
     });
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     const day = await pickDay(user, form);
     await setTime(user, form, '1030');
@@ -663,7 +663,7 @@ describe('BookingDetail: reschedule request', () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await within(form).findByRole('button', { name: /previous month/i });
     const closedButtons = form.querySelectorAll('.mp-day.is-closed');
@@ -680,7 +680,7 @@ describe('BookingDetail: reschedule request', () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await setTime(user, form, '0200');
@@ -702,7 +702,7 @@ describe('BookingDetail: reschedule request', () => {
     mocks.requestBookingReschedule.mockResolvedValue({ ok: true, visitId: 'v1', proposedStartTimeMs: 0, proposedEndTimeMs: null, visit: null });
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     const day = await pickDay(user, form);
     expect(within(form).queryByLabelText(/^time$/i)).toBeNull();
@@ -719,7 +719,7 @@ describe('BookingDetail: reschedule request', () => {
     );
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
@@ -736,7 +736,7 @@ describe('BookingDetail: reschedule request', () => {
     renderScreen();
     const banner = await screen.findByTestId('reschedule-pending');
     expect(banner.textContent).toMatch(/new time requested/i);
-    expect(screen.queryByRole('button', { name: /reschedule visit/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reschedule KinCare/i })).toBeNull();
   });
   it('#1863: in Time Blocks mode the asked-for time reads as its window, never a clock', async () => {
     const pending = booking({
@@ -777,7 +777,7 @@ describe('BookingDetail: reschedule request', () => {
     );
     renderScreen();
     await screen.findByTestId('cancel-pending');
-    expect(screen.queryByRole('button', { name: /reschedule visit/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reschedule KinCare/i })).toBeNull();
   });
   it('#1298: a requested visit shows REQUESTED in the badge and a clock, not a green check, on the Status tile', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ status: 'requested' })] }));
@@ -808,7 +808,7 @@ describe('BookingDetail: reschedule request', () => {
     renderScreen();
     const banner = await screen.findByTestId('reschedule-declined');
     expect(banner.textContent).toMatch(/that morning is fully booked/i);
-    expect(screen.getByRole('button', { name: /reschedule visit/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /reschedule KinCare/i })).toBeEnabled();
   });
   it('#1920: drops the answer to a new-time ask once the booking is cancelled', async () => {
     const cancelled = booking({
@@ -830,17 +830,17 @@ describe('BookingDetail: reschedule request', () => {
     await screen.findByRole('heading', { name: 'Drop-in Visit' });
     expect(screen.queryByTestId('reschedule-accepted')).toBeNull();
   });
-  it('offers no reschedule control on a visit with no booking envelope', async () => {
+  it('offers no reschedule control on a KinCare session with no booking envelope', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ batchId: null })] }));
     renderScreen();
     await screen.findByRole('heading', { name: 'Drop-in Visit' });
-    expect(screen.queryByRole('button', { name: /reschedule visit/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reschedule KinCare/i })).toBeNull();
   });
   it('offers no reschedule control on a completed visit', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [booking({ status: 'completed' })] }));
     renderScreen();
     await screen.findByRole('heading', { name: 'Drop-in Visit' });
-    expect(screen.queryByRole('button', { name: /reschedule visit/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reschedule KinCare/i })).toBeNull();
   });
 });
 
@@ -849,7 +849,7 @@ describe('BookingDetail: reschedule request', () => {
  * `requestBookingReschedule` refuses a visit that has none yet. So the
  * household is not offered a control that can only fail; cancelling stays.
  */
-describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () => {
+describe('BookingDetail: a KinCare session whose start time the Auntie sets (#1098)', () => {
   const pending = () =>
     booking({ serviceType: 'Overnight', startTimeMs: null, startTimePending: true, requestedDate: '2026-10-09', status: 'requested' });
   it('shows the night and who sets the start, never "Time to be confirmed"', async () => {
@@ -865,7 +865,7 @@ describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () =
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [pending()] }));
     renderScreen();
     await screen.findByRole('heading', { name: 'Overnight' });
-    expect(screen.queryByRole('button', { name: /reschedule visit/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reschedule KinCare/i })).toBeNull();
     expect(screen.getByText('Your Auntie has not set the start time yet.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Request cancellation/i })).toBeEnabled();
   });
@@ -874,7 +874,7 @@ describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () =
       bookingsResult({ upcoming: [booking({ startTimePending: false, requestedDate: '2026-10-09' })] }),
     );
     renderScreen();
-    expect(await screen.findByRole('button', { name: /reschedule visit/i })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: /reschedule KinCare/i })).toBeEnabled();
     expect(screen.queryByText('Your Auntie has not set the start time yet.')).toBeNull();
   });
 });
@@ -889,7 +889,7 @@ describe('BookingDetail: #2211 a failed booking policy read', () => {
     mocks.getBookingPolicy.mockRejectedValue(new Error('unavailable'));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     const alert = await within(form).findByTestId('reschedule-policy-error');
     expect(alert).toHaveTextContent('We could not load the times you can pick.');
@@ -915,7 +915,7 @@ describe('BookingDetail: #1281 the ask shows the moment it resolves', () => {
     });
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
@@ -955,7 +955,7 @@ describe('BookingDetail: #1281 the ask shows the moment it resolves', () => {
   });
 });
 
-describe('BookingDetail: a visit that is over (#1285, #1303)', () => {
+describe('BookingDetail: a KinCare session that is over (#1285, #1303)', () => {
   const done = (overrides: Partial<GetMyBookingsResultLiveVisit> = {}) =>
     booking({
       status: 'completed',
@@ -1040,17 +1040,17 @@ describe('BookingDetail: a visit that is over (#1285, #1303)', () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [done({ kinTaleId: null, invoiceId: null })] }));
     mocks.getMyVisits.mockResolvedValue({ visits: [] });
     renderScreen();
-    expect(await screen.findByText(/Nothing has been sent for this visit yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing has been sent for this KinCare session yet/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /KinTale|invoice/ })).toBeNull();
   });
-  it('#1303: shows the visit replay when the session recorded a route', async () => {
+  it('#1303: shows the KinCare replay when the session recorded a route', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [done()] }));
     mocks.getMyVisits.mockResolvedValue({
       visits: [{ id: 'sess-1', status: 'COMPLETED', gpsSummary: { route: [{ lat: 1, lng: 2 }], distanceMeters: 900, durationSeconds: 600 } }],
     });
     renderScreen();
     expect(await screen.findByTestId('route-map')).toBeInTheDocument();
-    expect(screen.getByText('Visit Replay')).toBeInTheDocument();
+    expect(screen.getByText('KinCare Replay')).toBeInTheDocument();
   });
   it('#1303: a replay lookup that fails drops the replay and nothing else', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [done()] }));
@@ -1060,8 +1060,8 @@ describe('BookingDetail: a visit that is over (#1285, #1303)', () => {
     expect(screen.queryByTestId('route-map')).toBeNull();
   });
 });
-describe('BookingDetail: back to the tab the visit lives in (#1304)', () => {
-  it('names Past Visits from a completed visit and the default tab from an upcoming one', async () => {
+describe('BookingDetail: back to the tab the KinCare session lives in (#1304)', () => {
+  it('names Past KinCare from a completed visit and the default tab from an upcoming one', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [booking({ status: 'completed' })] }));
     const { unmount } = renderScreen();
     expect(await screen.findByRole('link', { name: /Back to Schedule/ })).toHaveAttribute('data-search', JSON.stringify({ tab: 'past' }));
@@ -1073,7 +1073,7 @@ describe('BookingDetail: back to the tab the visit lives in (#1304)', () => {
 });
 
 describe('BookingDetail: warm on open (#1504)', () => {
-  it('wakes addBookingNote once for a visit that can still take a note', async () => {
+  it('wakes addBookingNote once for a KinCare session that can still take a note', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     renderScreen();
     await screen.findByRole('heading', { name: 'Drop-in Visit' });
@@ -1106,7 +1106,7 @@ describe('BookingDetail: a send that got no answer (#1919)', () => {
     });
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
@@ -1121,7 +1121,7 @@ describe('BookingDetail: a send that got no answer (#1919)', () => {
     mocks.requestBookingReschedule.mockRejectedValue(new CallableTimeoutError('requestBookingReschedule'));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
@@ -1137,7 +1137,7 @@ describe('BookingDetail: a send that got no answer (#1919)', () => {
     mocks.requestBookingReschedule.mockRejectedValue(new Error('Only a requested or confirmed visit can ask for a new time.'));
     const user = userEvent.setup();
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    await user.click(await screen.findByRole('button', { name: /reschedule KinCare/i }));
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
@@ -1228,7 +1228,7 @@ describe('BookingDetail: a declined request (#2029)', () => {
     expect(screen.queryByText('Not yet assigned')).not.toBeInTheDocument();
   });
 
-  it('still reads CANCELLED on a visit that was cancelled, not declined', async () => {
+  it('still reads CANCELLED on a KinCare session that was cancelled, not declined', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ status: 'cancelled' })] }));
     renderScreen();
     expect(await screen.findByText('CANCELLED')).toBeInTheDocument();

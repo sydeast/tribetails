@@ -515,7 +515,7 @@ describe('#2246 the send takes its due date from the Business Settings terms', (
       date: '2026-11-19',
       dueDate: '2026-11-21',
       termsCode: 'net_3_after_last_visit',
-      terms: 'Due 3 days after the last visit',
+      terms: 'Due 3 days after the last KinCare session',
     });
   });
   it('a due date picked by hand that has passed refuses the send: nothing written, nobody told', async () => {

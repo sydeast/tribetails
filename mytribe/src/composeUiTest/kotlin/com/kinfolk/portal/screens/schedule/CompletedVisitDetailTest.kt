@@ -105,6 +105,6 @@ class CompletedVisitDetailTest {
         show(fake)
         onNodeWithText("Read the KinTale").assertDoesNotExist()
         onNodeWithText("See the invoice").assertDoesNotExist()
-        onNodeWithText("Nothing has been sent for this visit yet.").assertIsDisplayed()
+        onNodeWithText("Nothing has been sent for this KinCare session yet.").assertIsDisplayed()
     }
 }

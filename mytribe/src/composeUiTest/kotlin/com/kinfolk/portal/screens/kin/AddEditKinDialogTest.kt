@@ -274,7 +274,7 @@ class AddEditKinDialogTest {
     @Test
     fun edit_refusedDelete_staysOpenAndShowsTheServerSentence() = runComposeUiTest {
         var closed = false
-        val refusal = "Biscuit has visits on file, so this profile cannot be deleted from here."
+        val refusal = "Biscuit has KinCare on file, so this profile cannot be deleted from here."
         setThemedContent {
             AddEditKinDialog(
                 initial = kin(KinStatus.Active),
@@ -415,7 +415,7 @@ class AddEditKinDialogTest {
         waitForIdle()
         onNodeWithText("Request removal").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Ask to have Biscuit removed? Visits, invoices and KinTales on file are kept.").assertExists()
+        onNodeWithText("Ask to have Biscuit removed? KinCare, invoices and KinTales on file are kept.").assertExists()
         onNodeWithText("Reason (optional)").assertExists()
         onNodeWithText("Never mind").performScrollTo().performClick()
         waitForIdle()
@@ -488,7 +488,7 @@ class AddEditKinDialogTest {
                 removalOptions = {
                     KinRemovalOptions(
                         canDelete = false,
-                        request = request(status = "declined", resolvedAtMs = nov3, note = "Biscuit has a visit booked next week."),
+                        request = request(status = "declined", resolvedAtMs = nov3, note = "Biscuit has a KinCare session booked next week."),
                     )
                 },
                 onDelete = { null },
@@ -496,7 +496,7 @@ class AddEditKinDialogTest {
             )
         }
         waitForIdle()
-        onNodeWithText("Removal declined on ${removalDateLabel(nov3)}. Biscuit has a visit booked next week.").assertExists()
+        onNodeWithText("Removal declined on ${removalDateLabel(nov3)}. Biscuit has a KinCare session booked next week.").assertExists()
         onNodeWithText("Request removal").assertExists()
     }
 

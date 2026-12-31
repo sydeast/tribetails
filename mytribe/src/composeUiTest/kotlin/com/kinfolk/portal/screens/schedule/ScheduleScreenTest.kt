@@ -35,7 +35,7 @@ class ScheduleScreenTest {
                     add(buildJsonObject {
                         put("id", "done-$i")
                         put("status", "completed")
-                        put("title", "Past visit $i")
+                        put("title", "Past KinCare session $i")
                         put("startTimeMs", 1_780_000_000_000L - i * 86_400_000L)
                     })
                 }
@@ -43,11 +43,11 @@ class ScheduleScreenTest {
         })
         setThemedContent { ScheduleScreen("The Foster", "3", PortalApi(fake), com.kinfolk.portal.firebase.FakeFirestoreClient()) }
         waitForIdle()
-        onAllNodesWithText("Past visit 9").assertCountEquals(1)
-        onAllNodesWithText("Past visit 10").assertCountEquals(0)
+        onAllNodesWithText("Past KinCare session 9").assertCountEquals(1)
+        onAllNodesWithText("Past KinCare session 10").assertCountEquals(0)
         onNodeWithTag("past-all-history").performScrollTo().performClick()
         waitForIdle()
-        onAllNodesWithText("Past visit 11").assertCountEquals(1)
+        onAllNodesWithText("Past KinCare session 11").assertCountEquals(1)
         onAllNodesWithTag("past-all-history").assertCountEquals(0)
     }
 
@@ -62,7 +62,7 @@ class ScheduleScreenTest {
                     add(buildJsonObject {
                         put("id", "done-$i")
                         put("status", "completed")
-                        put("title", "Past visit $i")
+                        put("title", "Past KinCare session $i")
                         put("startTimeMs", 1_780_000_000_000L - i * 86_400_000L)
                     })
                 }
@@ -70,7 +70,7 @@ class ScheduleScreenTest {
         })
         setThemedContent { ScheduleScreen("The Foster", "3", PortalApi(fake), com.kinfolk.portal.firebase.FakeFirestoreClient()) }
         waitForIdle()
-        onAllNodesWithText("Past visit 9").assertCountEquals(1)
+        onAllNodesWithText("Past KinCare session 9").assertCountEquals(1)
         onAllNodesWithTag("past-all-history").assertCountEquals(0)
     }
 
@@ -228,7 +228,7 @@ class ScheduleScreenTest {
         waitForIdle()
         // The "Good to know" aside with its recurring-visit shortcut is always present.
         onNodeWithText("Good to know").assertIsDisplayed()
-        onNodeWithText("Set up a recurring visit").assertIsDisplayed()
+        onNodeWithText("Set up a recurring KinCare").assertIsDisplayed()
     }
 
     @Test
@@ -254,7 +254,7 @@ class ScheduleScreenTest {
         }
         waitForIdle()
         onNodeWithText("Good to know").assertIsDisplayed()
-        onNodeWithText("Set up a recurring visit").assertIsDisplayed()
+        onNodeWithText("Set up a recurring KinCare").assertIsDisplayed()
         onNodeWithText("Message Auntie", substring = true, ignoreCase = true).assertDoesNotExist()
         onNodeWithText("Message your Auntie", substring = true, ignoreCase = true).assertDoesNotExist()
     }
@@ -288,7 +288,7 @@ class ScheduleScreenTest {
             ScheduleScreen("The Foster", "3", PortalApi(fake), com.kinfolk.portal.firebase.FakeFirestoreClient())
         }
         waitForIdle()
-        onNodeWithText("2 visits").assertIsDisplayed()
+        onNodeWithText("2 KinCare sessions").assertIsDisplayed()
     }
 
     @Test

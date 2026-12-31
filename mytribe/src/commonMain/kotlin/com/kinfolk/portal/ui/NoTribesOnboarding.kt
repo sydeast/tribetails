@@ -49,13 +49,13 @@ fun NoTribesOnboarding(onMessageAuntie: () -> Unit = {}) {
                 )
                 Spacer(Modifier.height(KinfolkSpacing.xs))
                 Text(
-                    text = "We're so glad you're here. Your Auntie is putting the final touches on your Tribe. Once you're set up, this is where you'll find live visits, KinTales, schedules, and everything that keeps your Kin happy.",
+                    text = "We're so glad you're here. Your Auntie is putting the final touches on your Tribe. Once you're set up, this is where you'll find live KinCare, KinTales, schedules, and everything that keeps your Kin happy.",
                     style = type.sansBody,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(KinfolkSpacing.s))
                 Text(
-                    text = "If you've got questions or need help getting started, send your Auntie a message and she'll get you sorted.",
+                    text = "If you've got questions or need help getting started, send your Auntie a message and they'll get you sorted.",
                     style = type.sansBody.copy(color = KinfolkBrand.NavySoft),
                     textAlign = TextAlign.Center,
                 )

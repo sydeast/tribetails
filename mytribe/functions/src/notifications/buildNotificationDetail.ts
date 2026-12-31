@@ -412,7 +412,7 @@ function confirmLine(f: Facts): string {
     const day = [text(next.weekday), text(next.date)].filter((s) => s !== '').join(', ');
     const when = whenOf(day, text(next.time));
     const subject = visitSubject(f);
-    const tail = when ? `${count} visits starting ${when}` : `${count} visits`;
+    const tail = when ? `${count} KinCare sessions starting ${when}` : `${count} KinCare sessions`;
     return subject ? `${subject}, ${tail}` : capitalize(tail);
   }
   return visitLine(f);

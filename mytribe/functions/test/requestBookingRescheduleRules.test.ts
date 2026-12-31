@@ -81,7 +81,7 @@ describe('requestBookingReschedule: business hours (#1284)', () => {
     const ctx = ctxWith({ businessHours: HOURS, timeZone: ZONE });
     await expect(ask({ proposedStartTimeMs: chicago('Sunday', '10:00') })).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'We are closed on Sundays. Pick another day for this visit.',
+      message: 'We are closed on Sundays. Pick another day for this KinCare session.',
     });
     expect(ctx.writes).toHaveLength(0);
   });
@@ -126,7 +126,7 @@ describe('requestBookingReschedule: business hours (#1284)', () => {
     );
     await expect(ask({ proposedStartTimeMs: chicago('Sunday', '20:00') })).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'We are closed on Sundays. Pick another day for this visit.',
+      message: 'We are closed on Sundays. Pick another day for this KinCare session.',
     });
     expect(ctx.writes.some((w) => w.path === VISIT)).toBe(false);
   });
@@ -170,7 +170,7 @@ describe('requestBookingReschedule: time blocks (#1284)', () => {
     ctxWith(blockSettings);
     await expect(ask({ proposedStartTimeMs: chicago('Tuesday', '14:00'), timeBlockId: 'morning' })).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'That visit time is outside Morning (8 AM to 12 PM). Pick the block again.',
+      message: 'That time is outside Morning (8 AM to 12 PM). Pick the block again.',
     });
   });
   it('#1863: the refusal names the block as its 12-hour window, never its stored 24-hour bounds', async () => {
@@ -190,7 +190,7 @@ describe('requestBookingReschedule: time blocks (#1284)', () => {
   it('still refuses a closed weekday for a block', async () => {
     ctxWith(blockSettings);
     await expect(ask({ proposedStartTimeMs: chicago('Sunday', '08:00'), timeBlockId: 'morning' })).rejects.toMatchObject({
-      message: 'We are closed on Sundays. Pick another day for this visit.',
+      message: 'We are closed on Sundays. Pick another day for this KinCare session.',
     });
   });
   it('stores a null block for a clock time', async () => {

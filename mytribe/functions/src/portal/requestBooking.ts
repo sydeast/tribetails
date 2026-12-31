@@ -819,7 +819,7 @@ export function assertVisitBookingMode(
     throw new HttpsError(
       'invalid-argument',
       // #1863: the household reads a block as its window, 12-hour (#1828), never `11:00-15:00`.
-      `That visit time is outside ${blockWindowText(block)}. Pick the block again.`,
+      `That time is outside ${blockWindowText(block)}. Pick the block again.`,
     );
   }
   // #596: a block whose OWN times will not parse is a server-side defect, not a
@@ -1129,7 +1129,7 @@ export async function requestBookingHandler(
     if (args.visits.length > MAX_VISITS_PER_REQUEST) {
       throw new HttpsError(
         'invalid-argument',
-        `A booking request can carry at most ${MAX_VISITS_PER_REQUEST} visits. Send fewer dates or fewer KinCares per day.`,
+        `A booking request can carry at most ${MAX_VISITS_PER_REQUEST} KinCare sessions. Send fewer dates or fewer KinCare sessions per day.`,
       );
     }
 
@@ -1147,7 +1147,7 @@ export async function requestBookingHandler(
     planned.forEach((v) => {
       if (v.kind !== 'timed') return;
       if (v.startTimeMs < now - 60_000) {
-        throw new HttpsError('invalid-argument', 'Visit startTime must be in the future.');
+        throw new HttpsError('invalid-argument', 'Every KinCare session has to start in the future.');
       }
       if (v.endTimeMs && v.endTimeMs <= v.startTimeMs) {
         throw new HttpsError('invalid-argument', 'endTime must be after startTime.');

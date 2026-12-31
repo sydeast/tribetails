@@ -108,13 +108,13 @@ export async function requestBookingRescheduleHandler(
 
   const now = Date.now();
   if (args.proposedStartTimeMs <= now) {
-    throw new HttpsError('invalid-argument', 'Pick a time in the future for the new visit.');
+    throw new HttpsError('invalid-argument', 'Pick a time in the future.');
   }
   if (args.proposedStartTimeMs > now + MAX_LEAD_MS) {
     throw new HttpsError('invalid-argument', 'Pick a new time within the next year.');
   }
   if (args.proposedEndTimeMs != null && args.proposedEndTimeMs <= args.proposedStartTimeMs) {
-    throw new HttpsError('invalid-argument', 'The new visit has to end after it starts.');
+    throw new HttpsError('invalid-argument', 'The new time has to end after it starts.');
   }
 
   const { kinfolkId } = await resolveKinfolkAccess(
@@ -127,7 +127,7 @@ export async function requestBookingRescheduleHandler(
     `families/${kinfolkId}/bookings/${args.batchId}/kinCares/${args.visitId}`,
   );
   const snap = await visitRef.get();
-  if (!snap.exists) throw new HttpsError('not-found', 'Visit not found.');
+  if (!snap.exists) throw new HttpsError('not-found', 'That KinCare session was not found.');
   const data = snap.data() as {
     status?: string;
     rescheduleRequestStatus?: string;
@@ -152,13 +152,13 @@ export async function requestBookingRescheduleHandler(
   if (!RESCHEDULABLE.has(data.status ?? '')) {
     throw new HttpsError(
       'failed-precondition',
-      'Only a requested or confirmed visit can ask for a new time.',
+      'Only a requested or confirmed KinCare session can ask for a new time.',
     );
   }
   if (data.rescheduleRequestStatus === 'pending') {
     throw new HttpsError(
       'already-exists',
-      `A new time is already waiting on ${businessLabel(await loadBusinessName('requestBookingReschedule'))} for this visit.`,
+      `A new time is already waiting on ${businessLabel(await loadBusinessName('requestBookingReschedule'))} for this KinCare session.`,
     );
   }
 
@@ -169,7 +169,7 @@ export async function requestBookingRescheduleHandler(
   if (cancelRequestStatusOf(data as Record<string, unknown>) === 'pending') {
     throw new HttpsError(
       'failed-precondition',
-      `A cancellation is already waiting on ${businessLabel(await loadBusinessName('requestBookingReschedule'))} for this visit. Wait for their answer before asking for a new time.`,
+      `A cancellation is already waiting on ${businessLabel(await loadBusinessName('requestBookingReschedule'))} for this KinCare session. Wait for their answer before asking for a new time.`,
     );
   }
   // Omitted end: keep the visit's current length. A visit with no end time on

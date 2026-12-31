@@ -118,7 +118,7 @@ describe('Home, signal lost with the tab open', () => {
 
   it('gives the live-visit slot a cue rather than silently omitting it', () => {
     renderOffline();
-    expect(screen.getByText(/we can.t check whether a visit is under way right now/i)).toBeInTheDocument();
+    expect(screen.getByText(/we can.t check whether KinCare is under way right now/i)).toBeInTheDocument();
   });
 });
 
@@ -165,7 +165,7 @@ function pendingOvernight() {
   };
 }
 
-describe('Home, a visit whose start time the Auntie sets (#1098)', () => {
+describe('Home, a KinCare session whose start time the Auntie sets (#1098)', () => {
   it('lists it on its night with who sets the start, never a made-up time', async () => {
     mocks.getMyHome.mockResolvedValue({ displayName: 'TEST SANDBOX', businessName: 'Tribe Tails Pet Care', portal: { home: [] } });
     mocks.getMyAccount.mockResolvedValue({ displayName: 'Casey QA', email: 'casey.qa@example.com', impersonated: false });
@@ -232,15 +232,15 @@ describe('Home is the dashboard (#1412)', () => {
     // jsdom cannot lay out CSS grid `order`, so the DOM order is the state
     // carrier: the single phone column follows it.
     expect(quick.compareDocumentPosition(upNext) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText(/Book a visit/)).toBeInTheDocument();
+    expect(screen.getByText(/Book KinCare/)).toBeInTheDocument();
   });
 
-  it('Quick start keeps one button, Book a visit (#1460)', async () => {
+  it('Quick start keeps one button, Book KinCare (#1460)', async () => {
     await renderEmptyHome();
     const card = screen.getByText('Quick start').closest('section')!;
     const links = card.querySelectorAll('a');
     expect(links).toHaveLength(1);
-    expect(links[0]).toHaveTextContent('Book a visit');
+    expect(links[0]).toHaveTextContent('Book KinCare');
     expect(links[0]).toHaveAttribute('data-to', '/schedule/book');
     expect(screen.queryByText(/Message your Auntie/)).toBeNull();
     expect(screen.queryByText(/View invoices/)).toBeNull();

@@ -318,7 +318,7 @@ type Doc = Record<string, unknown> | null;
  * KinCare list cannot name. A card detail drops it (`buildNotificationDetail`):
  * "Service: visit" tells the operator nothing.
  */
-export const SERVICE_FALLBACK_WORD = 'visit';
+export const SERVICE_FALLBACK_WORD = 'KinCare';
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';

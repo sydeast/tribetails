@@ -148,7 +148,7 @@ private fun EnvelopeBody(
             }
         }
 
-        Text("Visits", style = type.heritageSection)
+        Text("KinCare sessions", style = type.heritageSection)
         envelope.kinCares.forEach { kc ->
             KinCareRow(kc, onClick = { onOpenKinCare(kc.id) })
         }
@@ -163,7 +163,7 @@ private fun KinCareRow(kc: Booking, onClick: () -> Unit) {
         contentPadding = PaddingValues(KinfolkSpacing.l),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(com.kinfolk.portal.util.visitTitle(kc.title, kc.serviceLabel) ?: "Visit", style = type.heritageTitle)
+            Text(com.kinfolk.portal.util.visitTitle(kc.title, kc.serviceLabel) ?: "KinCare", style = type.heritageTitle)
             Text(bookingWhenLabel(kc, withDate = true), style = type.sansLabel)
             val parts = listOfNotNull(
                 kc.auntieDisplayName,
@@ -177,7 +177,7 @@ private fun KinCareRow(kc: Booking, onClick: () -> Unit) {
 }
 
 private fun visitCountLabel(count: Int): String =
-    if (count == 1) "1 visit" else "$count visits"
+    if (count == 1) "1 KinCare session" else "$count KinCare sessions"
 
 private fun patternLabel(pattern: String?): String = when (pattern) {
     "weekly" -> "Repeating Schedule"

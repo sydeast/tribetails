@@ -121,7 +121,7 @@ describe('paying an invoice by card (real payInvoice, Stripe test mode, real web
   it('#1194 pays a pending invoice through Stripe checkout and reads paid after the webhook lands', () => {
     cy.signInReal();
     cy.visit(`/invoices/${INVOICE_ID}`);
-    cy.get('.doc-status .chip', { timeout: BUDGET_MS.RENDER }).should('have.text', 'PENDING');
+    cy.get('.doc-status .chip', { timeout: BUDGET_MS.RENDER }).should('have.text', 'OPEN');
 
     cy.contains('button', 'Pay with Credit Card').click();
 
@@ -205,7 +205,7 @@ describe('paying an invoice by card (real payInvoice, Stripe test mode, real web
       // that lets those through lives inside the cy.origin block above: the
       // browser must not be left on Stripe's page while the CLI works.
       cy.visit(`/invoices/${INVOICE_ID}`);
-      cy.get('.doc-status .chip', { timeout: BUDGET_MS.RENDER }).should('have.text', 'PENDING');
+      cy.get('.doc-status .chip', { timeout: BUDGET_MS.RENDER }).should('have.text', 'OPEN');
 
       // Stripe takes the test card for that session (see the header: the
       // hosted form does not draw for Cypress). The task refuses anything but

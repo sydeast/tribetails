@@ -1319,7 +1319,7 @@ internal fun clinicAlreadyOnList(name: String, clinics: List<VetClinic>): Boolea
  * callable. Loads on screen entry (LaunchedEffect, not VM-init). Fail-loud: load
  * and per-member save errors surface inline.
  *
- * Four toggles are shown: "Can edit pets" (kin_edit), "Home access"
+ * Four toggles are shown: "Can edit Kin" (kin_edit), "Home access"
  * (home_access), "Direct messaging" (messaging_direct) and "Billing"
  * (billing_full). Billing is here per the operator ruling: "Primary kinfolk is
  * allowed to set the permissions of the secondary, including billing if they
@@ -1422,7 +1422,7 @@ private fun MemberPermissionRow(
         Text(subParts.joinToString(" · "), style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
 
         AccessToggleRow(
-            label = "Can edit pets",
+            label = "Can edit Kin",
             value = canEditPets,
             onChange = { canEditPets = it },
         )
@@ -1563,7 +1563,7 @@ private fun SecondaryInviteCard(
             emailProblem?.let { Text(it, style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral)) }
             KinField(value = role, onValueChange = { role = it }, label = "Their role (e.g. Co-Parent, Sister)", fieldTestTag = "invite-role", modifier = Modifier.fillMaxWidth())
             AccessToggleRow(
-                label = "Can edit pets",
+                label = "Can edit Kin",
                 value = canEditPets,
                 onChange = { canEditPets = it },
             )

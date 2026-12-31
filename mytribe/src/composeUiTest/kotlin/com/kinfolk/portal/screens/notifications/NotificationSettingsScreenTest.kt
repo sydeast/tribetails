@@ -84,7 +84,7 @@ class NotificationSettingsScreenTest {
         // Titles are the shipped KINFOLK_CATEGORIES titles. The schedule category
         // shows its relabeled "Schedule Reminders" title because the relabel flag
         // defaults on (D12).
-        sectionHead("Visit Updates").assertExists()
+        sectionHead("KinCare Updates").assertExists()
         sectionHead("KinTales").assertExists()
         sectionHead("Invoices & Payments").assertExists()
         sectionHead("Schedule Reminders").assertExists()
@@ -109,7 +109,7 @@ class NotificationSettingsScreenTest {
             .map { it.config[SemanticsProperties.TestTag].removePrefix("notif-jump-") }
         // #1874: the fallback lists Messages, as the live catalog does.
         assertEquals(listOf("visit", "kintale", "messages", "invoice", "schedule", "home", "marketing"), chips)
-        onNodeWithTag("notif-jump-visit").assertTextEquals("Visit Updates")
+        onNodeWithTag("notif-jump-visit").assertTextEquals("KinCare Updates")
         onNodeWithTag("notif-jump-schedule").assertTextEquals("Schedule Reminders")
         onNodeWithTag("notif-jump-marketing").assertTextEquals("Newsletters & Community")
         // The first section is current until a chip is tapped.
@@ -240,7 +240,7 @@ class NotificationSettingsScreenTest {
         // The editor itself is gone too, so there is nothing to edit into the
         // empty state either.
         onNodeWithText("Marketing Opt-Ins").assertDoesNotExist()
-        onNodeWithText("Visit Updates").assertDoesNotExist()
+        onNodeWithText("KinCare Updates").assertDoesNotExist()
         assertTrue(
             fake.calls.none { it.first == "saveMyNotificationPrefs" },
             "a failed load must never reach the save callable",
@@ -266,10 +266,10 @@ class NotificationSettingsScreenTest {
         // #1554: the description is no text line in the card; the title's
         // info tip carries it as its content description.
         onNodeWithText(
-            "Reminders before upcoming and pending visits on your calendar.",
+            "Reminders before upcoming and pending KinCare sessions on your calendar.",
         ).assertDoesNotExist()
         onNodeWithContentDescription(
-            "Reminders before upcoming and pending visits on your calendar.",
+            "Reminders before upcoming and pending KinCare sessions on your calendar.",
         ).assertExists()
         onNodeWithText("Upcoming Care").assertDoesNotExist()
     }
@@ -295,7 +295,7 @@ class NotificationSettingsScreenTest {
             put("categories", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "visit")
-                    put("title", "Visit Updates")
+                    put("title", "KinCare Updates")
                     put("description", "Real-time status")
                     put("keys", buildJsonArray {
                         add(buildJsonObject {
@@ -332,7 +332,7 @@ class NotificationSettingsScreenTest {
             put("categories", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "visit")
-                    put("title", "Visit Updates")
+                    put("title", "KinCare Updates")
                     put("description", "Real-time status")
                     put("keys", buildJsonArray {
                         add(buildJsonObject {
@@ -374,7 +374,7 @@ class NotificationSettingsScreenTest {
             put("categories", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "visit")
-                    put("title", "Visit Updates")
+                    put("title", "KinCare Updates")
                     put("description", "Real-time status")
                     put("keys", buildJsonArray {
                         add(buildJsonObject {
@@ -503,7 +503,7 @@ class NotificationSettingsScreenTest {
             put("categories", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "visit")
-                    put("title", "Visit Updates")
+                    put("title", "KinCare Updates")
                     put("description", "Check ins and visit notices.")
                     put("keys", buildJsonArray {
                         add(buildJsonObject {
@@ -700,7 +700,7 @@ class NotificationSettingsScreenTest {
             put("categories", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "visit")
-                    put("title", "Visit Updates")
+                    put("title", "KinCare Updates")
                     put("description", "Check ins.")
                     put("keys", buildJsonArray {
                         add(buildJsonObject {
@@ -750,7 +750,7 @@ class NotificationSettingsScreenTest {
             put("categories", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "visit")
-                    put("title", "Visit Updates")
+                    put("title", "KinCare Updates")
                     put("description", "Check ins.")
                     put("keys", buildJsonArray {
                         add(buildJsonObject {
@@ -758,7 +758,7 @@ class NotificationSettingsScreenTest {
                             put("title", "KinCare updated or change requested")
                             put("description", "Kinfolk/Auntie updated, deleted, or requested changes to KinCare.")
                             put("householdDescription", "When a KinCare visit on your schedule is changed.")
-                            put("householdTitle", "A visit on your schedule changed")
+                            put("householdTitle", "A KinCare session on your schedule changed")
                             put("allowedChannels", buildJsonArray { add("email") })
                             put("required", buildJsonArray { })
                             put("lockedChannels", buildJsonArray { })
@@ -774,7 +774,7 @@ class NotificationSettingsScreenTest {
         onNodeWithText("When a KinCare visit on your schedule is changed.").assertExists()
         onNodeWithText("Kinfolk/Auntie updated, deleted, or requested changes to KinCare.").assertDoesNotExist()
         // #1372: the title is the household's too, not the operator's.
-        onNodeWithText("A visit on your schedule changed").assertExists()
+        onNodeWithText("A KinCare session on your schedule changed").assertExists()
         onNodeWithText("KinCare updated or change requested").assertDoesNotExist()
     }
 

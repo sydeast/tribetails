@@ -117,11 +117,11 @@ describe('requestBookingCancellationHandler', () => {
     const { requestBookingCancellationHandler } = await import('../src/portal/requestBookingCancellation');
     mocks.dbFn.mockReturnValue(buildDbMock({ docs: { ...docs, 'business_settings/business_settings': { businessName: 'Test Business' } } }).db);
     await expect(requestBookingCancellationHandler(CALLER)).rejects.toMatchObject({
-      message: expect.stringContaining('already waiting on Test Business for this visit'),
+      message: expect.stringContaining('already waiting on Test Business for this KinCare session'),
     });
     mocks.dbFn.mockReturnValue(buildDbMock({ docs }).db);
     await expect(requestBookingCancellationHandler(CALLER)).rejects.toMatchObject({
-      message: expect.stringContaining('already waiting on your Auntie for this visit'),
+      message: expect.stringContaining('already waiting on your Auntie for this KinCare session'),
     });
   });
   it('#1299: a DECLINED reschedule ask does not block a cancellation', async () => {

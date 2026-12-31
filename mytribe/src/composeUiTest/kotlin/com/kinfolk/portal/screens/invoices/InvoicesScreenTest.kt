@@ -54,7 +54,7 @@ class InvoicesScreenTest {
                     put("isPaid", false)
                     put("status", "open")
                     put("client", "Buddy (Nora)")
-                    put("dueDate", "Sep 17, 2999") // #1976: not past due, so the chip reads PENDING
+                    put("dueDate", "Sep 17, 2999") // #1976: not past due, so the chip reads OPEN
                 })
             })
             put("paid", buildJsonArray {
@@ -81,7 +81,7 @@ class InvoicesScreenTest {
         onNodeWithText("Invoice with no number").assertIsDisplayed()
         onNodeWithText("inv_1731000000000_ab12cd", substring = true).assertDoesNotExist()
         onNodeWithText("Invoice #1000").assertDoesNotExist()
-        onNodeWithText("PENDING").assertIsDisplayed()
+        onNodeWithText("OPEN").assertIsDisplayed()
         onNodeWithText("PAID").assertIsDisplayed()
         onNodeWithText("Pay \$120.00").assertIsDisplayed()
     }

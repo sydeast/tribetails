@@ -30,7 +30,7 @@ const DISMISS_KEY = 'mytribe.a2hs.dismissed';
  * card (PushPrompt.tsx, #1808), so both places say it in the same words.
  */
 export const IPHONE_PUSH_NOTE =
-  'An iPhone will not send you a visit update from a Safari tab, only from the app on your home screen.';
+  'An iPhone will not send you a KinCare update from a Safari tab, only from the app on your home screen.';
 
 export function AddToHomeScreen() {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
@@ -82,7 +82,7 @@ export function AddToHomeScreen() {
         <div className="ico">{'\u{1F4F1}'}</div>
         <div>
           <b>Keep MyTribe on your home screen</b>
-          <p>One tap to check on your pets, just like any app.</p>
+          <p>One tap to check on your Kin, just like any app.</p>
         </div>
       </div>
 

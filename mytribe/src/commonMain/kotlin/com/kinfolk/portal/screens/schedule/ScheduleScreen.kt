@@ -234,10 +234,10 @@ fun ScheduleScreen(
                 if (replayCandidates.isNotEmpty()) {
                     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(KinfolkSpacing.m)) {
                         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.m)) {
-                            SectLabel("VISIT REPLAYS")
+                            SectLabel("KINCARE REPLAYS")
                             replayCandidates.forEach { v ->
                                 Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
-                                    Text(v.serviceLabel ?: "KinCare Visit", style = type.heritageTitle)
+                                    Text(v.serviceLabel ?: "KinCare", style = type.heritageTitle)
                                     // #2214: the departure on the business's clock, never the raw
                                     // stored time and never the scheduled start.
                                     com.kinfolk.portal.util.replayDepartedLabel(
@@ -266,12 +266,12 @@ fun ScheduleScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                         Text("Good to know", style = type.heritageSection)
                         KinGhostButton(
-                            label = "Set up a recurring visit",
+                            label = "Set up a recurring KinCare",
                             onClick = onOpenRecurring,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            "Your Auntie confirms each week of a recurring visit before it is booked.",
+                            "Your Auntie confirms each week of a recurring KinCare before it is booked.",
                             style = type.sansMeta,
                         )
                     }
@@ -410,7 +410,7 @@ private fun PastVisitsCard(
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(KinfolkSpacing.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { SectLabel("PAST VISITS") }
+                Box(Modifier.weight(1f)) { SectLabel("PAST KINCARE") }
                 if (data != null && data.recent.size > PAST_FIRST_ROWS && !allHistory) {
                     val type = LocalKinfolkTypography.current
                     Text(
@@ -427,8 +427,8 @@ private fun PastVisitsCard(
             when {
                 data == null -> Spacer(Modifier.height(KinfolkSpacing.s))
                 data.recent.isEmpty() -> CardEmpty(
-                    title = "No past visits",
-                    message = "Completed visits will live here.",
+                    title = "No past KinCare",
+                    message = "Completed KinCare will live here.",
                 )
                 else -> pastRows(data.recent, allHistory).forEachIndexed { i, b ->
                     if (i > 0) RowDivider()
@@ -490,7 +490,7 @@ private fun VisitRow(b: Booking, index: Int, onClick: (() -> Unit)? = null) {
                 )
             } else if (b.cancelRequestStatus == CancelRequestStatus.Declined) {
                 Text(
-                    "Cancellation declined. This visit is still on.",
+                    "Cancellation declined. This KinCare session is still on.",
                     style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
                 )
             }
@@ -518,7 +518,7 @@ private fun EnvelopeRow(kinCares: List<Booking>, index: Int, onClick: () -> Unit
         KinCalendarBadge(next?.let { bookingCalendarBadge(it) }, accent = VisitAccents[index % VisitAccents.size])
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(head?.serviceLabel ?: com.kinfolk.portal.util.visitTitle(head?.title, null) ?: "Booking", style = type.sansBody.copy(fontWeight = FontWeight.SemiBold))
-            Text("$count visits", style = type.sansLabel.copy(color = KinfolkBrand.KinTeal))
+            Text("$count KinCare sessions", style = type.sansLabel.copy(color = KinfolkBrand.KinTeal))
             Text("Next ${next?.let { bookingWhenLabel(it) }.orEmpty()}", style = type.sansMeta)
         }
         KinTintPill("ENVELOPE", KinfolkBrand.KinTeal)
@@ -582,7 +582,7 @@ private fun RequestBookingDialog(
     onSubmit: (serviceType: String, notes: String) -> Unit,
 ) {
     val type = LocalKinfolkTypography.current
-    var service by remember { mutableStateOf("Drop-in Visit") }
+    var service by remember { mutableStateOf("Drop-in") }
     var notes by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -590,7 +590,7 @@ private fun RequestBookingDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                 Text(
-                    "Tell your Auntie what you need. She'll review and confirm a time.",
+                    "Tell your Auntie what you need. They'll review and confirm a time.",
                     style = type.sansBody,
                 )
                 KinField(
@@ -649,7 +649,7 @@ private fun LiveVisitCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             Text(
-                if (arrived) "VISIT IN PROGRESS" else "ON THE WAY",
+                if (arrived) "KINCARE IN PROGRESS" else "ON THE WAY",
                 style = type.sansMeta.copy(color = white),
             )
             Text(
@@ -660,7 +660,7 @@ private fun LiveVisitCard(
                 listOfNotNull(
                     kin?.let { if (arrived) "With $it" else "To $it" },
                     com.kinfolk.portal.util.visitTitle(booking.title, booking.serviceLabel),
-                ).joinToString(" \u2022 ").ifBlank { "Your visit" },
+                ).joinToString(" \u2022 ").ifBlank { "Your KinCare session" },
                 style = type.sansBody.copy(color = white),
             )
             // The live map is the visit's own walk, so it starts on arrival.

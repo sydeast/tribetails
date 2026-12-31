@@ -146,7 +146,7 @@ export async function getBookingNotesHandler(
   const parentRef = db().doc(`families/${kinfolkId}/bookings/${args.batchId}`);
   const visitRef = parentRef.collection('kinCares').doc(args.visitId);
   const visitSnap = await visitRef.get();
-  if (!visitSnap.exists) throw new HttpsError('not-found', 'Visit not found.');
+  if (!visitSnap.exists) throw new HttpsError('not-found', 'That KinCare session was not found.');
 
   const parentSnap = await parentRef.get();
   const rawBookingNote = (parentSnap.data() ?? {})['notes'];

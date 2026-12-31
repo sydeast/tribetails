@@ -129,7 +129,7 @@ const LIVE_CHECKIN = key({
 
 const VISIT_CATEGORY: CategoryDto = {
   id: 'visit',
-  title: 'Visit Updates',
+  title: 'KinCare Updates',
   description: 'Check ins and visit notices.',
   keys: [AUNTIE_ON_THE_WAY, INVOICE_POSTED, LIVE_CHECKIN, RECEIPT_READY],
 };
@@ -228,7 +228,7 @@ describe('this device notifications card (#1787, #1808)', () => {
   });
   it('not decided yet: the Enable card', async () => {
     await renderLoaded();
-    const card = await deviceCard('Get notified about visits');
+    const card = await deviceCard('Get notified about KinCare');
     expect(within(card).getByRole('button', { name: 'Enable notifications' })).toBeTruthy();
   });
   it('unsupported browser: says this browser cannot get notifications', async () => {
@@ -247,7 +247,7 @@ describe('this device notifications card (#1787, #1808)', () => {
     expect(within(card).getByText(/Add MyTribe to your home screen first/)).toBeTruthy();
     expect(
       within(card).getByText(
-        'An iPhone will not send you a visit update from a Safari tab, only from the app on your home screen.',
+        'An iPhone will not send you a KinCare update from a Safari tab, only from the app on your home screen.',
       ),
     ).toBeTruthy();
   });
@@ -482,7 +482,7 @@ describe('save on change (#1292)', () => {
     await waitFor(() => expect(screen.getByText('Saving your change…')).toBeTruthy());
     expect(box('SMS for Auntie On The Way').checked).toBe(false); // nothing moves before confirmation
     expect(box('Push for Auntie On The Way').disabled).toBe(true);
-    expect(box('All in category: Visit Updates').disabled).toBe(true);
+    expect(box('All in category: KinCare Updates').disabled).toBe(true);
     release();
     await waitFor(() => expect(screen.queryByText('Saving your change…')).toBeNull());
   });
@@ -567,7 +567,7 @@ describe('category control and existing overrides', () => {
     await renderWithServer();
     await userEvent.click(box('SMS for Auntie On The Way'));
     await waitFor(() => expect(box('SMS for Auntie On The Way').checked).toBe(true));
-    await userEvent.click(box('All in category: Visit Updates'));
+    await userEvent.click(box('All in category: KinCare Updates'));
     await waitFor(() => expect(mocks.saveMyNotificationPrefs).toHaveBeenCalledTimes(2));
     const patch = mocks.saveMyNotificationPrefs.mock.calls[1]![0];
     expect(patch.byKey).toBeUndefined();
@@ -624,7 +624,7 @@ describe('section shortcuts and folds (#1545)', () => {
   it('lists exactly the catalog sections, in catalog order, with the title each card shows', async () => {
     await renderThree();
     // The two columns draw schedule last (the aside); the row keeps catalog order.
-    expect(chips().map((b) => b.textContent)).toEqual(['Visit Updates', 'Schedule Reminders', 'Account']);
+    expect(chips().map((b) => b.textContent)).toEqual(['KinCare Updates', 'Schedule Reminders', 'Account']);
     expect(chips()[0]).toHaveAttribute('aria-current', 'true');
     expect(chips()[1]).not.toHaveAttribute('aria-current');
     expect(chips()[2]).not.toHaveAttribute('aria-current');
@@ -649,7 +649,7 @@ describe('section shortcuts and folds (#1545)', () => {
     expect(body.hasAttribute('inert')).toBe(true);
     expect(JSON.parse(localStorage.getItem(NOTIFICATION_FOLD_STORAGE_KEY)!)).toEqual(['visit']);
     // The master switch sits above the fold and stays reachable.
-    expect(box('All in category: Visit Updates').disabled).toBe(false);
+    expect(box('All in category: KinCare Updates').disabled).toBe(false);
     // Only the folded section is remembered; the others open as before.
     first.unmount();
     await renderThree();
@@ -772,7 +772,7 @@ describe('household-facing copy (#1317)', () => {
       categories: [
         {
           id: 'visit',
-          title: 'Visit Updates',
+          title: 'KinCare Updates',
           description: 'x',
           keys: [
             key({
@@ -780,7 +780,7 @@ describe('household-facing copy (#1317)', () => {
               title: 'KinCare updated or change requested',
               description: 'Kinfolk/Auntie updated, deleted, or requested changes to KinCare.',
               householdDescription: 'When a KinCare visit on your schedule is changed.',
-              householdTitle: 'A visit on your schedule changed',
+              householdTitle: 'A KinCare session on your schedule changed',
               allowedChannels: ['email'],
             }),
             key({ key: 'old', title: 'Old callable', description: 'Sent by an older server.', allowedChannels: ['email'] }),
@@ -795,7 +795,7 @@ describe('household-facing copy (#1317)', () => {
     expect(screen.getByText('When a KinCare visit on your schedule is changed.')).toBeTruthy();
     expect(screen.queryByText(/Kinfolk\/Auntie updated/)).toBeNull();
     // #1372: the title is the household's wording too; the aria-label follows it.
-    expect(screen.getByText('A visit on your schedule changed')).toBeTruthy();
+    expect(screen.getByText('A KinCare session on your schedule changed')).toBeTruthy();
     expect(screen.queryByText('KinCare updated or change requested')).toBeNull();
     // A callable that predates the field still renders; the screen falls back.
     expect(screen.getByText('Sent by an older server.')).toBeTruthy();
@@ -805,7 +805,7 @@ describe('household-facing copy (#1317)', () => {
       categories: [
         {
           id: 'visit',
-          title: 'Visit Updates',
+          title: 'KinCare Updates',
           description: 'x',
           keys: [
             key({ key: 'a', title: 'KinCare booking confirmed', description: 'KinCare booking confirmed.', allowedChannels: ['email'] }),
@@ -881,7 +881,7 @@ describe('category description', () => {
 
     const fold = container.querySelector('#nf-head-visit') as HTMLElement;
     expect(fold).toHaveAccessibleDescription(desc);
-    const tip = screen.getByRole('button', { name: 'About Visit Updates' });
+    const tip = screen.getByRole('button', { name: 'About KinCare Updates' });
     expect(tip).toHaveAttribute('title', desc);
     const holder = tip.parentElement as HTMLElement;
     expect(within(holder).queryByRole('tooltip')).toBeNull();

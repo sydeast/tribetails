@@ -44,6 +44,7 @@ so the ID resolves.
 | D-DO-NOT-DELETE-PAYMENT-CODE | 2026-07-28 | Payment code is reported, not deleted | Money and payments |
 | D-2026-09-27-CREDIT-IS-ADMIN-CHOSEN | 2026-09-27 | Credit is admin-chosen, not automatic | Money and payments |
 | D-2026-09-27-PAID-INVOICE-NO-PAYMENT | 2026-09-27 | A paid invoice takes no payment | Money and payments |
+| D-2026-12-30-INVOICE-OPEN-LABEL | 2026-12-30 | An unpaid invoice reads Open on both sides | Money and payments |
 | R1 |  | A KinCare session covers every Kin in the household | Households, kinfolk and kin |
 | D-2026-08-18-THREE-BANKS | 2026-08-18 | Three admin-only record banks | Households, kinfolk and kin |
 | D-2026-08-06-ONE-TRIBE | 2026-08-06 | One kinfolk, one tribe | Households, kinfolk and kin |
@@ -252,6 +253,11 @@ so the ID resolves.
 - Date: 2026-09-27. Source: docket Q5
 - Ruling: "Invoices shouldn't allow payment once marked as paid."
 - Enforced in: `mytribe/functions/src/lib/invoicePaidGate.ts`, `mytribe/functions/src/portal/payInvoice.ts`, `mytribe/functions/src/portal/redeemCredit.ts`, `mytribe/functions/src/portal/getMyInvoices.ts`
+
+- Date: 2026-12-30. Source: #2920
+- Ruling: unpaid invoices are "Open", in the portal as in the three office apps. The stored state stays `open`; only the label changed.
+- Supersedes: the portal's "Pending" label, which followed `mytribe/ui-ideas/mytribe-invoices-2026-05-31.html`. The mock still says Pending and is overruled on this word. The PAST DUE chip and the part-paid wording (#1976) are unchanged, and "pending" for a payment still being recorded or a booking request awaiting an answer is a different thing and keeps its word.
+- Enforced in: `mytribe/web/src/lib/invoiceFormat.ts`, `mytribe/src/commonMain/kotlin/com/kinfolk/portal/screens/invoices/InvoicesScreen.kt`
 
 ## Households, kinfolk and kin
 

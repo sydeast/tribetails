@@ -47,6 +47,7 @@ import {
   SignedCentsSchema,
 } from '../lib/invoiceResponseSchema';
 import { invoiceDayOf } from '../lib/invoiceDay';
+import { householdTermsWords } from '../lib/invoiceTerms';
 import { ACCOUNT_BALANCE_FIELD, readAccountBalanceCents } from '../lib/accountCredit';
 import {
   CREDIT_LEDGER_COLLECTION,
@@ -680,7 +681,7 @@ export async function getMyInvoicesHandler(
       date: stringOrNull(data['date']),
       dueDate: stringOrNull(data['dueDate']),
       discount: stringOrNull(data['discount']),
-      terms: stringOrNull(data['terms']),
+      terms: householdTermsWords(stringOrNull(data['terms'])),
       paymentsHistory: stringOrNull(data['paymentsHistory']),
       address: stringOrNull(data['address']),
       // Legacy migrated flag, never written here (#1180). Not a receipt.

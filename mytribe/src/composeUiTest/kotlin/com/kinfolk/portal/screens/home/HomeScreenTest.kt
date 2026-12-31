@@ -76,8 +76,8 @@ class HomeScreenTest {
         waitForIdle()
         onNodeWithText("Message your Auntie").assertDoesNotExist()
         onNodeWithText("View invoices").assertDoesNotExist()
-        onNodeWithText("Book a visit").assertIsDisplayed()
-        onNodeWithText("Book a visit").performClick()
+        onNodeWithText("Book KinCare").assertIsDisplayed()
+        onNodeWithText("Book KinCare").performClick()
         waitForIdle()
         kotlin.test.assertEquals(1, booked)
     }

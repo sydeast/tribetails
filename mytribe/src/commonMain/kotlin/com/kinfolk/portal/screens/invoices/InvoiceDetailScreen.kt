@@ -226,7 +226,7 @@ fun InvoiceDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.label ?: "Visit", style = type.sansBody)
+                                Text(item.label ?: "KinCare", style = type.sansBody)
                                 // The DAY the work happened, not the raw
                                 // timestamp the server stores (#408). Every
                                 // invoice built from work carries these now.

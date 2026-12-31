@@ -156,7 +156,7 @@ class ZeroAndRedeemedInvoiceTest {
         waitForIdle()
         onNodeWithText("ZERO").assertIsDisplayed()
         onNodeWithText("Nothing due").assertIsDisplayed()
-        onNodeWithText("PENDING").assertDoesNotExist()
+        onNodeWithText("OPEN").assertDoesNotExist()
         // The old row rendered a "Pay $0.00" button, disabled, on a bill with
         // nothing to collect.
         onNodeWithText("Pay \$0.00").assertDoesNotExist()
@@ -207,7 +207,7 @@ class ZeroAndRedeemedInvoiceTest {
         }
         waitForIdle()
         onNodeWithText("Zero balance").assertIsDisplayed()
-        onNodeWithText("Pending").assertDoesNotExist()
+        onNodeWithText("Open").assertDoesNotExist()
         onNodeWithText("Pay with Credit Card").assertDoesNotExist()
     }
 

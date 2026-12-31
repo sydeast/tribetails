@@ -23,7 +23,7 @@ class NotificationCatalogRepositoryTest {
                 add(
                     buildJsonObject {
                         put("id", "visit")
-                        put("title", "Visit Updates")
+                        put("title", "KinCare Updates")
                         put("description", "Real-time status")
                         put(
                             "keys",
@@ -87,7 +87,7 @@ class NotificationCatalogRepositoryTest {
         val success = assertIs<CatalogState.Success>(state)
         assertEquals(2, success.categories.size)
         assertEquals("visit", success.categories[0].id)
-        assertEquals("Visit Updates", success.categories[0].title)
+        assertEquals("KinCare Updates", success.categories[0].title)
         assertEquals(1, success.categories[0].keys.size)
 
         val key = success.categories[0].keys[0]

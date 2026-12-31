@@ -77,8 +77,8 @@ describe('addBookingNote wrapper', () => {
 });
 
 describe('requestBooking wrapper (pre-existing, unchanged)', () => {
-  it('still rejects an empty visits array client-side', () => {
-    expect(() => requestBooking({ visits: [] })).toThrow('No visits to book. Check the days and weeks.');
+  it('still rejects an empty KinCare sessions array client-side', () => {
+    expect(() => requestBooking({ visits: [] })).toThrow('No KinCare sessions to book. Check the days and weeks.');
   });
 });
 

@@ -77,7 +77,7 @@ class PaymentBeingRecordedTest {
         onNodeWithText("Checking payment…").assertIsDisplayed()
         onNodeWithText("Pay with Credit Card").assertDoesNotExist()
         // The status is the server's until the webhook changes it.
-        onNodeWithText("Pending").assertIsDisplayed()
+        onNodeWithText("Open").assertIsDisplayed()
     }
 
     @Test
