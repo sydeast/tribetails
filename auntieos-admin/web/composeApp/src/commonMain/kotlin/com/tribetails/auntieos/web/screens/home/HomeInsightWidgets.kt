@@ -820,7 +820,7 @@ internal fun ExpenseLogWidget(state: WriteResult<ExpenseSummary>?) {
                                             style = AuntieTheme.typography.titleSmall,
                                             color = c.textPrimary,
                                         )
-                                        val sub = listOf(e.note.trim(), e.occurredAt.take(10)).filter { it.isNotBlank() }.joinToString(" · ")
+                                        val sub = listOf(e.note.trim(), com.tribetails.auntieos.web.ui.AdminTime.stampDay(e.occurredAt) ?: e.occurredAt).filter { it.isNotBlank() }.joinToString(" · ")
                                         if (sub.isNotBlank()) {
                                             Text(sub, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                                         }

@@ -183,7 +183,7 @@ describe('buildDayPatterns tiers (issue #694)', () => {
   it('says on the card why a degraded tier is one check-in', () => {
     for (const p of DEGENERATE()) {
       expect(p.note).toMatch(/fits inside the 6h max gap/);
-      expect(p.note).toContain('12:30 PM'); // the middle of an 11:00-14:00 day
+      expect(p.note).toContain('12:30'); // the middle of an 11:00-14:00 day
       expect(p.touchpoints).toHaveLength(1);
       // A length that cannot fit the 3h day is never the one it degrades to.
       expect(DURATIONS.find((d) => d.id === p.touchpoints[0]!.durationId)!.minutes).toBeLessThanOrEqual(180);
@@ -193,7 +193,7 @@ describe('buildDayPatterns tiers (issue #694)', () => {
   it('builds on the shipped day when the window is reversed, and says so', () => {
     const patterns = buildDayPatterns(DURATIONS, [], 6, '14:00', '11:00');
     expect(patterns).toHaveLength(3);
-    for (const p of patterns) expect(p.note).toMatch(/7:00 AM to 10:00 PM/);
+    for (const p of patterns) expect(p.note).toMatch(/07:00 to 22:00/);
   });
 
   it('carries no note when the tier meets the rules as written', () => {
@@ -481,8 +481,8 @@ describe('packageNote (#1858)', () => {
   const tier = (gap: number) => packagesFromPatterns(short(gap))[0]!;
   it('reads the sentence off the rules as they are now, not as they were when the tier was built', () => {
     const built = tier(24);
-    expect(packageNote(built, short(24))).toBe('The 3h day fits inside the 24h max gap, so this tier is one check-in at 12:30 PM.');
-    expect(packageNote(built, short(6))).toBe('The 3h day fits inside the 6h max gap, so this tier is one check-in at 12:30 PM.');
+    expect(packageNote(built, short(24))).toBe('The 3h day fits inside the 24h max gap, so this tier is one check-in at 12:30.');
+    expect(packageNote(built, short(6))).toBe('The 3h day fits inside the 6h max gap, so this tier is one check-in at 12:30.');
   });
   it('is empty once the rules no longer build that tier', () => {
     // A 2h gap fills the 3h day on purpose; a 15h day under a 6h gap builds three check-ins.
@@ -507,7 +507,7 @@ describe('packageNote (#1858)', () => {
     const patterns = buildDayPatterns(DURATIONS, pinned, 6, '14:00', '11:00');
     const many = packagesFromPatterns(patterns)[0]!;
     expect(many.visits.length).toBeGreaterThan(1);
-    expect(packageNote({ ...many, visits: [...many.visits].reverse() }, patterns)).toMatch(/7:00 AM to 10:00 PM/);
+    expect(packageNote({ ...many, visits: [...many.visits].reverse() }, patterns)).toMatch(/07:00 to 22:00/);
   });
   it('is empty for a tier that met the rules and for an empty package', () => {
     const met = buildDayPatterns(DURATIONS, [], 3, '07:00', '22:00');

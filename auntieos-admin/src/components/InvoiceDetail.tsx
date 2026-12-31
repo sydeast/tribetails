@@ -28,6 +28,7 @@ import {
   PAST_DUE_STATE_INFO,
   partPaidLine,
   pastDueLine,
+  humanizeDate,
   isUnreadableDueDate,
   localDateIso,
   unstampedStateInfo,
@@ -2181,7 +2182,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           <div className="invoice-detail__fact">
             <dt>Due date</dt>
             <dd>
-              {invoice.dueDate.trim() === '' ? 'not set' : invoice.dueDate}
+              {invoice.dueDate.trim() === '' ? 'not set' : humanizeDate(invoice.dueDate)}
               {/* #1570: a due date that names no day can never be overdue, so
                   the sheet says so beside it rather than letting it pass. */}
               {isUnreadableDueDate(invoice.dueDate) && (

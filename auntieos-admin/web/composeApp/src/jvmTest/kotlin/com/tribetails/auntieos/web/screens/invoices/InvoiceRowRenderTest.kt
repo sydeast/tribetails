@@ -62,7 +62,7 @@ class InvoiceRowRenderTest {
         assertFalse(shown("Receipt"), "a receipt claims a payment")
         assertFalse(shown("Send reminder"))
         assertFalse(shown("paid Oct"), "the date line does not claim a payment either")
-        assertTrue(shown("dated Oct 3"))
+        assertTrue(shown("dated Oct 3, 2026"))
     }
 
     @Test
@@ -79,7 +79,7 @@ class InvoiceRowRenderTest {
     @Test
     fun aPaidRowOffersAReceipt() = render(inv("paid")) {
         assertTrue(shown("Receipt"))
-        assertTrue(shown("paid Oct 3"))
+        assertTrue(shown("paid Oct 3, 2026"))
         assertFalse(shown("reminded"), "no reminder line on a settled bill")
     }
 
@@ -88,7 +88,7 @@ class InvoiceRowRenderTest {
         assertTrue(shown("Send reminder"))
         assertTrue(shown("reminded"), "last-reminded line beside the reminder button")
         assertFalse(shown("Receipt"))
-        assertTrue(shown("due Nov 15"))
+        assertTrue(shown("due Nov 15, 2026"))
     }
 
     @Test

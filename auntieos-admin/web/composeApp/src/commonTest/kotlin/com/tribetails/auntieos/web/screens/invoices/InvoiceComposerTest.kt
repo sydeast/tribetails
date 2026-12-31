@@ -339,7 +339,7 @@ class InvoiceComposerTest {
     @Test
     fun unplaceableVisitIsNamedByKinCareAndFinishDayNeverById() {
         // #2233
-        assertEquals("Dog walk, completed Jul 11", unplaceableVisitLabel("Dog walk", "2026-07-11", "2026-12-01"))
+        assertEquals("Dog walk, completed Jul 11, 2026", unplaceableVisitLabel("Dog walk", "2026-07-11", "2026-12-01"))
         assertEquals("Dog walk", unplaceableVisitLabel("Dog walk", "", "2026-12-01"))
         assertEquals("A visit", unplaceableVisitLabel(" ", "", "2026-12-01"))
     }

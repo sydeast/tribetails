@@ -56,6 +56,19 @@ object AdminTime {
     fun storedDateTime(raw: String, zone: ZoneId): String? =
         storedBusinessLocal(raw, zone)?.let { DATE_TIME.format(it) }
 
+    /**
+     * The day a stored stamp names, as "Nov 10, 2026" (#2914). A bare `yyyy-MM-dd`
+     * is a calendar day and is read by its own digits, so no zone can move it. An
+     * instant is read on [zone]. Null when the text is neither (a free-text date, a
+     * day that is not on the calendar): the caller shows what is stored.
+     */
+    fun stampDay(raw: String?, zone: ZoneId = ZoneId.systemDefault()): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        if (BARE_DAY.matches(text)) return runCatching { date(LocalDate.parse(text)) }.getOrNull()
+        return storedBusinessLocal(text, zone)?.let { DATE.format(it) }
+    }
+    private val BARE_DAY = Regex("""\d{4}-\d{2}-\d{2}""")
     /** A `yyyy-MM-dd` day key as "Nov 10, 2026"; anything else comes back as it was. */
     fun dayKeyLabel(key: String): String =
         runCatching { date(LocalDate.parse(key)) }.getOrDefault(key)

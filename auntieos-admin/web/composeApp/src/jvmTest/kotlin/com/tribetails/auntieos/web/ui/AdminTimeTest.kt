@@ -40,4 +40,20 @@ class AdminTimeTest {
         assertEquals("Nov 10, 2026 22:30", com.tribetails.auntieos.web.screens.inbox.shortDateTime("2026-11-11T04:30:00Z", 2026, chicago))
         assertEquals("Nov 10, 2026 22:30", com.tribetails.auntieos.web.screens.kintales.kinTaleShortDateTime("2026-11-11T04:30:00Z", 2026, chicago))
     }
+
+    /** #2914: a bare day is a calendar day, an instant is read on the zone, anything else is not a day. */
+    @Test
+    fun stampDayKeepsACalendarDayAndReadsAnInstantOnTheZone() {
+        val la = kotlinx.datetime.TimeZone.of("America/Los_Angeles")
+        val auckland = kotlinx.datetime.TimeZone.of("Pacific/Auckland")
+        for (zone in listOf(la, auckland)) {
+            assertEquals("Nov 12, 2026", AdminTime.stampDay("2026-11-12", zone))
+        }
+        assertEquals("Nov 11, 2026", AdminTime.stampDay("2026-11-12T03:00:00Z", la))
+        assertEquals("Nov 12, 2026", AdminTime.stampDay("2026-11-12T03:00:00Z", auckland))
+        assertNull(AdminTime.stampDay("2026-02-30", la))
+        assertNull(AdminTime.stampDay("Net 14", la))
+        assertNull(AdminTime.stampDay("", la))
+        assertNull(AdminTime.stampDay(null, la))
+    }
 }

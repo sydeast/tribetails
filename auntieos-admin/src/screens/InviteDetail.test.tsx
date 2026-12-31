@@ -95,9 +95,9 @@ describe('InviteDetail screen', () => {
     expect(fact('Invited')).toBe('jane@example.com');
     expect(fact('Role')).toBe('Secondary');
     expect(fact('Status')).toBe('Email sent');
-    expect(fact('Created')).toBe('2026-10-01');
-    expect(fact('Sent')).toBe('2026-10-01');
-    expect(fact('Expires')).toBe('2026-10-08');
+    expect(fact('Created')).toBe('Oct 1, 2026');
+    expect(fact('Sent')).toBe('Oct 1, 2026');
+    expect(fact('Expires')).toBe('Oct 8, 2026');
     expect(fact('Claimed')).toBe('Not claimed');
     // The invite id is the claim token and a database id (#1592): the page
     // names the invite by its address and shows no part of the id.
@@ -123,8 +123,8 @@ describe('InviteDetail screen', () => {
       expect(fact('Invited')).toBe('jane@example.com');
       expect(fact('Role')).toBe('Secondary');
       expect(fact('Status')).toBe('Email sent');
-      expect(fact('Sent')).toBe('2026-10-01');
-      expect(fact('Expires')).toBe('2026-10-08');
+      expect(fact('Sent')).toBe('Oct 1, 2026');
+      expect(fact('Expires')).toBe('Oct 8, 2026');
       expect(fact('Claimed')).toBe('Not claimed');
       expect(fact('Permissions')).toBe('Direct messaging');
       expect(fact('Invited by')).toBe('Loading…');
@@ -146,7 +146,7 @@ describe('InviteDetail screen', () => {
       expect(screen.getAllByRole('status')).toHaveLength(2);
 
       answer(detail({ ...claimed, acceptedBy: { uid: 'u9', displayName: 'Jane', email: null }, acceptedAt: '2026-10-02T10:00:00.000Z' }));
-      expect(await screen.findByText('2026-10-02, by Jane')).toBeInTheDocument();
+      expect(await screen.findByText('Oct 2, 2026, by Jane')).toBeInTheDocument();
     });
 
     it('a failed lookup keeps the invite on screen, says so, and retries', async () => {
@@ -225,7 +225,7 @@ describe('InviteDetail labels', () => {
           acceptedBy: { uid: 'u7', displayName: null, email: 'jane@example.com' },
         }),
       ),
-    ).toBe('2026-10-03, by jane@example.com');
+    ).toBe('Oct 3, 2026, by jane@example.com');
     expect(claimedLabel(detail({ effectiveStatus: 'ACCEPTED', acceptedAt: null, acceptedBy: null }))).toBe(
       'Claimed, date not recorded',
     );

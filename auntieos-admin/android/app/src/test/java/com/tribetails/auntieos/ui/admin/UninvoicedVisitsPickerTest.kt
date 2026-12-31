@@ -210,7 +210,7 @@ class UninvoicedVisitsPickerTest {
 
     @Test
     fun `#2233 a visit with no start time is named by its KinCare and finish day`() {
-        assertEquals("Dog walk, completed Jul 11", unplaceableVisitLabel("Dog walk", "2026-07-11T15:30:00Z", "2026-12-01", java.time.ZoneId.of("America/Chicago")))
+        assertEquals("Dog walk, completed Jul 11, 2026", unplaceableVisitLabel("Dog walk", "2026-07-11T15:30:00Z", "2026-12-01", java.time.ZoneId.of("America/Chicago")))
         assertEquals("Dog walk", unplaceableVisitLabel("Dog walk", "", "2026-12-01"))
         assertEquals("A visit", unplaceableVisitLabel("  ", "", "2026-12-01"))
     }

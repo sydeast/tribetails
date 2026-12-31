@@ -45,7 +45,7 @@ class InvoiceDetailStatusTest {
     @Test
     fun everyStateHasItsOwnPillToneAndTrend() {
         val expected = mapOf(
-            "open" to Triple("OUTSTANDING", AuntieStatusTone.Warning, "due 2026-11-15"),
+            "open" to Triple("OUTSTANDING", AuntieStatusTone.Warning, "due Nov 15, 2026"),
             "paid" to Triple("PAID", AuntieStatusTone.Success, "paid in full"),
             "draft" to Triple("DRAFT", AuntieStatusTone.Muted, "not sent yet"),
             "quote" to Triple("QUOTE", AuntieStatusTone.Purple, "quoted, not billed"),

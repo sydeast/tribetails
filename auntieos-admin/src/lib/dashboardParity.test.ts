@@ -227,7 +227,7 @@ describe('#2009 frequentFlyersCoverageNote', () => {
   });
   it('names the day the count starts when a full page ends inside the window', () => {
     const rows = [at('a', '2026-07-20'), at('b', '2026-07-03')];
-    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBe('Counted from Jul 3: older visits did not load.');
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBe('Counted from Jul 3, 2026: older visits did not load.');
   });
 });
 
@@ -484,7 +484,7 @@ describe('pendingTaleRows and pendingDraftCount', () => {
     expect(rows[0]?.title).toBe('visit report');
     expect(rows[0]?.blurb).toBe('Biscuit had a lovely time.');
     // #1598: "Draft" everywhere, never the stored status word.
-    expect(rows[0]?.meta).toBe('DRAFT · Sara · 2026-07-20');
+    expect(rows[0]?.meta).toBe('DRAFT · Sara · Jul 20, 2026');
     // The Sara-Sara defect: the name must not also be the blurb.
     expect(rows[0]?.blurb).not.toContain('Sara');
   });
@@ -573,7 +573,7 @@ describe('pendingTaleRows and pendingDraftCount', () => {
       id: 'g1',
       title: 'visit report',
       blurb: 'QA- test note',
-      meta: 'DRAFT · Dre East · 2026-11-05',
+      meta: 'DRAFT · Dre East · Nov 5, 2026',
     });
   });
   it('#1629: the count and the rows agree, generate.js drafts included', () => {

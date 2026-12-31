@@ -236,9 +236,7 @@ internal fun mediaMetaLine(
     uploadedBy: String,
     uploaderNames: Map<String, String> = emptyMap(),
 ): String {
-    val date = uploadedAt.trim().take(10)
-        .takeIf { it.length == 10 && it[4] == '-' && it[7] == '-' }
-        .orEmpty()
+    val date = com.tribetails.auntieos.web.ui.AdminTime.stampDay(uploadedAt).orEmpty()
     val stored = uploadedBy.trim()
     // #1564: uploads store the uploader's uid; show their name when staff has one.
     // #1882: a uid staff does not know, or an email, is not a name: left off.

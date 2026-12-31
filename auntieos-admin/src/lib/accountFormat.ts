@@ -1,6 +1,7 @@
 import type { AdminAccess } from './access';
 import type { UserProfile } from '../api/account';
 import { initialWords, leadingLetters } from './initials';
+import { formatWhen } from './time';
 
 /**
  * Pure display helpers for the Account overview, kept out of the screen so the
@@ -9,8 +10,6 @@ import { initialWords, leadingLetters } from './initials';
  * defaulted; nothing here throws on an empty profile or a null auth field.
  */
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const pad = (n: number): string => String(n).padStart(2, '0');
 
 /** "First Last" from the profile, blanks dropped, or "" when neither is set. */
 export function profileFullName(p: Pick<UserProfile, 'firstName' | 'lastName'>): string {
@@ -118,8 +117,7 @@ export function authDateLabel(raw: string): string {
   if (t === '') return 'Unknown';
   const d = new Date(t);
   if (Number.isNaN(d.getTime())) return t;
-  const month = MONTHS[d.getMonth()] ?? '';
-  return `${month} ${d.getDate()}, ${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return formatWhen(d);
 }
 
 /** Verified badge label. */

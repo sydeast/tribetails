@@ -20,6 +20,7 @@ import { Dialog } from './Dialog';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
 import { LoadingRow } from './LoadingRow';
+import { formatStampDay } from '../lib/time';
 import './VisitRequestsSection.css';
 
 /**
@@ -64,7 +65,7 @@ function useRemovalRequests(flatKinId?: string): { load: Load; reload: () => voi
 /** "Nov 2, 2026", on the business clock (#2777), never the browser's. */
 export function removalDateLabel(ms: number | null, zone: string): string | null {
   if (ms === null || !Number.isFinite(ms)) return null;
-  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: zone });
+  return formatStampDay(new Date(ms), zone);
 }
 
 function kinLabel(r: KinRemovalRequestDto): string {

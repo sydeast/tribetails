@@ -65,7 +65,7 @@ class BusinessClockReadsTest {
             durationMinutes = 30.0, startTime = lateInstant, unitCents = 2500,
         )
         assertEquals("Dog Walk, 2026-11-11", visitLineDescription(u, zone = chicago))
-        assertEquals("Nov 11", visitDayLabel(lateInstant, "2026-11-13", chicago))
+        assertEquals("Nov 11, 2026", visitDayLabel(lateInstant, "2026-11-13", chicago))
     }
 
     @Test

@@ -40,7 +40,7 @@ class EmailFramePanelTest {
 
     /** A frame that differs from the default, stamped by [ownerUid]. */
     private fun saved(stored: Map<String, String>) =
-        EmailFrameRepository.EmailFrameState(stored, defaults, "2026-11-11T19:45:00.000Z", ownerUid)
+        EmailFrameRepository.EmailFrameState(stored, defaults, "2026-11-11T12:00:00.000Z", ownerUid)
 
     /** What the server answers for the default frame: nothing stored, no stamp. */
     private val defaultFrame = EmailFrameRepository.EmailFrameState(emptyMap(), defaults, null, null)
@@ -106,7 +106,7 @@ class EmailFramePanelTest {
         val r = repoHolding(saved(mapOf("footerText" to "Thanks")))
         composeRule.setContent { AuntieOSTheme { EmailFramePanel(vm = EmailFrameViewModel(r), loadStaff = { roster }) } }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Last saved 2026-11-11 by Syd East").assertExists()
+        composeRule.onNodeWithText("Last saved Nov 11, 2026 by Syd East").assertExists()
         composeRule.onNodeWithText("Using the default frame").assertDoesNotExist()
         composeRule.onNodeWithText(ownerUid, substring = true).assertDoesNotExist()
     }
@@ -116,7 +116,7 @@ class EmailFramePanelTest {
         val r = repoHolding(saved(mapOf("footerText" to "Thanks")))
         composeRule.setContent { AuntieOSTheme { EmailFramePanel(vm = EmailFrameViewModel(r), loadStaff = { emptyList() }) } }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Last saved 2026-11-11 by an Admin").assertExists()
+        composeRule.onNodeWithText("Last saved Nov 11, 2026 by an Admin").assertExists()
         composeRule.onNodeWithText(ownerUid, substring = true).assertDoesNotExist()
     }
 

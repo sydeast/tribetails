@@ -606,7 +606,7 @@ describe('TimeOffEditor: closure-impact banner', () => {
       <TimeOffEditor data={{ ...EMPTY, companyHolidays: ['2027-12-25|Christmas'] }} onSave={vi.fn()} />,
     );
     expect(screen.getByText('Visits already scheduled on a closure date')).toBeInTheDocument();
-    expect(screen.getByText(/2027-12-25: 1 visit \(Christmas\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Dec 25, 2027: 1 visit \(Christmas\)/)).toBeInTheDocument();
   });
 
   it('warns for an UNSAVED (staged) closure too, before Save is even pressed', async () => {
@@ -629,7 +629,7 @@ describe('TimeOffEditor: closure-impact banner', () => {
         onSave={vi.fn()}
       />,
     );
-    expect(screen.getByText(/2028-07-04: 1 visit \(Independence Day\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Jul 4, 2028: 1 visit \(Independence Day\)/)).toBeInTheDocument();
   });
 
   it('stays silent when no existing session falls on any closure date', () => {
