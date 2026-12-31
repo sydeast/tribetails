@@ -84,7 +84,16 @@ class FakeAuntieDataSource(
     override fun incomingKinCaresStream(): Flow<FirestoreResult<List<KinCareVisit>>> = _incoming
     /** #2030: the note each series call carried, in call order (null when none was sent). */
     val seriesNotes = mutableListOf<String?>()
-    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?): WriteResult<ManageSeriesResult> {
+    /** #2946: the start times and overrides each series call carried, in call order. */
+    val seriesApprovals = mutableListOf<com.tribetails.auntieos.web.data.SeriesApproval?>()
+    override suspend fun manageBookingSeries(
+        action: String,
+        kinfolkId: String,
+        batchId: String,
+        note: String?,
+        approval: com.tribetails.auntieos.web.data.SeriesApproval?,
+    ): WriteResult<ManageSeriesResult> {
+        seriesApprovals += approval
         seriesCalls += Triple(action, kinfolkId, batchId)
         seriesNotes += note
         return manageBookingSeriesResult

@@ -14,6 +14,7 @@ import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.MultiDateBookingResult
 import com.tribetails.auntieos.web.data.NewBookingVisitInput
 import com.tribetails.auntieos.web.data.ScheduleOverride
+import com.tribetails.auntieos.web.data.SeriesApproval
 import com.tribetails.auntieos.web.data.overridableScheduleRefusal
 import com.tribetails.auntieos.web.data.mintBookingIdempotencyKey
 import com.tribetails.auntieos.web.data.WriteResult
@@ -61,15 +62,33 @@ class BookingViewModel(
     fun clearSeriesActionMessage() { seriesActionMessage = null }
 
     /** Approve/cancel a whole incoming series. The backend creates the linked
-     *  sessions on APPROVE, so the client just calls + the stream refreshes. */
-    suspend fun approveSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "", visitCount: Int = 0) =
-        runSeries(BookingSeriesAction.APPROVE, kinfolkId, batchId, kinfolkName, note, visitCount)
-    suspend fun cancelSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") =
+     *  sessions on APPROVE, so the client just calls + the stream refreshes.
+     *  #2946: with [approval] (nights to start), a refusal comes back instead of
+     *  going to the page's banner, so the step that set the times can show it. */
+    suspend fun approveSeries(
+        kinfolkId: String,
+        batchId: String,
+        kinfolkName: String = "",
+        note: String = "",
+        visitCount: Int = 0,
+        approval: SeriesApproval? = null,
+    ): SeriesRefusal? = runSeries(BookingSeriesAction.APPROVE, kinfolkId, batchId, kinfolkName, note, visitCount, approval)
+    suspend fun cancelSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") {
         runSeries(BookingSeriesAction.CANCEL, kinfolkId, batchId, kinfolkName, note)
+    }
 
     /** #2030: [note] is the operator's note for the household; blank sends none. */
-    private suspend fun runSeries(action: String, kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "", visitCount: Int = 0) {
-        if (seriesActionBatchId != null) return
+    private suspend fun runSeries(
+        action: String,
+        kinfolkId: String,
+        batchId: String,
+        kinfolkName: String = "",
+        note: String = "",
+        visitCount: Int = 0,
+        approval: SeriesApproval? = null,
+    ): SeriesRefusal? {
+        if (seriesActionBatchId != null) return null
+        var refusal: SeriesRefusal? = null
         seriesActionBatchId = batchId
         // Cleared on every call, not just on a landed success: a stale
         // confirmation from a prior series must not linger while this one is
@@ -77,7 +96,7 @@ class BookingViewModel(
         seriesActionMessage = null
         val approving = action == BookingSeriesAction.APPROVE
         val who = kinfolkName.ifBlank { kinfolkId }
-        when (val r = dataSource.manageBookingSeries(action, kinfolkId, batchId, note.trim().takeIf { it.isNotEmpty() })) {
+        when (val r = dataSource.manageBookingSeries(action, kinfolkId, batchId, note.trim().takeIf { it.isNotEmpty() }, approval)) {
             is WriteResult.Ok -> {
                 val res = r.value
                 // FAIL LOUD on a partial failure: the backend returns ok with
@@ -108,10 +127,16 @@ class BookingViewModel(
                 // client copy of that kind.
             }
             // #2907: refused as past while this machine still had it ahead.
-            is WriteResult.Err -> errorMessage = if (approving && r.code == APPROVE_IN_PAST_CODE) refusedPastAdvice(visitCount)
-            else "Couldn't ${if (approving) "approve" else "turn down"} this request: ${r.message}"
+            is WriteResult.Err -> if (approval != null) {
+                errorMessage = null
+                refusal = SeriesRefusal(r.message, r.code)
+            } else {
+                errorMessage = if (approving && r.code == APPROVE_IN_PAST_CODE) refusedPastAdvice(visitCount)
+                else "Couldn't ${if (approving) "approve" else "turn down"} this request: ${r.message}"
+            }
         }
         seriesActionBatchId = null
+        return refusal
     }
 
     /**

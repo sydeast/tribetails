@@ -59,7 +59,10 @@ import com.tribetails.auntieos.web.data.AuntieDataSource
 import com.tribetails.auntieos.web.data.visitStatusCode
 import com.tribetails.auntieos.web.data.BatchBookingResult
 import com.tribetails.auntieos.web.data.CloudFormSchemaRepository
+import com.tribetails.auntieos.web.data.DEFAULT_BUSINESS_TIME_ZONE
 import com.tribetails.auntieos.web.data.FirestoreClient
+import com.tribetails.auntieos.web.data.ScheduleOverride
+import com.tribetails.auntieos.web.data.SeriesApproval
 import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.FormSchema
 import com.tribetails.auntieos.web.data.Kinfolk
@@ -653,9 +656,14 @@ private fun BookingListScreen(
                                 onDetailClosed = { focusedKey = null },
                                 busy = vm.seriesActionBatchId == series.batchId,
                                 locked = vm.seriesActionBatchId != null,
-                                onApprove = { note -> scope.launch { vm.approveSeries(series.kinfolkId, series.batchId, series.kinfolkName, note, series.visitCount) } },
+                                onApprove = { note, approval, onAnswered ->
+                                    scope.launch {
+                                        onAnswered(vm.approveSeries(series.kinfolkId, series.batchId, series.kinfolkName, note, series.visitCount, approval))
+                                    }
+                                },
                                 onCancel  = { note -> scope.launch { vm.cancelSeries(series.kinfolkId, series.batchId, series.kinfolkName, note) } },
                                 zone      = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
+                                zoneRead  = settingsState,
                             )
                         }
                     }
@@ -1036,10 +1044,15 @@ private fun IncomingSeriesCard(
     series: BookingSeries,
     busy: Boolean,
     locked: Boolean,
-    /** #2030: [note] is the operator's note for the household, blank when they left none. */
-    onApprove: (note: String) -> Unit,
+    /**
+     * #2030: [note] is the operator's note for the household, blank when they left none.
+     * #2946: [onAnswered] hands back the refusal of an approval with nights in it, null when it landed.
+     */
+    onApprove: (note: String, approval: SeriesApproval?, onAnswered: (SeriesRefusal?) -> Unit) -> Unit,
     onCancel: (note: String) -> Unit,
     zone: TimeZone,
+    /** The settings read [zone] came from; see [SeriesDecisionDialog]. */
+    zoneRead: FirestoreResult<*>,
     /** #2028: a notification opened this request, so its detail opens on arrival. */
     openDetail: Boolean = false,
     onDetailClosed: () -> Unit = {},
@@ -1047,6 +1060,10 @@ private fun IncomingSeriesCard(
     val c = AuntieTheme.colors
     var confirming by remember(series.kinfolkId, series.batchId) { mutableStateOf<String?>(null) }
     var detailOpen by remember(series.kinfolkId, series.batchId) { mutableStateOf(openDetail) }
+    // #2946: an approval that sets a night's time stays on its step until the
+    // server answers, so a refused time can be changed there.
+    var sending by remember(series.kinfolkId, series.batchId) { mutableStateOf(false) }
+    var refusal by remember(series.kinfolkId, series.batchId, confirming) { mutableStateOf<SeriesRefusal?>(null) }
     androidx.compose.runtime.LaunchedEffect(openDetail) { if (openDetail) detailOpen = true }
     // #2907: the server books a request whole or not at all, so one visit gone
     // by means the request can only be declined.
@@ -1089,14 +1106,25 @@ private fun IncomingSeriesCard(
         series = series.takeIf { confirming != null },
         decline = confirming == "cancel",
         zone = zone,
-        busy = false,
+        zoneRead = zoneRead,
+        busy = sending,
         enabled = !locked,
         onDismiss = { confirming = null },
-        onConfirm = { note ->
-            val decision = confirming
-            confirming = null
-            if (decision == "cancel") onCancel(note) else onApprove(note)
+        onConfirm = { note, approval ->
+            when {
+                confirming == "cancel" -> { confirming = null; onCancel(note) }
+                approval == null -> { confirming = null; onApprove(note, null) {} }
+                else -> {
+                    sending = true
+                    onApprove(note, approval) { refused ->
+                        sending = false
+                        if (refused == null) confirming = null else refusal = refused
+                    }
+                }
+            }
         },
+        refusal = refusal,
+        onRefusalCleared = { refusal = null },
         onDeclineInstead = { confirming = "cancel" },
     )
 
@@ -1156,7 +1184,13 @@ internal fun SeriesDecisionDialog(
     busy: Boolean,
     enabled: Boolean = true,
     onDismiss: () -> Unit,
-    onConfirm: (note: String) -> Unit,
+    /** #2946: [approval] is set only when the request has nights waiting for a start time. */
+    onConfirm: (note: String, approval: SeriesApproval?) -> Unit,
+    /** The settings read [zone] came from. A night's time waits for it, and a failed read says which zone stands in. */
+    zoneRead: FirestoreResult<*>,
+    /** #2946: why the server refused the times just sent, until one is changed or sent again. */
+    refusal: SeriesRefusal? = null,
+    onRefusalCleared: () -> Unit = {},
     /** #2907: the request passed while its booking step was open, so the step becomes the decline. */
     onDeclineInstead: () -> Unit = onDismiss,
     /** #1870: the staff roster, read only when the assignee has no stored name. Null when the read fails. */
@@ -1170,6 +1204,31 @@ internal fun SeriesDecisionDialog(
     var householdNote by remember(series?.kinfolkId, series?.batchId, decline) { mutableStateOf("") }
     val nowMs = rememberRequestNowMs()
     val passed = if (decline || series == null) null else passedRequestAdvice(series.passedCount(nowMs, zone))
+    // #2946: the nights to start, what was typed for each, and the clashes
+    // already approved over. A changed time drops them: it is a new question.
+    val nights = if (decline) emptyList() else series?.pendingNights.orEmpty()
+    var times by remember(series?.kinfolkId, series?.batchId) { mutableStateOf(emptyMap<String, String>()) }
+    var granted by remember(series?.kinfolkId, series?.batchId) { mutableStateOf(emptySet<ScheduleOverride>()) }
+    var problem by remember(series?.kinfolkId, series?.batchId, decline) { mutableStateOf<String?>(null) }
+    val clock = LocalRequestNow.current
+    val unset = nights.any { times[it._id].isNullOrBlank() }
+    val zoneLoading = nights.isNotEmpty() && zoneRead is FirestoreResult.Loading
+    fun send(overrides: Set<ScheduleOverride>) {
+        if (series == null || nights.isEmpty()) {
+            onConfirm(householdNote.trim(), null)
+            return
+        }
+        val starts = series.startTimesMs(times, zone)
+        problem = when {
+            starts == null -> START_TIME_UNREADABLE
+            starts.values.any { it < clock() } -> START_TIME_PASSED
+            else -> null
+        }
+        onRefusalCleared()
+        if (starts == null || problem != null) return
+        granted = overrides
+        onConfirm(householdNote.trim(), SeriesApproval(starts, overrides))
+    }
     // #1870: who the visits go to, said before Book it.
     var assigneeRoster by remember(series?.batchId) { mutableStateOf<List<com.tribetails.auntieos.web.data.StaffMember>?>(null) }
     LaunchedEffect(series?.batchId, decline) {
@@ -1194,10 +1253,12 @@ internal fun SeriesDecisionDialog(
                     label = when {
                         busy -> "Working\u2026"
                         decline -> "Turn it down"
+                        zoneLoading -> "Loading\u2026"
+                        unset -> if (nights.size == 1) "Set the start time first" else "Set the start times first"
                         else -> "Book it"
                     },
-                    onClick = { onConfirm(householdNote.trim()) },
-                    enabled = enabled && !busy,
+                    onClick = { send(granted) },
+                    enabled = enabled && !busy && !unset && !zoneLoading,
                 )
             }
         },
@@ -1217,6 +1278,31 @@ internal fun SeriesDecisionDialog(
                     Text(line, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
                 }
             }
+            val catalog = com.tribetails.auntieos.web.screens.LocalServiceCatalog.current
+            nights.forEach { night ->
+                BottomBorderField(
+                    value = times[night._id].orEmpty(),
+                    onValueChange = {
+                        times = times + (night._id to it)
+                        granted = emptySet()
+                        problem = null
+                        onRefusalCleared()
+                    },
+                    label = "${series.nightName(night, catalog)}, start time (HH:MM)",
+                    placeholder = "21:00",
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (nights.isNotEmpty() && zoneRead is FirestoreResult.Error) {
+                AuntieBanner(tone = AuntieBannerTone.Warning, title = "Using $DEFAULT_BUSINESS_TIME_ZONE") {
+                    Text(
+                        "Your business time zone did not load, so these times are read in $DEFAULT_BUSINESS_TIME_ZONE. If your business is set to another zone, reload before approving.",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                }
+            }
             // #2030: the same two labels as the web's and Android's dialogs.
             MultilineField(
                 value = householdNote,
@@ -1225,6 +1311,14 @@ internal fun SeriesDecisionDialog(
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth(),
             )
+            (problem ?: refusal?.message)?.takeIf { !busy }?.let { why ->
+                val retry = if (problem == null) refusal?.retry(granted) else null
+                AuntieBanner(
+                    tone = AuntieBannerTone.Error,
+                    title = "Not done",
+                    trailing = retry?.let { { GhostButton(label = "Approve anyway", onClick = { send(granted + it) }, enabled = enabled) } },
+                ) { Text(why, style = AuntieTheme.typography.bodySmall, color = c.textDim) }
+            }
         }
     }
 }
@@ -2053,8 +2147,8 @@ private class FirestoreClientBookingDataSource(
     override suspend fun createBooking(booking: KinCareSession): com.tribetails.auntieos.web.data.WriteResult<String> =
         client.createBookingRequest(booking)
     override fun incomingKinCaresStream() = client.incomingKinCaresStream()
-    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?) =
-        client.manageBookingSeries(action, kinfolkId, batchId, note)
+    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?, approval: SeriesApproval?) =
+        client.manageBookingSeries(action, kinfolkId, batchId, note, approval)
 
     override fun mediaStream(entityId: String, entityType: String) = client.mediaStream(entityId, entityType)
     override suspend fun uploadMedia(entityId: String, entityType: String, bytes: ByteArray, mimeType: String) =

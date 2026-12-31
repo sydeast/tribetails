@@ -273,7 +273,12 @@ fun notificationRequestKinfolkId(entry: NotificationEntry): String =
     entry.dataString("kinfolkId").ifEmpty { entry.dataString("familyId") }
 
 /** What answering a waiting request from its row left on screen: one of the two is set. */
-data class RequestAnswer(val error: String?, val notice: String?)
+data class RequestAnswer(
+    val error: String?,
+    val notice: String?,
+    /** #2946: set when the server refused the start times sent, so the step stays open to change them. */
+    val refusal: com.tribetails.auntieos.web.screens.booking.SeriesRefusal? = null,
+)
 
 /**
  * #1675: Approve / Deny on a waiting request's row answer the WHOLE request, the
@@ -291,19 +296,22 @@ suspend fun answerBookingRequest(
     note: String = "",
     /** #2907: how many visits the request asks for, 0 when not known. */
     visitCount: Int = 0,
+    /** #2946: the start times of the nights in the request. */
+    approval: com.tribetails.auntieos.web.data.SeriesApproval? = null,
 ): RequestAnswer {
     val action = if (approve) com.tribetails.auntieos.web.data.BookingSeriesAction.APPROVE
     else com.tribetails.auntieos.web.data.BookingSeriesAction.CANCEL
     val trimmed = cutWhole(note.trim(), HOUSEHOLD_NOTE_MAX).ifEmpty { null }
-    return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim(), trimmed)) {
+    return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim(), trimmed, approval)) {
         is com.tribetails.auntieos.web.data.WriteResult.Err -> RequestAnswer(
             // #2907: refused as past while this machine still had it ahead.
-            error = if (approve && r.code == com.tribetails.auntieos.web.screens.schedule.APPROVE_IN_PAST_CODE) {
+            error = if (approve && approval == null && r.code == com.tribetails.auntieos.web.screens.schedule.APPROVE_IN_PAST_CODE) {
                 com.tribetails.auntieos.web.screens.schedule.refusedPastAdvice(visitCount)
             } else {
                 r.message
             },
             notice = null,
+            refusal = approval?.let { com.tribetails.auntieos.web.screens.booking.SeriesRefusal(r.message, r.code) },
         )
         is com.tribetails.auntieos.web.data.WriteResult.Ok -> {
             val res = r.value

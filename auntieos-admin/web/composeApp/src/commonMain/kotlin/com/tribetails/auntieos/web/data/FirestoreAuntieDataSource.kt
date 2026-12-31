@@ -56,8 +56,8 @@ class FirestoreAuntieDataSource(
             kinIds = kinIds,
         )
     override fun incomingKinCaresStream(): Flow<FirestoreResult<List<KinCareVisit>>> = client.incomingKinCaresStream()
-    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?): WriteResult<ManageSeriesResult> =
-        client.manageBookingSeries(action, kinfolkId, batchId, note)
+    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?, approval: SeriesApproval?): WriteResult<ManageSeriesResult> =
+        client.manageBookingSeries(action, kinfolkId, batchId, note, approval)
     override fun mediaStream(entityId: String, entityType: String): Flow<FirestoreResult<List<MediaFile>>> = client.mediaStream(entityId, entityType)
     override suspend fun uploadMedia(entityId: String, entityType: String, bytes: ByteArray, mimeType: String): WriteResult<MediaFile> = client.uploadMedia(entityId, entityType, bytes, mimeType)
     override suspend fun deleteMedia(mediaId: String, entityId: String): WriteResult<Unit> = client.deleteMedia(mediaId, entityId)
