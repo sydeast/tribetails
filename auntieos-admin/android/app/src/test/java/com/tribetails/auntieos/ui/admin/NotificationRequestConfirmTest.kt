@@ -26,7 +26,13 @@ import com.tribetails.auntieos.data.model.BusinessAdminMember
 import com.tribetails.auntieos.data.model.BusinessAdminRoster
 import com.tribetails.auntieos.data.model.NO_NOTIFICATIONS
 import io.mockk.mockk
+import com.tribetails.auntieos.domain.HouseholdNoticePreview
+import com.tribetails.auntieos.ui.admin.scheduling.LocalHouseholdNoticeAsk
+import com.tribetails.auntieos.ui.admin.scheduling.LocalRequestClock
+import java.time.Clock
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -56,6 +62,8 @@ class NotificationRequestConfirmTest {
     val rule = createComposeRule()
 
     private lateinit var repo: AuntieRepository
+    /** Before the request's visit; a test moves it past. */
+    private var now: Instant = Instant.parse("2026-11-10T17:00:00Z")
 
     private val row = NotificationEntry(
         id = "n1",
@@ -104,7 +112,15 @@ class NotificationRequestConfirmTest {
         )
         rule.setContent {
             AuntieOSTheme {
-                CompositionLocalProvider(LocalBusinessZone provides ZoneId.of("America/Chicago")) {
+                CompositionLocalProvider(
+                    LocalBusinessZone provides ZoneId.of("America/Chicago"),
+                    LocalRequestClock provides Clock.fixed(now, ZoneOffset.UTC),
+                    LocalHouseholdNoticeAsk provides { _, _ ->
+                        HouseholdNoticePreview.Ready(
+                            willNotify = false, reason = "household_notices_off", name = null, channels = emptyList(),
+                        )
+                    },
+                ) {
                     NotificationsScreen(
                         viewModel = vm,
                         onBack = {},
@@ -125,7 +141,8 @@ class NotificationRequestConfirmTest {
         rule.onNodeWithText("Deny").performClick()
         rule.onNodeWithText("Turn down this request from The Rowans").assertExists()
         rule.onNodeWithText("Dec 3, 2026", substring = true).assertExists()
-        rule.onNodeWithText("Nothing will be booked. The household will be told.").assertExists()
+        rule.onNodeWithText("Nothing will be booked.").assertExists()
+        rule.onNodeWithText("Nobody will be told: notices to households are off in Settings.").assertExists()
         coVerify(exactly = 0) { repo.manageBookingSeries(any(), any(), any(), any(), any(), any(), any()) }
 
         rule.onNodeWithTag("householdNote").performTextInput("We are full that week.")
@@ -146,6 +163,29 @@ class NotificationRequestConfirmTest {
         rule.waitForIdle()
         rule.onNodeWithText("Book this request for The Rowans").assertDoesNotExist()
         coVerify(exactly = 0) { repo.manageBookingSeries(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    // #2907: a request whose time has gone by offers no Approve, only Deny.
+    @Test
+    fun aPassedRequestIsMarkedAndOffersNoApprove() {
+        now = Instant.parse("2026-12-03T15:00:01Z")
+        mount(listOf(series))
+        rule.onNodeWithText("Time passed").assertExists()
+        rule.onNodeWithText("Approve").assertDoesNotExist()
+        rule.onNodeWithText("Deny").performClick()
+        rule.onNodeWithText("Turn down this request from The Rowans").assertExists()
+    }
+
+    // #2907: the same for a waiting request with no notice of its own.
+    @Test
+    fun aPassedRequestWithNoNoticeIsMarkedAndOffersNoApprove() {
+        now = Instant.parse("2026-12-03T15:00:01Z")
+        coEvery { repo.getNotifications() } returns Result.success(emptyList())
+        mount(listOf(series), awaitText = "Needs a decision")
+        openDecisions()
+        rule.onNodeWithText("Time passed").assertExists()
+        rule.onNodeWithText("Approve").assertDoesNotExist()
+        rule.onNodeWithText("Deny").assertExists()
     }
 
     @Test

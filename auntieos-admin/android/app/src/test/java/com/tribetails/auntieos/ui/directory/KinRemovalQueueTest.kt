@@ -89,7 +89,7 @@ class KinRemovalQueueTest {
         assertEquals(listOf("b"), vm.state.value.requests.map { it.id })
         assertNull(vm.state.value.inFlight)
         assertEquals(
-            "Declined. Biscuit stays on the profile. The message to the household did not go out, so tell them another way.",
+            "Declined. Biscuit stays on the profile. The notice to the household could not be sent.",
             vm.state.value.message,
         )
         coVerify(exactly = 1) { repo.resolve("a", "decline", "Next week") }
@@ -129,8 +129,14 @@ class KinRemovalQueueTest {
         assertEquals(nov2, rows[0].requestedAtMs)
 
         val res = decodeKinRemovalResolution(
-            mapOf("decision" to "archive", "householdNotified" to true, "request" to mapOf("id" to "kf1_fk1", "status" to "archived")),
+            mapOf(
+                "decision" to "archive", "householdNotified" to true,
+                "notice" to mapOf("told" to true, "reason" to null, "name" to "The Rowans", "channels" to listOf("push")),
+                "request" to mapOf("id" to "kf1_fk1", "status" to "archived"),
+            ),
         )
+        assertEquals("The Rowans", res.notice?.name)
+        assertEquals("The Kin is archived. The Rowans was sent a phone notification.", kinRemovalResolvedMessage(res))
         assertEquals("archive", res.decision)
         assertTrue(res.householdNotified)
         assertEquals("archived", res.request.status)
@@ -144,11 +150,11 @@ class KinRemovalQueueTest {
             kinRemovalRequestedLine(row("a", "Biscuit"), ZoneOffset.UTC),
         )
         assertEquals(
-            "This Kin comes off the household's profile. Visits, invoices and KinTales are kept, and the household will be told.",
+            "This Kin comes off the household's profile. Visits, invoices and KinTales are kept.",
             kinRemovalConfirmLine(row("a", null), "archive"),
         )
         assertEquals(
-            "Biscuit stays on the household's profile. The household will be told.",
+            "Biscuit stays on the household's profile.",
             kinRemovalConfirmLine(row("a", "Biscuit"), "decline"),
         )
     }

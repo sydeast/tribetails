@@ -203,15 +203,25 @@ export async function householdNoticeNotSent(
  * The household notices the admin actions send through `sendHouseholdNotice`,
  * by catalog key, and where each is sent from (`provenance.ts` names this file):
  *
- *   kincare.booking.cancel   transitionBookingStatus CANCEL, batchUpdateBookings CANCEL (#1838)
- *   kincare.changed          rescheduleBooking, the move and the Schedule drag (#2027)
- *   kincare.booking.confirm  createKinCareSession with `notifyHousehold` (#1841)
+ *   kincare.booking.cancel   transitionBookingStatus CANCEL, batchUpdateBookings CANCEL (#1838),
+ *                            resolveBookingCancellationRequest accept (#2919)
+ *   kincare.changed          rescheduleBooking, the move and the Schedule drag (#2027),
+ *                            resolveBookingRescheduleRequest accept (#2919)
+ *   kincare.booking.confirm  createKinCareSession with `notifyHousehold` (#1841),
+ *                            approveBookingSeriesCore, a whole request booked (#2919)
+ *   kincare.request.declined manageBookingSeries CANCEL of a waiting request (#2919)
+ *   kincare.cancel.declined  resolveBookingCancellationRequest decline (#2919)
+ *   kin.removal.*            resolveKinRemovalRequest, both answers (#2919)
  *   kintale.published        onKinTaleUpdate, a KinTale the web composer sent (#1816)
  */
 export type HouseholdNoticeKey =
   | 'kincare.booking.cancel'
   | 'kincare.changed'
   | 'kincare.booking.confirm'
+  | 'kincare.request.declined'
+  | 'kincare.cancel.declined'
+  | 'kin.removal.archived'
+  | 'kin.removal.declined'
   | 'kintale.published';
 /**
  * Send [args.key] to the household of [familyId] (and, on a key that goes to
@@ -273,7 +283,7 @@ function millisOf(raw: unknown): number | null {
  * The dedupe key is named by the office notice stamp the same write carried.
  */
 export async function sendVisitHouseholdNotice(input: {
-  key: 'kincare.booking.cancel' | 'kincare.changed';
+  key: 'kincare.booking.cancel' | 'kincare.changed' | 'kincare.cancel.declined';
   kinfolkId: string;
   batchId: string;
   visitId: string;

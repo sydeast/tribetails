@@ -2704,7 +2704,7 @@ class FirestoreClient {
     suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String? = null): WriteResult<ManageSeriesResult> {
         val payload = manageBookingSeriesPayload(action, kinfolkId, batchId, note)
         return when (val r = platformInvokeCallable("manageBookingSeries", callableJson.encodeToString(JsonObject.serializer(), payload))) {
-            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code, r.details)
             is WriteResult.Ok -> runCatchingCancellable {
                 val obj = callableJson.parseToJsonElement(r.value).jsonObject
                 val affected = obj["affectedVisits"]?.jsonPrimitive?.intOrNull
@@ -2714,6 +2714,9 @@ class FirestoreClient {
                         affectedVisits = affected,
                         failedVisits = obj["failedVisits"]?.jsonPrimitive?.intOrNull ?: 0,
                         sessionsCreated = obj["sessionsCreated"]?.jsonPrimitive?.intOrNull ?: 0,
+                        notice = com.tribetails.auntieos.web.screens.householdNoticeOf(obj["notice"]),
+                        householdNotified = obj["householdNotified"]?.jsonPrimitive?.booleanOrNull,
+                        newlyConfirmed = obj["newlyConfirmed"]?.jsonPrimitive?.intOrNull,
                     )
                 )
             }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
@@ -4206,6 +4209,7 @@ fun batchFailureText(result: BatchBookingResult): String? {
         }
     }.distinct().joinToString(" ")
 }
+
 /**
  * Verdict from the `verifyActivityLogChain` admin callable. [ok] true means the
  * SHA-256 chain validated end to end; [anomalyCode] (e.g. "seq_gap",
@@ -4298,6 +4302,7 @@ object TolerantStringSerializer : KSerializer<String> {
         encoder.encodeString(value)
     }
 }
+
 /**
  * Decodes a `householdTags` / `petTags` vocabulary, keeping only well-formed
  * `{ name, color: { token, css }, icon }` rows. Reproduces `decodeTagDefs`
@@ -4711,6 +4716,7 @@ data class GeneratedDraft(
      */
     val isUnsent: Boolean get() = !isPublished && status.trim().lowercase() in setOf("pending", "generated", "")
 }
+
 /**
  * #1563: the drafts waiting on a decision, newest first: Home's "KinTales
  * pending" rows and its "KinTales to review" count, and the KinTales list's
@@ -4886,6 +4892,7 @@ data class KinCareReport(
     // field diff of an update never carries it.
     val careTasks: CareTaskCopy? = null,
 )
+
 /**
  * True when this report is a migration-orphan that still needs admin attention:
  * no kinfolk linked, no triage decision yet, and `sentVia` matches one of the
@@ -6121,6 +6128,12 @@ data class KinCareVisit(
      */
     val kinIds: List<String> = emptyList(),
     val kinNames: List<String> = emptyList(),
+    /**
+     * #1098: the night an Overnight asks for, `YYYY-MM-DD` on the business
+     * clock, while it waits for its start time. Nullable for the same reason as
+     * [assignedAuntieUid].
+     */
+    val requestedDate: String? = null,
 ) {
     /** Splits [path] into [familyId-of-path, batchId, visitId] (empty if malformed). */
     val pathParts: Triple<String, String, String>
@@ -6146,6 +6159,12 @@ data class ManageSeriesResult(
     val affectedVisits: Int,
     val failedVisits: Int = 0,
     val sessionsCreated: Int = 0,
+    /** #2919: who was told and how, or why nobody was. Null from a server that predates it. */
+    val notice: com.tribetails.auntieos.web.screens.HouseholdNotice? = null,
+    /** #536: whether the household's copy went out. Null when the server did not say. */
+    val householdNotified: Boolean? = null,
+    /** #536: visits this call booked; 0 on a request that was already booked. Null when the server did not say. */
+    val newlyConfirmed: Int? = null,
 )
 
 /** The two manageBookingSeries actions. Centralized so the UI dispatch, the
@@ -6303,6 +6322,7 @@ internal fun publishGeneratedDraftPayloadOf(
         if (title.isNotBlank()) put("title", JsonPrimitive(title.trim()))
         putDraftVoices(trainsVoices)
     }
+
 /**
  * #2913: the voices the owner's edits to an AI draft teach, on the three draft
  * sends. Never an empty list: the server refuses one, and a household send
@@ -6416,7 +6436,6 @@ internal fun manageBookingSeriesPayload(action: String, kinfolkId: String, batch
         put("batchId", JsonPrimitive(batchId))
         note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", JsonPrimitive(it)) }
     }
-
 
 /** #2090: the `writeOffInvoice` request: the invoice and the balance the confirm showed. */
 internal fun writeOffInvoicePayload(invoiceId: String, amountCents: Long): JsonObject = buildJsonObject {

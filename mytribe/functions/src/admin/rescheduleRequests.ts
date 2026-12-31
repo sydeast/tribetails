@@ -14,6 +14,7 @@ import { guardVisitOverlapConflict } from '../lib/visitOverlapConflict';
 import { serviceDurationsReader, storedVisitEndIso } from './approveBookingSeriesCore';
 import { validateResponse } from '../lib/callableResponse';
 import { householdNamesFor } from '../lib/householdNames';
+import { HouseholdNoticeSchema, type HouseholdNotice } from './dispatchVisitNotification';
 import {
   blockWindowText,
   CLOCK_ONLY_TIME_CONTEXT,
@@ -86,6 +87,12 @@ export const Result = z
     startTimeMs: z.number().int().nullable(),
     /** True when the flat kin_care_sessions row was moved alongside the visit. */
     sessionUpdated: z.boolean(),
+    /**
+     * #2919: what happened to the household's notice of this answer. An accept
+     * that moves a confirmed visit sends `kincare.changed`. A decline sends
+     * none: the household reads that answer on its booking.
+     */
+    notice: HouseholdNoticeSchema.optional(),
   })
   .strict();
 
@@ -114,6 +121,7 @@ export async function resolveBookingRescheduleRequestHandler(
   const snap = await visitRef.get();
   if (!snap.exists) throw new HttpsError('not-found', 'Visit not found.');
   const data = snap.data() as {
+    status?: string;
     rescheduleRequestStatus?: string;
     rescheduleRequestedStartTime?: Timestamp | null;
     rescheduleRequestedTimeBlockId?: string | null;
@@ -141,6 +149,7 @@ export async function resolveBookingRescheduleRequestHandler(
     updatedAt: FieldValue.serverTimestamp(),
   };
 
+  const householdNotices = await import('../notifications/householdNotice.js');
   if (args.decision === 'decline') {
     await visitRef.set(resolution, { merge: true });
     await recordDecision(uid, args, null, false);
@@ -150,6 +159,7 @@ export async function resolveBookingRescheduleRequestHandler(
       decision: args.decision,
       startTimeMs: millisOf(data.startTime),
       sessionUpdated: false,
+      notice: await householdNotices.householdNoticeNotSent(args.kinfolkId, 'not_a_household_notice'),
     });
   }
 
@@ -216,9 +226,22 @@ export async function resolveBookingRescheduleRequestHandler(
     attempt: 'reschedule_request',
     auditContext: { ...auditContext, sessionId },
   });
+  // #2919: the household is told of the move from here, so the office learns who
+  // heard, on the same two conditions `onBookingsWrite` sends `kincare.changed`
+  // on (a confirmed visit, a window that really changes). The stamp keeps that
+  // trigger from sending it again. The same shape as `rescheduleBooking`.
+  const changedFields = [
+    ...(millisOf(data.startTime) !== newStart.toMillis() ? ['startTime'] : []),
+    ...(newEnd && millisOf(data.endTime) !== newEnd.toMillis() ? ['endTime'] : []),
+  ];
+  const officeNoticeStamp =
+    householdNotices.visitTellsHouseholdOfChanges(data as Record<string, unknown>) && changedFields.length > 0
+      ? householdNotices.freshOfficeNoticeStamp()
+      : null;
   await visitRef.set(
     {
       ...resolution,
+      ...(officeNoticeStamp !== null ? { officeNoticeStamp } : {}),
       startTime: newStart,
       ...(newEnd ? { endTime: newEnd } : {}),
       // #1284: a request that carries the window the household picked moves
@@ -234,6 +257,22 @@ export async function resolveBookingRescheduleRequestHandler(
     },
     { merge: true },
   );
+  // Before the session write: a failure there must not leave a moved, stamped
+  // visit whose notice nobody sent.
+  const notice: HouseholdNotice =
+    officeNoticeStamp === null
+      ? await householdNotices.householdNoticeNotSent(args.kinfolkId, 'not_a_household_notice')
+      : await householdNotices.sendVisitHouseholdNotice({
+          key: 'kincare.changed',
+          kinfolkId: args.kinfolkId,
+          batchId: args.batchId,
+          visitId: args.visitId,
+          visit: { ...(data as Record<string, unknown>), startTime: newStart },
+          officeNoticeStamp,
+          extra: { changedFields },
+          actorUid: uid,
+          caller: 'resolveBookingRescheduleRequest',
+        });
 
   // The flat session row the admin schedule renders, mirrored the same way
   // batchUpdateBookings and manageBookingSeries mirror status: ONLY when the
@@ -283,6 +322,7 @@ export async function resolveBookingRescheduleRequestHandler(
     decision: args.decision,
     startTimeMs: newStart.toMillis(),
     sessionUpdated,
+    notice,
   });
 }
 

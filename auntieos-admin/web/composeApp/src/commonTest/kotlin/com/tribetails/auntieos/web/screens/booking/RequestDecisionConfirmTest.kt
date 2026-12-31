@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 
 /**
  * #1875: the confirm step for answering a request names the household (its
- * title), the day and time, and who will be told, before anything is sent.
+ * title), the day and time, before anything is sent. Who is told is its own line (#2919).
  * #2028: a request a notification opened shows its card once the live queue
  * holds it, and (#2367) looks the booking up once it is no longer waiting.
  */
@@ -36,7 +36,7 @@ class RequestDecisionConfirmTest {
     @Test
     fun aDeclineNamesTheDayAndSaysTheHouseholdWillBeTold() {
         assertEquals("Turn down this request from The Rowans", one.declineConfirmTitle())
-        assertEquals("Nov 19, 2026 11:00 will not be booked. The household will be told.", one.decisionLine(decline = true, chicago))
+        assertEquals("Nov 19, 2026 11:00 will not be booked.", one.decisionLine(decline = true, chicago))
     }
 
     @Test
@@ -59,7 +59,7 @@ class RequestDecisionConfirmTest {
     @Test
     fun aSeriesNamesItsFirstAndLastVisit() {
         assertEquals(
-            "The 3 visits from Nov 19, 2026 11:00 to Nov 21, 2026 11:00 will not be booked. The household will be told.",
+            "The 3 visits from Nov 19, 2026 11:00 to Nov 21, 2026 11:00 will not be booked.",
             three.decisionLine(decline = true, chicago),
         )
     }

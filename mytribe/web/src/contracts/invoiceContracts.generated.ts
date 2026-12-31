@@ -1142,7 +1142,7 @@ export interface ReviewAndSendDraftInvoiceResult {
  */
 export interface PreviewInvoiceNoticeArgs {
   invoiceId: string;
-  action: 'reminder' | 'reviewSend';
+  action: 'reminder' | 'reviewSend' | 'receipt';
 }
 
 /**

@@ -2,6 +2,8 @@
 
 package com.tribetails.auntieos.web.screens.booking
 
+import com.tribetails.auntieos.web.screens.householdNoticeResultLine
+import com.tribetails.auntieos.web.screens.withHouseholdLine
 import com.tribetails.auntieos.web.data.AskDecision
 import com.tribetails.auntieos.web.data.CancelAsk
 import com.tribetails.auntieos.web.data.CancelAskAnswer
@@ -148,7 +150,7 @@ fun VisitAsk.decisionTitle(decision: AskDecision): String = when (this) {
 fun VisitAsk.decisionLine(decision: AskDecision, zone: TimeZone): String = when (this) {
     is VisitAsk.Cancel -> {
         val whenText = askTimeLabel(ask.startTimeMs, zone)
-        if (decision == AskDecision.DECLINE) "$whenText stays on the schedule. The household will be told it is going ahead."
+        if (decision == AskDecision.DECLINE) "$whenText stays on the schedule."
         else "$whenText will be taken off the schedule and off the household's portal."
     }
     is VisitAsk.Reschedule -> {
@@ -170,19 +172,30 @@ fun VisitAsk.confirmLabel(decision: AskDecision): String = when {
 fun askNoteLabel(decision: AskDecision): String =
     if (decision == AskDecision.DECLINE) "Anything to add for the household (optional)" else "Note for the household (optional)"
 
-/** What a move answer did, from what the server says it did. */
-fun rescheduleAnsweredMessage(decision: AskDecision, answer: RescheduleAskAnswer): String = when {
-    decision == AskDecision.DECLINE -> "Declined. The household will see your answer on their booking."
-    answer.sessionUpdated -> "Moved. The schedule and the household now show the new time."
-    else -> "Moved. This visit is still a request, so it has no schedule row to move yet."
-}
+/**
+ * What a move answer did, from what the server says it did, then what became of
+ * the household's copy (#2919). [household] stands in when the notice names nobody.
+ */
+fun rescheduleAnsweredMessage(decision: AskDecision, answer: RescheduleAskAnswer, household: String = ""): String =
+    withHouseholdLine(
+        when {
+            decision == AskDecision.DECLINE -> "Declined. The household will see your answer on their booking."
+            answer.sessionUpdated -> "Moved. The schedule and the household’s portal now show the new time."
+            else -> "Moved. This visit is still a request, so it has no schedule row to move yet."
+        },
+        householdNoticeResultLine(answer.notice, household),
+    )
 
-/** What a cancellation answer did, from what the server says it did. */
-fun cancelAnsweredMessage(decision: AskDecision, answer: CancelAskAnswer): String = when {
-    decision == AskDecision.DECLINE -> "Declined. The visit stays on the schedule and the household gets your answer."
-    answer.sessionUpdated -> "Cancelled. It is off the schedule and off the household’s portal."
-    else -> "Cancelled. This visit was still a request, so it had no schedule row to take off."
-}
+/** What a cancellation answer did, from what the server says it did, then what became of the household's copy (#2919). */
+fun cancelAnsweredMessage(decision: AskDecision, answer: CancelAskAnswer, household: String = ""): String =
+    withHouseholdLine(
+        when {
+            decision == AskDecision.DECLINE -> "Declined. The visit stays on the schedule."
+            answer.sessionUpdated -> "Cancelled. It is off the schedule and off the household’s portal."
+            else -> "Cancelled. This visit was still a request, so it had no schedule row to take off."
+        },
+        householdNoticeResultLine(answer.notice, household),
+    )
 
 /** The outcome banner names who the answer was for (#1577). */
 fun VisitAsk.outcomeLine(message: String): String = "${householdLabel()}: $message"

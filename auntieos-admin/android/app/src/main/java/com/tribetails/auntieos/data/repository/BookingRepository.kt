@@ -1415,6 +1415,8 @@ data class ManageSeriesResult(
     val sessionsCreated: Int = 0,
     /** Whether the one message to the household actually went out. */
     val householdNotified: Boolean = false,
+    /** #2919: who was told and how, or why nobody was. Null from a server that predates it. */
+    val notice: com.tribetails.auntieos.data.contracts.HouseholdNoticeDto? = null,
     /** Visits this call moved into `confirmed`; 0 on a re-approve. */
     val newlyConfirmed: Int = 0,
 )

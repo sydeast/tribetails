@@ -517,7 +517,7 @@ class KinDetailScreenTest {
     fun `Archive asks first, then sends, and the band gives way to the answer`() {
         coEvery { removalRepo.list("k1") } returns Result.success(listOf(pendingRemoval))
         coEvery { removalRepo.resolve("kf1_fk1", "archive", "") } returns
-            Result.success(KinRemovalResolution("archive", pendingRemoval.copy(status = "archived"), householdNotified = true))
+            Result.success(KinRemovalResolution("archive", pendingRemoval.copy(status = "archived"), householdNotified = false, notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(false, "household_notices_off", null, emptyList())))
         show()
         rule.onNodeWithText("Archive").performClick()
         rule.waitForIdle()
@@ -527,7 +527,7 @@ class KinDetailScreenTest {
         rule.waitForIdle()
         coVerify(exactly = 1) { removalRepo.resolve("kf1_fk1", "archive", "") }
         rule.onAllNodesWithText("Removal requested").assertCountEquals(0)
-        rule.onNodeWithText("Biscuit is archived. The household has your answer.").assertIsDisplayed()
+        rule.onNodeWithText("Biscuit is archived. Nobody was told: notices to households are off in Settings.").assertIsDisplayed()
     }
 
     @Test

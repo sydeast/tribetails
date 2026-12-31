@@ -218,7 +218,17 @@ describe('notifications', () => {
 
   it('#1875 Deny asks first, naming the household, and sends nothing on Cancel', () => {
     stubWaitingRequests([WAITING_REQUEST]);
-    cy.intercept('POST', CALLABLE('manageBookingSeries'), cy.spy().as('answer'));
+    // #2907: the confirm step wakes the service with one empty call. Only a real
+    // answer reaches the spy.
+    const answer = cy.spy().as('answer');
+    cy.intercept('POST', CALLABLE('manageBookingSeries'), (req) => {
+      if (!(req.body as { data?: { __warm?: boolean } }).data?.__warm) answer();
+      req.reply({ statusCode: 200, body: { result: { ok: true, warm: true } } });
+    });
+    cy.intercept('POST', CALLABLE('previewVisitNotification'), {
+      statusCode: 200,
+      body: { result: { willNotify: false, reason: 'household_notices_off', name: null, channels: [] } },
+    });
     cy.signIn();
     cy.visit('/notifications');
     cy.contains('.notif-row', 'KinCare visit requested').within(() => {
@@ -226,7 +236,7 @@ describe('notifications', () => {
     });
     cy.get('[role="dialog"]').within(() => {
       cy.contains('Turn down this request from Wanda Thorne').should('exist');
-      cy.contains('The household will be told.').should('exist');
+      cy.contains('Nobody will be told: notices to households are off in Settings.').should('exist');
       cy.contains('button', 'Cancel').click();
     });
     cy.get('[role="dialog"]').should('not.exist');

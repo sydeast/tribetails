@@ -79,7 +79,10 @@ export const Result = z
     action: z.enum(['APPROVE', 'REJECT', 'CANCEL']),
     updated: z.number().int().nonnegative(),
     failed: z.array(z.object({ id: z.string().min(1), error: z.string() }).strict()),
-    /** #1838: on CANCEL, what each household was told about its visit, by visit id. */
+    /**
+     * #1838: on CANCEL, what each household was told about its visit, by visit
+     * id. #2919: on APPROVE, one per request booked, by its first selected visit.
+     */
     notices: z.array(z.object({ id: z.string().min(1), notice: HouseholdNoticeSchema }).strict()).optional(),
   })
   .strict();
@@ -321,6 +324,8 @@ export async function batchUpdateBookingsHandler(
         for (const id of group.ids) failed.push({ id, error: 'not-found' });
         continue;
       }
+      // #2919: one answer per request, so one notice, named by its first selected visit.
+      if (r.notice !== null) notices.push({ id: group.ids[0]!, notice: r.notice });
       for (const id of group.ids) {
         const snap = await db()
           .doc(`families/${group.kinfolkId}/bookings/${group.batchId}/kinCares/${id}`)
@@ -384,7 +389,7 @@ export async function batchUpdateBookingsHandler(
     action: args.action,
     updated,
     failed,
-    ...(args.action === 'CANCEL' ? { notices } : {}),
+    ...(args.action === 'CANCEL' || notices.length > 0 ? { notices } : {}),
   });
 }
 

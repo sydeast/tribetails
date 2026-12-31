@@ -1,6 +1,8 @@
 package com.tribetails.auntieos.data.repository
 
 import com.google.firebase.functions.FirebaseFunctions
+import com.tribetails.auntieos.data.contracts.HouseholdNoticeDto
+import com.tribetails.auntieos.domain.householdNoticeOf
 import com.tribetails.auntieos.util.AuntieLog
 import com.tribetails.auntieos.util.runCatchingCancellable
 
@@ -31,6 +33,8 @@ data class KinRemovalResolution(
     val decision: String,
     val request: KinRemovalRequestRow,
     val householdNotified: Boolean,
+    /** #2919: who was told and how, or why nobody was. Null from a server that predates it. */
+    val notice: HouseholdNoticeDto? = null,
 )
 
 private fun Map<String, Any?>.text(key: String): String? = (this[key] as? String)?.takeIf { it.isNotEmpty() }
@@ -69,6 +73,7 @@ internal fun decodeKinRemovalResolution(raw: Any?): KinRemovalResolution {
         decision = map["decision"] as? String ?: "",
         request = request,
         householdNotified = map["householdNotified"] as? Boolean == true,
+        notice = householdNoticeOf(map["notice"]),
     )
 }
 

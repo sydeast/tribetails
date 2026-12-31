@@ -123,6 +123,14 @@ describe('onBookingsWrite leaves a stamped cancel or move to the callable that m
     );
     expect(sent('kincare.changed')).toHaveLength(0);
   });
+  it('#2919: a stamped decline of a cancellation request sends none from here; an unstamped one still does', async () => {
+    const ask = { status: 'confirmed', startTime: start, cancelRequestedAt: start, cancelRequestStatus: 'pending' };
+    const declined = { ...ask, cancelRequestStatus: 'declined' };
+    await write('evt-24', ask, { ...declined, officeNoticeStamp: 's-3' });
+    expect(sent('kincare.cancel.declined')).toHaveLength(0);
+    await write('evt-25', ask, declined);
+    expect(sent('kincare.cancel.declined')).toHaveLength(1);
+  });
   it('a later write that carries the same stamp still sends: a move, then a cancel, by anyone else', async () => {
     await write(
       'evt-22',

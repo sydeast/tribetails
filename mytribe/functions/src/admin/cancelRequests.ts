@@ -11,6 +11,7 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 import { validateResponse } from '../lib/callableResponse';
 import { householdNamesFor } from '../lib/householdNames';
 import { pendingAskOn } from '../portal/requestBookingCancellation';
+import { HouseholdNoticeSchema, type HouseholdNotice } from './dispatchVisitNotification';
 
 /**
  * The office's half of the kinfolk cancellation ask (issue #438).
@@ -75,6 +76,8 @@ export const Result = z
      * about, and leaving the ask open would strand it in the reschedule queue.
      */
     rescheduleRequestClosed: z.boolean(),
+    /** #2919: what happened to the household's notice of this answer: who and how, or why not. */
+    notice: HouseholdNoticeSchema.optional(),
   })
   .strict();
 
@@ -107,6 +110,7 @@ export async function resolveBookingCancellationRequestHandler(
     cancelRequestedAt?: unknown;
     cancelRequestStatus?: unknown;
     rescheduleRequestStatus?: string | null;
+    cancelRequestReason?: string | null;
     sessionId?: string | null;
   };
 
@@ -125,8 +129,34 @@ export async function resolveBookingCancellationRequestHandler(
     updatedAt: FieldValue.serverTimestamp(),
   };
 
+  // #2919: this callable sends the household's notice itself, so the office is
+  // told who heard, and stamps the write so `onBookingsWrite` does not send a
+  // second one. Before, the trigger sent it after the answer had already
+  // returned, and every client could only claim "the household gets your
+  // answer", which was false with notices to households off.
+  const householdNotices = await import('../notifications/householdNotice.js');
+  const officeNoticeStamp = householdNotices.freshOfficeNoticeStamp();
+  const tell = (
+    key: 'kincare.booking.cancel' | 'kincare.cancel.declined',
+    extra: Record<string, unknown> = {},
+  ): Promise<HouseholdNotice> =>
+    householdNotices.sendVisitHouseholdNotice({
+      key,
+      kinfolkId: args.kinfolkId,
+      batchId: args.batchId,
+      visitId: args.visitId,
+      visit: data as Record<string, unknown>,
+      officeNoticeStamp,
+      extra,
+      actorUid: uid,
+      caller: 'resolveBookingCancellationRequest',
+    });
   if (args.decision === 'decline') {
-    await visitRef.set(resolution, { merge: true });
+    await visitRef.set({ ...resolution, officeNoticeStamp }, { merge: true });
+    const notice = await tell('kincare.cancel.declined', {
+      note: args.note ?? null,
+      reason: data.cancelRequestReason ?? null,
+    });
     await recordDecision(uid, args, data.status ?? null, false, false);
     return validateResponse('resolveBookingCancellationRequest', Result, {
       ok: true,
@@ -135,6 +165,7 @@ export async function resolveBookingCancellationRequestHandler(
       status: data.status ?? null,
       sessionUpdated: false,
       rescheduleRequestClosed: false,
+      notice,
     });
   }
 
@@ -151,7 +182,19 @@ export async function resolveBookingCancellationRequestHandler(
     resolution['rescheduleResponseNote'] = 'This visit was cancelled, so the new time was not booked.';
   }
 
-  await visitRef.set({ ...resolution, status: 'cancelled', updatedBy: uid }, { merge: true });
+
+  // A visit already cancelled is not cancelled again: nothing new to tell, and
+  // the trigger, which reads the status change, never sent for it either.
+  const cancelsNow = data.status !== 'cancelled';
+  await visitRef.set(
+    { ...resolution, status: 'cancelled', updatedBy: uid, ...(cancelsNow ? { officeNoticeStamp } : {}) },
+    { merge: true },
+  );
+  // Before the session write, as `rescheduleBooking` does: a session write that
+  // fails must not leave a stamped cancel whose notice nobody sent.
+  const notice = cancelsNow
+    ? await tell('kincare.booking.cancel')
+    : await householdNotices.householdNoticeNotSent(args.kinfolkId, 'not_a_household_notice');
 
   // The flat session row the admin schedule renders, mirrored the same way
   // batchUpdateBookings mirrors its own CANCEL: ONLY when the paired doc
@@ -198,6 +241,7 @@ export async function resolveBookingCancellationRequestHandler(
     status: 'cancelled',
     sessionUpdated,
     rescheduleRequestClosed,
+    notice,
   });
 }
 

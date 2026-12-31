@@ -4165,6 +4165,7 @@ class AuntieRepository(
             // #536: what the household actually heard, carried through rather
             // than inferred from a clean result. See ManageSeriesResult.
             householdNotified = result.householdNotified,
+            notice = result.notice,
             newlyConfirmed = result.newlyConfirmed.toInt(),
         )
     }.onFailure { AuntieLog.e("manageBookingSeries failed", it) }

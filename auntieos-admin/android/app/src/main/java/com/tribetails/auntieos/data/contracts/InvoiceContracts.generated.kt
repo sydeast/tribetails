@@ -2288,7 +2288,7 @@ internal fun decodeReviewAndSendDraftInvoiceResult(raw: Map<String, Any?>?): Rev
 /** Request payload for the `previewInvoiceNotice` callable. */
 data class PreviewInvoiceNoticeArgs(
     val invoiceId: String,
-    /** One of `reminder`, `reviewSend`. */
+    /** One of `reminder`, `reviewSend`, `receipt`. */
     val action: String,
 ) {
     /**

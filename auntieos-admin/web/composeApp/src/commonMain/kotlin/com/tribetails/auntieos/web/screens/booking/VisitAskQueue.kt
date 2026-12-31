@@ -1,5 +1,9 @@
 package com.tribetails.auntieos.web.screens.booking
 
+import com.tribetails.auntieos.web.screens.schedule.RESCHEDULE_IN_PAST_CODE
+import com.tribetails.auntieos.web.screens.schedule.TIME_PASSED_MARK
+import com.tribetails.auntieos.web.ui.components.AuntieStatusPill
+import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -171,7 +175,12 @@ fun rememberVisitAskQueue(enabled: Boolean, refreshMs: Long = VISIT_ASK_REFRESH_
 sealed interface VisitAskAnswer {
     data class Done(val message: String) : VisitAskAnswer
     /** The server's own sentence. [retry] is the override "Accept anyway" may send, when one is open. */
-    data class Refused(val message: String, val retry: ScheduleOverride?) : VisitAskAnswer
+    data class Refused(
+        val message: String,
+        val retry: ScheduleOverride?,
+        /** #2907: refused because the proposed time has gone by, which only a decline can answer. */
+        val timePassed: Boolean = false,
+    ) : VisitAskAnswer
 }
 
 /**
@@ -185,14 +194,15 @@ suspend fun answerVisitAsk(
     granted: Set<ScheduleOverride> = emptySet(),
 ): VisitAskAnswer = when (row) {
     is VisitAsk.Reschedule -> when (val r = resolveRescheduleAsk(row.ask, decision, note, granted)) {
-        is WriteResult.Ok -> VisitAskAnswer.Done(rescheduleAnsweredMessage(decision, r.value))
+        is WriteResult.Ok -> VisitAskAnswer.Done(rescheduleAnsweredMessage(decision, r.value, row.kinfolkName.orEmpty()))
         is WriteResult.Err -> VisitAskAnswer.Refused(
             r.message,
             overridableScheduleRefusal(r.code)?.takeIf { decision == AskDecision.ACCEPT && it !in granted },
+            timePassed = decision == AskDecision.ACCEPT && r.code == RESCHEDULE_IN_PAST_CODE,
         )
     }
     is VisitAsk.Cancel -> when (val r = resolveCancelAsk(row.ask, decision, note)) {
-        is WriteResult.Ok -> VisitAskAnswer.Done(cancelAnsweredMessage(decision, r.value))
+        is WriteResult.Ok -> VisitAskAnswer.Done(cancelAnsweredMessage(decision, r.value, row.kinfolkName.orEmpty()))
         is WriteResult.Err -> VisitAskAnswer.Refused(r.message, null)
     }
 }
@@ -237,6 +247,7 @@ fun VisitAskSection(state: VisitAskQueueState, zone: TimeZone, sandbox: Boolean)
                 retrying = state.reading,
             )
         }
+        WarmOnOpen(state.rows.map { it.answeredBy }.toSet())
         state.rows.forEach { row ->
             VisitAskCard(
                 row = row,
@@ -258,7 +269,7 @@ fun VisitAskSection(state: VisitAskQueueState, zone: TimeZone, sandbox: Boolean)
     sheet?.let { (row, decision) ->
         VisitAskDecisionDialog(
             row = row,
-            decision = decision,
+            asked = decision,
             zone = zone,
             onClose = { sheet = null },
             onAnswered = { message ->
@@ -273,6 +284,8 @@ fun VisitAskSection(state: VisitAskQueueState, zone: TimeZone, sandbox: Boolean)
 private fun VisitAskCard(row: VisitAsk, zone: TimeZone, onOpen: () -> Unit, onDecide: (AskDecision) -> Unit) {
     val c = AuntieTheme.colors
     val catalog = LocalServiceCatalog.current
+    // #2907: a proposed time that has gone by cannot be moved to.
+    val passed = row.passedAdvice(rememberRequestNowMs())
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -289,13 +302,15 @@ private fun VisitAskCard(row: VisitAsk, zone: TimeZone, onOpen: () -> Unit, onDe
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(row.kindLabel().uppercase(), style = AuntieTheme.typography.labelSmall, color = c.warning)
                 Text(row.householdLabel(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
+                if (passed != null) AuntieStatusPill(label = TIME_PASSED_MARK, tone = AuntieStatusTone.Warning)
             }
             Text(row.subject(catalog), style = AuntieTheme.typography.bodySmall, color = c.textDim)
             Text(row.whenLine(zone), style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
             row.reason?.let { Text(it, style = AuntieTheme.typography.bodySmall, color = c.textDim) }
         }
+        if (passed != null) CannotAcceptBanner(passed)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(label = "Accept", onClick = { onDecide(AskDecision.ACCEPT) })
+            if (passed == null) PrimaryButton(label = "Accept", onClick = { onDecide(AskDecision.ACCEPT) })
             GhostButton(label = "Decline", onClick = { onDecide(AskDecision.DECLINE) })
         }
     }
@@ -314,6 +329,7 @@ private fun AskFact(label: String, value: String) {
 @Composable
 private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> Unit, onDecide: (AskDecision) -> Unit) {
     val catalog = LocalServiceCatalog.current
+    val passed = row.passedAdvice(rememberRequestNowMs())
     AuntieDialog(
         visible = true,
         title = row.detailTitle(),
@@ -321,9 +337,10 @@ private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> U
         footer = {
             GhostButton(label = "Close", onClick = onClose)
             GhostButton(label = "Decline", onClick = { onDecide(AskDecision.DECLINE) })
-            PrimaryButton(label = "Accept", onClick = { onDecide(AskDecision.ACCEPT) })
+            if (passed == null) PrimaryButton(label = "Accept", onClick = { onDecide(AskDecision.ACCEPT) })
         },
     ) {
+        if (passed != null) CannotAcceptBanner(passed)
         AskFact("Household", row.householdLabel())
         AskFact("Service", row.serviceFact(catalog))
         AskFact("Kin", row.kinFact())
@@ -347,7 +364,7 @@ private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> U
 @Composable
 private fun VisitAskDecisionDialog(
     row: VisitAsk,
-    decision: AskDecision,
+    asked: AskDecision,
     zone: TimeZone,
     onClose: () -> Unit,
     onAnswered: (String) -> Unit,
@@ -355,6 +372,13 @@ private fun VisitAskDecisionDialog(
     val c = AuntieTheme.colors
     val catalog = LocalServiceCatalog.current
     val scope = rememberReportingScope()
+    // #2907: a move whose time passes while this step is open can only become the decline.
+    var decision by remember(row.key(), asked) { mutableStateOf(asked) }
+    var refusedAsPast by remember(row.key(), decision) { mutableStateOf(false) }
+    val nowMs = rememberRequestNowMs()
+    val passed = if (decision == AskDecision.DECLINE) null
+    else row.passedAdvice(if (refusedAsPast) Long.MAX_VALUE else nowMs)
+    WarmOnOpen(setOf(row.answeredBy))
     var note by remember(row.key(), decision) { mutableStateOf("") }
     var busy by remember(row.key(), decision) { mutableStateOf(false) }
     var error by remember(row.key(), decision) { mutableStateOf<String?>(null) }
@@ -372,6 +396,7 @@ private fun VisitAskDecisionDialog(
                 is VisitAskAnswer.Refused -> {
                     busy = false
                     granted = overrides
+                    refusedAsPast = answer.timePassed
                     error = answer.message
                     retry = answer.retry
                 }
@@ -385,17 +410,27 @@ private fun VisitAskDecisionDialog(
         onDismiss = { if (!busy) onClose() },
         footer = {
             GhostButton(label = "Never mind", onClick = onClose, enabled = !busy)
-            PrimaryButton(
-                label = if (busy) "Working…" else row.confirmLabel(decision),
-                onClick = { submit(granted) },
-                enabled = !busy,
-                loading = busy,
-            )
+            if (passed != null && !busy) {
+                PrimaryButton(label = "Decline it", onClick = { decision = AskDecision.DECLINE })
+            } else {
+                PrimaryButton(
+                    label = if (busy) "Working…" else row.confirmLabel(decision),
+                    onClick = { submit(granted) },
+                    enabled = !busy,
+                    loading = busy,
+                )
+            }
         },
     ) {
         Text(row.householdLabel(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
         Text(row.subject(catalog), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        if (passed != null) {
+            CannotAcceptBanner(passed)
+            return@AuntieDialog
+        }
         Text(row.decisionLine(decision, zone), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+        // #2919: who will be told and how, or that nobody will be, from the server.
+        WhoWillBeTold(row.kinfolkId, row.answerNoticeKey(decision), row.kinfolkName.orEmpty())
         MultilineField(
             value = note,
             onValueChange = { if (!busy) note = cutWhole(it, ASK_NOTE_MAX) },

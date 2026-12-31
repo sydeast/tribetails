@@ -3,8 +3,11 @@ package com.tribetails.auntieos.ui.admin
 import com.tribetails.auntieos.ui.admin.scheduling.incomingRequestKey
 import com.tribetails.auntieos.ui.admin.scheduling.IncomingSeries
 import com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone
-import com.tribetails.auntieos.ui.admin.scheduling.householdLabel
+import com.tribetails.auntieos.ui.admin.scheduling.passedCount
+import com.tribetails.auntieos.ui.admin.scheduling.rememberRequestNowMs
 import com.tribetails.auntieos.ui.admin.scheduling.requestKey
+import com.tribetails.auntieos.domain.passedRequestMark
+import com.tribetails.auntieos.ui.admin.scheduling.householdLabel
 import com.tribetails.auntieos.ui.admin.scheduling.subject
 import com.tribetails.auntieos.ui.admin.scheduling.visitLines
 import com.tribetails.auntieos.data.model.NO_NOTIFICATIONS
@@ -167,6 +170,9 @@ fun NotificationsScreen(
     // on its confirm step. Nothing is sent until that step is confirmed.
     var deciding by remember { mutableStateOf<Pair<NotificationEntry, Boolean>?>(null) }
     var decisionNote by remember { mutableStateOf("") }
+    // #2907: a request whose time has gone by cannot be booked from its row.
+    val nowMs = rememberRequestNowMs()
+    val requestZone = remember(businessTimeZone) { businessZone(businessTimeZone) }
     // Issue #20: notification docs carry a household ID and almost never a
     // household NAME, so the directory is loaded alongside the feed and the row
     // resolves against it. Same call the triage and picker surfaces already use;
@@ -398,6 +404,7 @@ fun NotificationsScreen(
                                             zone = businessZone(businessTimeZone),
                                             answering = answeringRequestId == series.batchId,
                                             answerLocked = answeringRequestId != null,
+                                            passedMark = passedRequestMark(series.passedCount(nowMs, requestZone)),
                                             onApprove = { decisionNote = ""; deciding = requestAsEntry(series) to true },
                                             onDeny = { decisionNote = ""; deciding = requestAsEntry(series) to false },
                                             onOpen = onOpenRequest?.let { open -> { open(series.kinfolkId, series.batchId) } },
@@ -449,6 +456,11 @@ fun NotificationsScreen(
                                     onDeny = { entry -> decisionNote = ""; deciding = entry to false },
                                     pendingKeys = pendingKeys,
                                     answeringRequestId = answeringRequestId,
+                                    passedMarkFor = { entry ->
+                                        waitingRequestOf(entry, pendingKeys)
+                                            ?.let { seriesByKey[incomingRequestKey(it.first, it.second)] }
+                                            ?.let { passedRequestMark(it.passedCount(nowMs, requestZone)) }
+                                    },
                                 )
                             }
                         }
@@ -466,7 +478,7 @@ fun NotificationsScreen(
                 // Answered somewhere else while the step was open: nothing to confirm.
                 LaunchedEffect(entry.id) { deciding = null }
             } else {
-                CompositionLocalProvider(LocalBusinessZone provides businessZone(businessTimeZone)) {
+                CompositionLocalProvider(LocalBusinessZone provides requestZone) {
                     SeriesDecisionDialog(
                         visible = true,
                         series = series,
@@ -482,6 +494,7 @@ fun NotificationsScreen(
                             decisionNote = ""
                         },
                         catalog = rememberServiceCatalog(),
+                        onDeclineInstead = { decisionNote = ""; deciding = entry to false },
                         notReadyAction = onOpenRequest?.let { open ->
                             {
                                 PrimaryButton(
@@ -620,6 +633,7 @@ private fun Feed(
     onDeny: (NotificationEntry) -> Unit,
     pendingKeys: Set<String>?,
     answeringRequestId: String?,
+    passedMarkFor: (NotificationEntry) -> String?,
 ) {
     val newestDate = entries.firstOrNull()?.createdAt?.let { datePrefix(it) }
     val (recentItems, earlierItems) = entries.partition {
@@ -643,6 +657,7 @@ private fun Feed(
         onDeny = { onDeny(entry) },
         pendingKeys = pendingKeys,
         answeringRequestId = answeringRequestId,
+        passedMark = passedMarkFor(entry),
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -706,6 +721,8 @@ private fun NotificationRow(
     onDeny: () -> Unit,
     pendingKeys: Set<String>? = null,
     answeringRequestId: String? = null,
+    /** #2907: "Time passed" when the waiting request can no longer be booked. */
+    passedMark: String? = null,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -877,6 +894,7 @@ private fun NotificationRow(
                     // #1875: this row's answer is out; any answer out locks the rest.
                     answering = answeringRequestId != null && answeringRequestId == entry.targetId.trim(),
                     answerLocked = answeringRequestId != null,
+                    passedMark = passedMark,
                 )
             }
         }
@@ -911,6 +929,8 @@ private fun WaitingRequestRow(
     zone: java.time.ZoneId,
     answering: Boolean,
     answerLocked: Boolean,
+    /** #2907: "Time passed" when the request can no longer be booked, which leaves only Deny. */
+    passedMark: String?,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
     onOpen: (() -> Unit)?,
@@ -939,12 +959,21 @@ private fun WaitingRequestRow(
         }
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2)) {
-            PrimaryButton(
-                label = if (answering) "Working…" else "Approve",
-                onClick = onApprove,
-                enabled = !answerLocked,
-                loading = answering,
-            )
+            if (passedMark == null) {
+                PrimaryButton(
+                    label = if (answering) "Working…" else "Approve",
+                    onClick = onApprove,
+                    enabled = !answerLocked,
+                    loading = answering,
+                )
+            } else {
+                AuntieStatusPill(
+                    label = passedMark,
+                    tone = AuntieStatusTone.Warning,
+                    compact = true,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
             GhostButton(label = "Deny", onClick = onDeny, enabled = !answerLocked)
             onOpen?.let { GhostButton(label = "Open", onClick = it) }
         }
@@ -970,6 +999,7 @@ private fun QuickActions(
     onDeny: () -> Unit,
     answering: Boolean = false,
     answerLocked: Boolean = false,
+    passedMark: String? = null,
 ) {
     val dims = AuntieTheme.dims
     FlowRow(
@@ -978,12 +1008,21 @@ private fun QuickActions(
         verticalArrangement = Arrangement.spacedBy(dims.space2),
     ) {
         if (actions.canApproveDeny) {
-            PrimaryButton(
-                label = if (answering) "Working…" else "Approve",
-                onClick = onApprove,
-                enabled = !answerLocked,
-                loading = answering,
-            )
+            if (passedMark == null) {
+                PrimaryButton(
+                    label = if (answering) "Working…" else "Approve",
+                    onClick = onApprove,
+                    enabled = !answerLocked,
+                    loading = answering,
+                )
+            } else {
+                AuntieStatusPill(
+                    label = passedMark,
+                    tone = AuntieStatusTone.Warning,
+                    compact = true,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
             GhostButton(label = "Deny", onClick = onDeny, enabled = !answerLocked)
         }
         // #1647: an answered request says how it ended instead of offering a

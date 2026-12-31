@@ -45,7 +45,7 @@ export const Args = z
   .object({
     invoiceId: z.string().min(1).max(200),
     /** Which send is being confirmed. */
-    action: z.enum(['reminder', 'reviewSend']),
+    action: z.enum(['reminder', 'reviewSend', 'receipt']),
   })
   .strict();
 
@@ -73,6 +73,8 @@ type ResultShape = z.infer<typeof Result>;
 const KEY_FOR: Record<z.infer<typeof Args>['action'], string> = {
   reminder: 'invoice.reminder',
   reviewSend: 'invoice.new',
+  // #2919: Generate receipt promised the household a notice whatever the switch said.
+  receipt: 'invoice.receipt',
 };
 
 function str(v: unknown): string {

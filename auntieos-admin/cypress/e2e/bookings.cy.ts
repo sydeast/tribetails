@@ -98,21 +98,29 @@ describe('bookings', () => {
       requestedAtMs: Date.now(),
     };
     stubVisitRequestCallables([request]);
-    cy.intercept('POST', CALLABLE('manageBookingSeries'), {
-      statusCode: 200,
-      body: {
-        result: {
-          ok: true,
-          action: 'CANCEL',
-          batchId,
-          affectedVisits: 0,
-          sessionsCreated: 0,
-          failedVisits: 0,
-          householdNotified: true,
-          newlyConfirmed: 0,
+    cy.intercept('POST', CALLABLE('manageBookingSeries'), (req) => {
+      // #2907: the queue wakes the service with one empty call as it opens.
+      if ((req.body as { data?: { __warm?: boolean } }).data?.__warm) {
+        req.reply({ statusCode: 200, body: { result: { ok: true, warm: true } } });
+        return;
+      }
+      req.alias = 'manageBookingSeries';
+      req.reply({
+        statusCode: 200,
+        body: {
+          result: {
+            ok: true,
+            action: 'CANCEL',
+            batchId,
+            affectedVisits: 0,
+            sessionsCreated: 0,
+            failedVisits: 0,
+            householdNotified: true,
+            newlyConfirmed: 0,
+          },
         },
-      },
-    }).as('manageBookingSeries');
+      });
+    });
 
     openBookings();
 

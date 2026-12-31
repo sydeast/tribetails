@@ -2,6 +2,9 @@
 
 package com.tribetails.auntieos.web.screens.booking
 
+import com.tribetails.auntieos.web.screens.HouseholdNoticeKeys
+import com.tribetails.auntieos.web.screens.householdNoticeResultLine
+import com.tribetails.auntieos.web.screens.withHouseholdLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -104,10 +107,12 @@ fun KinRemovalRequest.requestedLine(zone: TimeZone): String {
 /** What the answer did, from what the server says it did. */
 fun kinRemovalResolvedMessage(answer: KinRemovalAnswer): String {
     val name = answer.kinName ?: "The Kin"
-    val told = if (answer.householdNotified) "The household has your answer."
-    else "The message to the household did not go out, so tell them another way."
-    return if (answer.decision == KinRemovalDecision.ARCHIVE) "$name is archived. $told"
-    else "Declined. $name stays on the profile. $told"
+    // #2919: the server's account of the notice, never "it did not throw".
+    val told = householdNoticeResultLine(answerNotice(answer.notice, answer.householdNotified), "")
+    return withHouseholdLine(
+        if (answer.decision == KinRemovalDecision.ARCHIVE) "$name is archived." else "Declined. $name stays on the profile.",
+        told,
+    )
 }
 
 fun KinRemovalRequest.decisionTitle(decision: KinRemovalDecision): String =
@@ -115,8 +120,8 @@ fun KinRemovalRequest.decisionTitle(decision: KinRemovalDecision): String =
 
 fun KinRemovalRequest.decisionLine(decision: KinRemovalDecision): String =
     if (decision == KinRemovalDecision.ARCHIVE)
-        "${kinLabel()} comes off the household's profile. Visits, invoices and KinTales are kept, and the household will be told."
-    else "${kinLabel()} stays on the household's profile. The household will be told."
+        "${kinLabel()} comes off the household's profile. Visits, invoices and KinTales are kept."
+    else "${kinLabel()} stays on the household's profile."
 
 fun kinRemovalConfirmLabel(decision: KinRemovalDecision): String =
     if (decision == KinRemovalDecision.ARCHIVE) "Archive it" else "Send the decline"
@@ -379,6 +384,11 @@ private fun KinRemovalDecisionDialog(
         },
     ) {
         Text(request.decisionLine(decision), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+        WhoWillBeTold(
+            familyId = request.kinfolkId,
+            key = if (decision == KinRemovalDecision.ARCHIVE) HouseholdNoticeKeys.KIN_ARCHIVED else HouseholdNoticeKeys.KIN_DECLINED,
+            household = "",
+        )
         MultilineField(
             value = note,
             onValueChange = { if (!busy) note = cutWhole(it, KIN_REMOVAL_NOTE_MAX) },

@@ -812,6 +812,8 @@ data class ManageBookingSeriesResult(
     val sessionsCreated: Long,
     val failedVisits: Long,
     val householdNotified: Boolean,
+    /** Null when the payload omits the key. */
+    val notice: HouseholdNoticeDto? = null,
     val newlyConfirmed: Long,
 )
 
@@ -829,6 +831,7 @@ internal fun decodeManageBookingSeriesResult(raw: Map<String, Any?>?): ManageBoo
         sessionsCreated = (raw?.get("sessionsCreated") as? Number)?.toLong() ?: 0L,
         failedVisits = (raw?.get("failedVisits") as? Number)?.toLong() ?: 0L,
         householdNotified = raw?.get("householdNotified") as? Boolean ?: false,
+        notice = contractRawMap(raw?.get("notice"))?.let { nested -> decodeHouseholdNoticeDto(nested) },
         newlyConfirmed = (raw?.get("newlyConfirmed") as? Number)?.toLong() ?: 0L,
     )
 
@@ -1147,6 +1150,8 @@ data class ResolveBookingRescheduleRequestResult(
     val decision: String,
     val startTimeMs: Long?,
     val sessionUpdated: Boolean,
+    /** Null when the payload omits the key. */
+    val notice: HouseholdNoticeDto? = null,
 )
 
 /**
@@ -1161,6 +1166,7 @@ internal fun decodeResolveBookingRescheduleRequestResult(raw: Map<String, Any?>?
         decision = (raw?.get("decision") as? String).orEmpty(),
         startTimeMs = (raw?.get("startTimeMs") as? Number)?.toLong(),
         sessionUpdated = raw?.get("sessionUpdated") as? Boolean ?: false,
+        notice = contractRawMap(raw?.get("notice"))?.let { nested -> decodeHouseholdNoticeDto(nested) },
     )
 
 // ---------- listRescheduleRequests ----------
@@ -1228,6 +1234,8 @@ data class ResolveBookingCancellationRequestResult(
     val status: String?,
     val sessionUpdated: Boolean,
     val rescheduleRequestClosed: Boolean,
+    /** Null when the payload omits the key. */
+    val notice: HouseholdNoticeDto? = null,
 )
 
 /**
@@ -1243,6 +1251,7 @@ internal fun decodeResolveBookingCancellationRequestResult(raw: Map<String, Any?
         status = raw?.get("status") as? String,
         sessionUpdated = raw?.get("sessionUpdated") as? Boolean ?: false,
         rescheduleRequestClosed = raw?.get("rescheduleRequestClosed") as? Boolean ?: false,
+        notice = contractRawMap(raw?.get("notice"))?.let { nested -> decodeHouseholdNoticeDto(nested) },
     )
 
 // ---------- listCancelRequests ----------

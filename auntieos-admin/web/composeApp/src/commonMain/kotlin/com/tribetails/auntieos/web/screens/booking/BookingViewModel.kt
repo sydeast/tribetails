@@ -1,5 +1,9 @@
 package com.tribetails.auntieos.web.screens.booking
 
+import com.tribetails.auntieos.web.screens.householdNoticeResultLine
+import com.tribetails.auntieos.web.screens.withHouseholdLine
+import com.tribetails.auntieos.web.screens.schedule.APPROVE_IN_PAST_CODE
+import com.tribetails.auntieos.web.screens.schedule.refusedPastAdvice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -47,11 +51,9 @@ class BookingViewModel(
      * requests" with nothing naming what had happened. Confirms the way the
      * single-row actions ([BookingScreen]'s own `actionNotice`) already do.
      *
-     * Desktop's [com.tribetails.auntieos.web.data.ManageSeriesResult] carries
-     * only affectedVisits/failedVisits (no householdNotified/newlyConfirmed
-     * the way Android's richer series result does), so this reuses the exact
-     * single-booking sentences rather than inventing a household-aware one
-     * the data here cannot honestly back.
+     * #2919: the single-booking sentence, then what became of the household's
+     * copy, from the server's `notice`: sent and how, held because notices to
+     * households are off, turned off by the household, or failed.
      */
     var seriesActionMessage: String? by mutableStateOf(null)
         private set
@@ -60,20 +62,20 @@ class BookingViewModel(
 
     /** Approve/cancel a whole incoming series. The backend creates the linked
      *  sessions on APPROVE, so the client just calls + the stream refreshes. */
-    suspend fun approveSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") =
-        runSeries(BookingSeriesAction.APPROVE, kinfolkId, batchId, kinfolkName, note)
+    suspend fun approveSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "", visitCount: Int = 0) =
+        runSeries(BookingSeriesAction.APPROVE, kinfolkId, batchId, kinfolkName, note, visitCount)
     suspend fun cancelSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") =
         runSeries(BookingSeriesAction.CANCEL, kinfolkId, batchId, kinfolkName, note)
 
     /** #2030: [note] is the operator's note for the household; blank sends none. */
-    private suspend fun runSeries(action: String, kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") {
+    private suspend fun runSeries(action: String, kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "", visitCount: Int = 0) {
         if (seriesActionBatchId != null) return
         seriesActionBatchId = batchId
         // Cleared on every call, not just on a landed success: a stale
         // confirmation from a prior series must not linger while this one is
         // still in flight or ends in an error.
         seriesActionMessage = null
-        val verb = if (action == BookingSeriesAction.APPROVE) "Approve" else "Cancel"
+        val approving = action == BookingSeriesAction.APPROVE
         val who = kinfolkName.ifBlank { kinfolkId }
         when (val r = dataSource.manageBookingSeries(action, kinfolkId, batchId, note.trim().takeIf { it.isNotEmpty() })) {
             is WriteResult.Ok -> {
@@ -82,7 +84,8 @@ class BookingViewModel(
                 // failedVisits > 0 and leaves the envelope 'requested'. Reporting
                 // that as a clean success would hide the stuck visits.
                 if (res.failedVisits > 0) {
-                    errorMessage = "$verb series $batchId: ${res.affectedVisits} succeeded, ${res.failedVisits} failed and stay pending. Retry after resolving."
+                    // #536: nothing is sent on a partial failure, so the household is still waiting.
+                    errorMessage = "${if (approving) "Approved" else "Declined"} $who: ${res.affectedVisits} succeeded, ${res.failedVisits} failed and stay pending. The household has not been told. Retry after resolving."
                 } else {
                     errorMessage = null
                     // 1030: cancelSeries is fed only from the incoming-requests
@@ -91,16 +94,22 @@ class BookingViewModel(
                     // scheduled visit -- the same constraint Android's own
                     // EnhancedSchedulingViewModel.householdLine documents. That
                     // is the REJECT sentence, not the CANCEL one.
-                    seriesActionMessage = if (action == BookingSeriesAction.APPROVE)
-                        "$who's request is now Scheduled."
-                    else
-                        "$who's request is cancelled."
+                    seriesActionMessage = when {
+                        approving && res.newlyConfirmed == 0 ->
+                            "$who's request was already booked, so nothing new was sent."
+                        else -> withHouseholdLine(
+                            if (approving) "$who's request is now Scheduled." else "$who's request is cancelled.",
+                            householdNoticeResultLine(answerNotice(res.notice, res.householdNotified), kinfolkName),
+                        )
+                    }
                 }
                 // No line from here (#2162): `manageBookingSeries` writes the
                 // series line itself, with its counts, and the server refuses a
                 // client copy of that kind.
             }
-            is WriteResult.Err -> errorMessage = "Series $action failed: ${r.message}"
+            // #2907: refused as past while this machine still had it ahead.
+            is WriteResult.Err -> errorMessage = if (approving && r.code == APPROVE_IN_PAST_CODE) refusedPastAdvice(visitCount)
+            else "Couldn't ${if (approving) "approve" else "turn down"} this request: ${r.message}"
         }
         seriesActionBatchId = null
     }

@@ -9,6 +9,13 @@ import {
 import { useAdminAccess } from '../lib/access';
 import { useBusinessZone } from '../lib/useBusinessZone';
 import { useToast } from './Toast';
+import {
+  householdNoticeConfirmLine,
+  householdNoticeOf,
+  householdNoticeResultLine,
+  withHouseholdLine,
+} from '../lib/householdNoticeWords';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
@@ -75,10 +82,15 @@ export function requestedLine(r: KinRemovalRequestDto, zone: string): string {
 /** What the toast says, from what the server actually did. */
 export function resolvedMessage(res: ResolveKinRemovalRequestResult): string {
   const name = res.request.kinName ?? 'The Kin';
-  const told = res.householdNotified
-    ? 'The household has your answer.'
-    : 'The message to the household did not go out, so tell them another way.';
-  return res.decision === 'archive' ? `${name} is archived. ${told}` : `Declined. ${name} stays on the profile. ${told}`;
+  // #2919: the server's account of the notice. One from before it sends none,
+  // and then only its `false`, a failed send, says anything.
+  const notice =
+    householdNoticeOf(res.notice) ??
+    (res.householdNotified ? null : { told: false, reason: 'dispatch_failed', name: null, channels: [] });
+  return withHouseholdLine(
+    res.decision === 'archive' ? `${name} is archived.` : `Declined. ${name} stays on the profile.`,
+    householdNoticeResultLine(notice, ''),
+  );
 }
 
 /** The band on the Kin's profile. Renders nothing when no request is waiting. */
@@ -280,7 +292,11 @@ export function KinRemovalDecisionDialog({
   const [error, setError] = useState<string | null>(null);
   const name = kinLabel(request);
   const archiving = decision === 'archive';
-
+  // #2919: who will be told, asked of the server before anything is sent.
+  const noticeLine = householdNoticeConfirmLine(
+    useHouseholdNoticePreview(request.kinfolkId, archiving ? 'kin.removal.archived' : 'kin.removal.declined'),
+    '',
+  );
   async function submit() {
     setBusy(true);
     setError(null);
@@ -313,9 +329,10 @@ export function KinRemovalDecisionDialog({
     >
       <p className="visit-requests__dialog-line">
         {archiving
-          ? `${name} comes off the household's profile. Visits, invoices and KinTales are kept, and the household will be told.`
-          : `${name} stays on the household's profile. The household will be told.`}
+          ? `${name} comes off the household's profile. Visits, invoices and KinTales are kept.`
+          : `${name} stays on the household's profile.`}
       </p>
+      {noticeLine !== null && <p className="visit-requests__dialog-line">{noticeLine}</p>}
       <label className="visit-requests__dialog-label" htmlFor="kin-removal-note">
         Note for the household (optional)
       </label>

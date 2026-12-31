@@ -15,7 +15,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: mocks.dbFn, auth: vi.fn(), getAdmin: vi.fn() }));
 vi.mock('../src/lib/sentry', () => ({ initSentry: vi.fn(), captureFunctionError: vi.fn() }));
 vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
-vi.mock('../src/notifications/dispatcher', () => ({ enqueueNotification: mocks.enqueue }));
+vi.mock('../src/notifications/dispatcher', () => ({
+  enqueueNotification: mocks.enqueue,
+  // #2919: `sendHouseholdNotice` reads what happened to the household's copy.
+  // Same spy, reporting it as written; the real gate runs in requestAnswerNotice.test.ts.
+  enqueueNotificationDetailed: async (args: { recipientUid: string }) => {
+    await mocks.enqueue(args);
+    return { written: ['n1'], suppressed: [], channelsByRecipient: { [args.recipientUid]: ['email'] } };
+  },
+}));
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveUid }));
 vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: mocks.audit }));
 vi.mock('firebase-admin/firestore', async () => {
