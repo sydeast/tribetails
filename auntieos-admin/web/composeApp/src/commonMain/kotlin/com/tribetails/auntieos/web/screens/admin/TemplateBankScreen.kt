@@ -783,14 +783,32 @@ internal val MERGE_FIELD_CHIP_TOKENS: List<String> = listOf(
     "{{serviceType}}", "{{invoiceNumber}}", "{{amount}}", "{{link}}",
 )
 
+private val OWN_FIELD_TOKEN = Regex("""\{\{\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*}}""")
+/**
+ * #2082: the chips an old-format template offers. The fields it already uses
+ * across [texts] (subject, body, html), sorted, less the names local to an
+ * `{{#each}}` loop (`this`, `this.date`). A template that uses none yet starts
+ * from [fallback]. The same rule as the admin Android `ownMergeFieldKeys` and the
+ * web editor's own-fields list: the portal invites are direct sends, so no
+ * notification names their fields, and the fixed list offered them kinName and
+ * serviceType instead of the fields they use. This screen has no unknown-field
+ * warning to keep in step.
+ */
+internal fun ownMergeFieldTokens(texts: List<String>, fallback: List<String> = MERGE_FIELD_CHIP_TOKENS): List<String> {
+    val own = texts.flatMap { text -> OWN_FIELD_TOKEN.findAll(text).map { it.groupValues[1] }.toList() }
+        .filter { it != "this" && !it.startsWith("this.") }
+        .distinct()
+        .sorted()
+        .map { "{{$it}}" }
+    return own.ifEmpty { fallback }
+}
 /**
  * #15: named merge-field chips (mock auntieos-email-creation). Click drops the specific
  * {{token}} at the cursor; the tokens resolve per-recipient at send via Handlebars.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MergeFieldChips(onInsert: (String) -> Unit) {
-    val tokens = MERGE_FIELD_CHIP_TOKENS
+private fun MergeFieldChips(tokens: List<String>, onInsert: (String) -> Unit) {
     Column {
         AuntieFieldLabel(text = "Insert merge field")
         Spacer(Modifier.height(6.dp))
@@ -826,6 +844,11 @@ private fun TemplateEditorOverlay(
     // wrapping); the email HTML is DERIVED on save (markdownToHtml), so the operator
     // never hand-edits raw HTML.
     var bodyValue by remember(template.templateId, creating) { mutableStateOf(TextFieldValue(template.body)) }
+    // #2082: this template's own fields, from what it was saved with, so the chips
+    // hold still while the author types.
+    val ownTokens = remember(template.templateId, template.subject, template.body, template.html) {
+        ownMergeFieldTokens(listOf(template.subject, template.body, template.html.orEmpty()))
+    }
     var category by remember(template.templateId, creating) { mutableStateOf(template.category ?: "") }
     var description by remember(template.templateId, creating) { mutableStateOf(template.description ?: "") }
     // #2535: the web editor's usage instructions and sections, here too.
@@ -983,7 +1006,7 @@ private fun TemplateEditorOverlay(
                 when (mode) {
                     TemplateEditMode.FULL -> {
                         // #15: click a named merge-field chip to drop its {{token}} at the cursor.
-                        MergeFieldChips(onInsert = { snip ->
+                        MergeFieldChips(tokens = ownTokens, onInsert = { snip ->
                             val e = insertSnippet(bodyValue.text, bodyValue.selection.start, snip)
                             bodyValue = TextFieldValue(e.text, TextRange(e.cursor))
                         })

@@ -61,6 +61,22 @@ fun findMergeFields(body: String): List<MergeField> =
     }.toList()
 
 /**
+ * #2082: the merge-field chips an old-format template offers. The fields it
+ * already uses across [texts] (subject, body, html), sorted, less the names local
+ * to an `{{#each}}` loop (`this`, `this.date`), which are not fields to insert
+ * anywhere else. A template that uses none yet starts from [fallback], so a new
+ * one still has something to tap. This is the web editor's own-fields fallback
+ * (`fieldsForTemplate` in `templateFormat.ts`) for a template no notification
+ * sends, which is the case for the portal invites.
+ */
+fun ownMergeFieldKeys(texts: List<String>, fallback: Collection<String> = ENRICHABLE_SAMPLE.keys): List<String> {
+    val own = texts.flatMap { findMergeFields(it).map { f -> f.key } }
+        .filter { it != "this" && !it.startsWith("this.") }
+        .distinct()
+        .sorted()
+    return own.ifEmpty { fallback.toList() }
+}
+/**
  * Cut [body] into text and field segments, binding each field against [sample].
  *
  * An unbound token survives as `null` all the way to the warning. Folding it
