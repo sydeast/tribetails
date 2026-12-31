@@ -77,10 +77,12 @@ export function TribeHub() {
     return <LaunchError onRetry={() => void kin.refetch()} retrying={kin.isRefetching} onSignOut={signOut} signingOut={signingOut} signOutError={signOutError} />;
   }
 
-  const kinView = viewOfQuery(kin, { isEmpty: (d) => d.kin.filter((k) => k.status === 'active').length === 0 });
+  const kinView = viewOfQuery(kin, { isEmpty: (d) => d.kin.length === 0 });
   const mediaView = viewOfQuery(media, { isEmpty: (d) => d.photos.length === 0 && d.portraits.length === 0 });
   const profileView = viewOfQuery(profile);
-  const roster = kin.data?.kin.filter((k) => k.status === 'active') ?? [];
+  // #2938: a Kin marked no longer with the household is still listed, as
+  // remembrance, the way the Kin page lists it. Never filtered out here.
+  const roster = kin.data?.kin ?? [];
   // Newest KinTale media first, then the Kin portraits. Same order on Android.
   const thumbs: CardThumb[] = [
     ...(media.data?.photos ?? []).map((photo): CardThumb => ({ kind: 'photo', key: `p-${photo.id}`, photo })),
@@ -135,8 +137,10 @@ export function TribeHub() {
             ) : kinView.kind !== 'data' ? (
               <p className="sub">Loading your Kin…</p>
             ) : (
-              roster.map((k, i) => (
-                <Link className={`kinrow ${KIN_VARIANTS[i % KIN_VARIANTS.length]}`} to="/kin/$kinId" params={{ kinId: k.id }} key={k.id}>
+              roster.map((k, i) => {
+                const memorial = k.status === 'noLongerWithUs';
+                return (
+                <Link className={`kinrow ${memorial ? 'memorial' : KIN_VARIANTS[i % KIN_VARIANTS.length]}`} to="/kin/$kinId" params={{ kinId: k.id }} key={k.id}>
                   <div className="pic">
                     <FallbackImage
                       src={k.photoUrl}
@@ -146,11 +150,17 @@ export function TribeHub() {
                     />
                   </div>
                   <div>
+                    {memorial && <span className="mlabel">{'❤'} In our hearts</span>}
                     <b>{k.name ?? 'Unnamed Kin'}</b>
-                    <small>{[k.breed, k.ageYears !== null ? `${k.ageYears} yrs` : null].filter(Boolean).join(', ').toUpperCase()}</small>
+                    <small>
+                      {memorial
+                        ? 'NO LONGER WITH US'
+                        : [k.breed, k.ageYears !== null ? `${k.ageYears} yrs` : null].filter(Boolean).join(', ').toUpperCase()}
+                    </small>
                   </div>
                 </Link>
-              ))
+                );
+              })
             )}
           </section>
 

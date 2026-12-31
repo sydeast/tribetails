@@ -137,6 +137,29 @@ describe('TribeHub Edit Tribe Profile button (#1454)', () => {
     finish({ profile: { displayName: 'The Oaks', customFields: [] }, homeAccess: {}, vetClinic: null });
     expect(await screen.findByText('No Kin yet. Add them from Manage.')).toBeTruthy();
   });
+  it('#2938: lists a Kin that is no longer with the household, as remembrance, and never says "No Kin yet"', async () => {
+    mocks.getMyKin.mockResolvedValue({ kin: [{ ...KIN_WITH_PHOTO, id: 'k2', name: 'Maple', status: 'noLongerWithUs' }] });
+    mocks.getMyTribeProfile.mockResolvedValue({ profile: { displayName: 'The Oaks', customFields: [] }, homeAccess: {}, vetClinic: null });
+    renderScreen();
+    expect(await screen.findByText('Maple')).toBeTruthy();
+    expect(screen.queryByText(/No Kin yet/)).toBeNull();
+    const row = screen.getByText('Maple').closest('a')!;
+    expect(row).toHaveAttribute('href', '/kin/$kinId');
+    expect(row.className.split(' ')).toContain('memorial');
+    expect(row.textContent).toContain('In our hearts');
+    expect(row.textContent).toContain('NO LONGER WITH US');
+  });
+  it('#2938: an active Kin beside a remembered one keeps its own look', async () => {
+    mocks.getMyKin.mockResolvedValue({
+      kin: [KIN_WITH_PHOTO, { ...KIN_WITH_PHOTO, id: 'k2', name: 'Maple', status: 'noLongerWithUs' }],
+    });
+    renderScreen();
+    expect(await screen.findByText('Maple')).toBeTruthy();
+    const active = screen.getByText('Biscuit').closest('a')!;
+    expect(active.className.split(' ')).not.toContain('memorial');
+    expect(active.textContent).not.toContain('In our hearts');
+    expect(active.textContent).toContain('CORGI');
+  });
   it('leaves the Home Information card its own Edit link', async () => {
     mocks.getMyKin.mockResolvedValue({ kin: [] });
     renderScreen();
