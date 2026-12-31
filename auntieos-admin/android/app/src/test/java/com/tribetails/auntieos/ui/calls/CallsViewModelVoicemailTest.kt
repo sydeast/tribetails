@@ -270,4 +270,19 @@ class CallsViewModelVoicemailTest {
             advanceUntilIdle()
             verify(exactly = 1) { functions.getHttpsCallable("screenCallAction") }
         }
+
+    /**
+     * Not a voicemail case, but it shares this class's ViewModel setup. Answer with
+     * the microphone refused used to do nothing at all; it has to say why.
+     */
+    @Test
+    fun `answer with the microphone refused says why instead of doing nothing`() = runTest(testDispatcher) {
+        val vm = buildViewModel(succeedingFunctions())
+
+        vm.micPermissionRefused()
+        advanceUntilIdle()
+
+        assertEquals(CallsViewModel.MIC_REFUSED_MESSAGE, vm.uiState.value.actionResult)
+        verify(exactly = 0) { CallInviteManager.answer(any()) }
+    }
 }

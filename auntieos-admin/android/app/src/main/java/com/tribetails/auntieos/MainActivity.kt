@@ -45,10 +45,12 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    private val requestNotifPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> 
-        AuntieLog.i("Notification permission granted: $granted")
+    private val requestStartupPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        results.forEach { (permission, granted) ->
+            AuntieLog.i("Permission ${permission.substringAfterLast('.')} granted: $granted")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +58,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AuntieLog.d("MainActivity onCreate")
 
-        requestNotificationPermission()
+        requestStartupPermissionsIfNeeded()
         refreshFcmToken()
         handleIncomingIntent()
         // A restored activity is handed its first intent again; the tap it
@@ -281,14 +283,27 @@ class MainActivity : ComponentActivity() {
         AuntieLog.d("Message intent handled")
     }
 
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                AuntieLog.d("Requesting notification permission")
-                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    /**
+     * Notifications, and the microphone a call needs.
+     *
+     * The microphone used to be asked for only when Answer was tapped, so the first
+     * ringing call was also the first time the operator saw the question, with the
+     * caller waiting. Asking at launch, in the same request as notifications, means
+     * Answer just answers. Answer still checks, because the operator can refuse here
+     * or turn it off later in Settings.
+     */
+    private fun requestStartupPermissionsIfNeeded() {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
             }
+            add(Manifest.permission.RECORD_AUDIO)
+        }.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (wanted.isNotEmpty()) {
+            AuntieLog.d("Requesting permissions: ${wanted.joinToString { it.substringAfterLast('.') }}")
+            requestStartupPermissions.launch(wanted.toTypedArray())
         }
     }
 

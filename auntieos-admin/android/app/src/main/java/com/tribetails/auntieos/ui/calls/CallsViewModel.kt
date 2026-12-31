@@ -152,6 +152,17 @@ class CallsViewModel(
 
     fun consumeVoicemailJump() { _jumpToVoicemails.value = false }
     fun clearActionResult()    { _actionResult.value = null }
+
+    /**
+     * Answer was tapped and the microphone request came back refused. Before
+     * this, the answer callback only acted on a grant, so a refusal (or a
+     * permission set to "Don't allow", where Android shows no dialog at all)
+     * left the call ringing with nothing on screen to say why. Fail loud.
+     */
+    fun micPermissionRefused() {
+        AuntieLog.breadcrumb("Answer tapped but microphone access is refused")
+        _actionResult.value = MIC_REFUSED_MESSAGE
+    }
     fun dismissActiveCall()    { CallEventStore.clearActiveCall() }
 
     fun answerCall(context: Context) {
@@ -259,6 +270,11 @@ class CallsViewModel(
         /** Server callable that screens a ringing call. Args: { callSid, action }. */
         const val SCREEN_CALL_ACTION = "screenCallAction"
         const val ACTION_REJECT      = "reject"
+
+        /** Shown when Answer is tapped and microphone access is refused. */
+        const val MIC_REFUSED_MESSAGE =
+            "Microphone access is off, so this call can't be answered. Turn it on in " +
+                "Settings > Apps > AuntieOS > Permissions > Microphone, or send the caller to voicemail."
     }
 
     private data class FourFlags(
