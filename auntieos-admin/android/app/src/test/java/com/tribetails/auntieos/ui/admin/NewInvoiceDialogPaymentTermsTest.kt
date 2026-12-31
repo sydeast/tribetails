@@ -94,7 +94,7 @@ class NewInvoiceDialogPaymentTermsTest {
             termsSetting = InvoiceTermsSettingState(paymentTerms = InvoiceTermsCode.NET_14_AFTER_LAST_VISIT),
             onConfirm = { captured = it },
         )
-        rule.onNodeWithText("Due 14 days after the last visit").assertExists()
+        rule.onNodeWithText("Due 14 days after the last KinCare session").assertExists()
         rule.onNodeWithText("2026-12-04").assertExists()
         rule.onNodeWithText("Create invoice for 2 visits").performClick()
         rule.waitForIdle()
@@ -123,7 +123,7 @@ class NewInvoiceDialogPaymentTermsTest {
             sessions = listOf(session("s1", "2026-12-09T15:00:00.000Z"), session("s2", "2026-12-07T15:00:00.000Z")),
             termsSetting = InvoiceTermsSettingState(paymentTerms = InvoiceTermsCode.NET_3_BEFORE_FIRST_VISIT),
         )
-        rule.onNodeWithText("Due 3 days before the first visit").assertExists()
+        rule.onNodeWithText("Due 3 days before the first KinCare session").assertExists()
         rule.onNodeWithText("2026-12-04").assertExists()
     }
 

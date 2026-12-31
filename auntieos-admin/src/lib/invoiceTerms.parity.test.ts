@@ -60,6 +60,10 @@ const KNOWN_SERVER_ONLY_EXPORTS: readonly string[] = [
   // what a CALLABLE accepts, which the admin states by sending a value from
   // INVOICE_TERMS_CODES rather than by re-declaring the schema.
   'InvoiceTermsCodeArg',
+  // #2920: rewords the sentence stored on an invoice made before the wording
+  // changed, as the portal reads it. The composer's preview only prints current
+  // sentences, from the table.
+  'householdTermsWords',
 ];
 
 /** Every top-level `export <kind> <name>` declaration in a file. */
