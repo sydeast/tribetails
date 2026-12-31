@@ -334,10 +334,10 @@ class EnhancedSchedulingViewModelBookingWizardTest {
                 any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } answers {
-            // Positional: `idempotencyKey` is the tenth parameter. Read off the
+            // Positional: `idempotencyKey` is the ninth parameter. Read off the
             // call rather than captured into a slot, so a nullable argument
             // records as the null it was.
-            keys.add(arg<String?>(9))
+            keys.add(arg<String?>(8))
             if (failFirst && keys.size == 1) {
                 Result.failure(BookingRequestRefusedException(BOOKING_BUSY_CONFLICT_CODE, "That window is busy."))
             } else {

@@ -1,7 +1,9 @@
 package com.tribetails.auntieos.ui.admin.scheduling
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -66,7 +68,7 @@ class NewBookingWhoIsToldTest {
         rule.onNode(hasSetTextAction()).performTextInput("Dog Walk")
         next()
         rule.onNodeWithText("Repeating").performClick()
-        rule.onNodeWithText("M").performScrollTo().performClick()
+        rule.onNode(hasText("M") and hasClickAction()).performScrollTo().performClick()
         next()
         next()
         rule.waitForIdle()
