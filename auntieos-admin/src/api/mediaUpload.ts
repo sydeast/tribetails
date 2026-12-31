@@ -276,11 +276,16 @@ export async function uploadToCloudinary(
     | null;
 
   if (!resp.ok) {
-    const message = body?.error?.message ?? `Cloudinary upload failed (HTTP ${resp.status})`;
+    // The upload service's own sentence can name the vendor; the Admin gets plain words.
+    const vendorMessage = body?.error?.message;
+    const message =
+      vendorMessage !== undefined && !/cloudinary/i.test(vendorMessage)
+        ? vendorMessage
+        : `The upload failed (HTTP ${resp.status}). Try again.`;
     throw new Error(message);
   }
   if (!body || typeof body.secure_url !== 'string' || body.secure_url === '') {
-    throw new Error('Cloudinary returned no secure_url for the uploaded file.');
+    throw new Error('The upload finished but no link to the file came back. Try again.');
   }
 
   return {

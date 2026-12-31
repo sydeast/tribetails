@@ -82,7 +82,7 @@ export function VetClinics({ isAuntie = false }: { isAuntie?: boolean } = {}) {
         kicker={navKicker('settings')}
         title="Vet"
         accentTail="clinics"
-        subtitle="The shared bank every household and the kinfolk portal pick from. Correcting a clinic here rewrites the copy stored on every household linked to it, so the number on file at a doorstep changes with it."
+        subtitle="The shared bank every household and the Kinfolk portal pick from. Correcting a clinic here rewrites the copy stored on every household linked to it, so the number on file at a doorstep changes with it."
         trailing={
           <PrimaryButton
             label="Add clinic"
@@ -220,7 +220,7 @@ function ClinicBank({
       {retired.length > 0 && (
         <DenPanel
           title="Retired"
-          subtitle="Retired clinics are hidden from every picker and from the kinfolk portal. They are kept, not deleted: a household already on one still reads the name, phone and address it always did, and restoring one puts it back in the bank."
+          subtitle="Retired clinics are hidden from every picker and from the Kinfolk portal. They are kept, not deleted: a household already on one still reads the name, phone and address it always did, and restoring one puts it back in the bank."
           meta={`${retired.length} out of the bank`}
         >
           <EntityCardGrid label="Retired clinics" minCardWidth={CARD_MIN_WIDTH}>

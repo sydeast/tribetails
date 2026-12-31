@@ -437,7 +437,7 @@ export function GoogleCalendarSection() {
               </div>
             ) : (
               <label className="settingsEdit__field">
-                <span className="settingsEdit__fieldLabel">Write visits to</span>
+                <span className="settingsEdit__fieldLabel">Write KinCare sessions to</span>
                 <select
                   className="settingsEdit__input"
                   value={draftCalendarId}

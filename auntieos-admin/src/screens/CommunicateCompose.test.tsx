@@ -40,7 +40,7 @@ beforeEach(() => {
   listAudienceSegments.mockResolvedValue([]);
   previewBroadcastAudience.mockReset().mockResolvedValue({
     ok: true,
-    description: 'All active kinfolk',
+    description: 'All active Kinfolk',
     targeted: 12,
     withEmail: 10,
     withPhone: 11,
@@ -99,7 +99,7 @@ function resultOf(over: Partial<SendBroadcastResult> = {}): SendBroadcastResult 
 }
 
 async function fillMinimalForm() {
-  await userEvent.type(screen.getByLabelText(/message/i, { selector: 'textarea' }), 'Hello kinfolk');
+  await userEvent.type(screen.getByLabelText(/message/i, { selector: 'textarea' }), 'Hello Kinfolk');
 }
 
 describe('CommunicateCompose screen', () => {
@@ -116,7 +116,7 @@ describe('CommunicateCompose screen', () => {
 
   it('defaults to All audience + Email channel, Review disabled until the body is filled', async () => {
     render(<CommunicateCompose />);
-    expect(screen.getByRole('radio', { name: 'All active kinfolk' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'All active Kinfolk' })).toBeChecked();
     expect(screen.getByRole('switch', { name: /send by email/i })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('switch', { name: /send by text/i })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('button', { name: /review broadcast/i })).toBeDisabled();
@@ -157,11 +157,11 @@ describe('CommunicateCompose screen', () => {
 
     const dialog = screen.getByRole('dialog', { name: /send this broadcast/i });
     // Scoped to the dialog and matched via the <strong> label's line, since
-    // "All active kinfolk"/"Email" alone also appear in the (still-mounted,
+    // "All active Kinfolk"/"Email" alone also appear in the (still-mounted,
     // underneath-the-dialog) form itself.
-    expect(within(dialog).getByText('Audience:').closest('p')).toHaveTextContent('All active kinfolk');
+    expect(within(dialog).getByText('Audience:').closest('p')).toHaveTextContent('All active Kinfolk');
     expect(within(dialog).getByText('Channels:').closest('p')).toHaveTextContent('Email');
-    expect(within(dialog).getByText('Message:').closest('p')).toHaveTextContent('Hello kinfolk');
+    expect(within(dialog).getByText('Message:').closest('p')).toHaveTextContent('Hello Kinfolk');
     expect(sendBroadcast).not.toHaveBeenCalled();
   });
 
@@ -182,7 +182,7 @@ describe('CommunicateCompose screen', () => {
       criteria: { kind: 'all' },
       channels: ['email'],
       subject: 'Big news',
-      body: 'Hello kinfolk',
+      body: 'Hello Kinfolk',
       // #814: minted per submission, so the value is matched by shape.
       idempotencyKey: expect.stringMatching(/^bcast_\d+_[a-z0-9]+$/),
       // #2725: no choice made, so it teaches Auntie.
@@ -190,13 +190,13 @@ describe('CommunicateCompose screen', () => {
     });
 
     release(resultOf({ recipientCount: 5, reach: { targeted: 5, reached: 5, suppressedByPrefs: 0 } }));
-    await waitFor(() => expect(screen.getByText('Reached 5 of 5 kinfolk.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Reached 5 of 5 Kinfolk.')).toBeInTheDocument());
     expect(screen.getByText('3 sent · 0 skipped · 0 failed')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   /**
-   * #386: the headline used to read "Reached N kinfolk" off `recipientCount`,
+   * #386: the headline used to read "Reached N Kinfolk" off `recipientCount`,
    * which is who the SEGMENT matched. Now that a broadcast honors each
    * household's notification preferences, the two numbers differ, and the
    * operator has to be told which households heard nothing.
@@ -216,7 +216,7 @@ describe('CommunicateCompose screen', () => {
     await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
 
     expect(
-      await screen.findByText('Reached 4 of 9 kinfolk. 5 households have broadcasts switched off.'),
+      await screen.findByText('Reached 4 of 9 Kinfolk. 5 households have broadcasts switched off.'),
     ).toBeInTheDocument();
   });
 
@@ -233,7 +233,7 @@ describe('CommunicateCompose screen', () => {
     await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
     await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
 
-    expect(await screen.findByText('Sent to 3 kinfolk.')).toBeInTheDocument();
+    expect(await screen.findByText('Sent to 3 Kinfolk.')).toBeInTheDocument();
   });
 
   /**
@@ -369,7 +369,7 @@ describe('CommunicateCompose screen', () => {
     expect(screen.queryByText(/Could not send/)).toBeNull();
     expect(screen.queryByText('Broadcast failed')).toBeNull();
     // The words survive, so the owner can send it once notices are on.
-    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('Hello kinfolk');
+    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('Hello Kinfolk');
   });
   it('fails loud, naming the callable, and leaves the form intact for a retry (no data loss)', async () => {
     sendBroadcast.mockRejectedValueOnce(new Error('permission-denied'));
@@ -382,7 +382,7 @@ describe('CommunicateCompose screen', () => {
     expect(await screen.findByText(/Could not send: permission-denied/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     // Body/subject survive the failure.
-    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('Hello kinfolk');
+    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('Hello Kinfolk');
     expect(screen.getByLabelText(/subject/i)).toHaveValue('Big news');
   });
 
@@ -440,7 +440,7 @@ describe('CommunicateCompose screen', () => {
     await userEvent.type(screen.getByLabelText(/subject/i), 'Big news');
     await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
     await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
-    expect(await screen.findByText(/No kinfolk match this audience/)).toBeInTheDocument();
+    expect(await screen.findByText(/No Kinfolk match this audience/)).toBeInTheDocument();
   });
 
   it('Cancel closes the confirm Dialog without sending', async () => {
@@ -483,7 +483,7 @@ describe('push channel', () => {
         criteria: { kind: 'all' },
         channels: ['email', 'push'],
         subject: 'Big news',
-        body: 'Hello kinfolk',
+        body: 'Hello Kinfolk',
         idempotencyKey: expect.stringMatching(/^bcast_\d+_[a-z0-9]+$/),
         trainsVoices: ['auntie'],
       }),
@@ -567,7 +567,7 @@ describe('saved segments', () => {
     listAudienceSegments.mockResolvedValue([SEG]);
     render(<CommunicateCompose />);
     await userEvent.click(await screen.findByRole('radio', { name: 'VIP households' }));
-    expect(screen.queryByRole('radio', { name: 'All active kinfolk' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'All active Kinfolk' })).toBeNull();
     expect(screen.getByText('Tags (any): vip')).toBeInTheDocument();
   });
   it('sends segmentId with NO criteria beside it, since the server resolves one from the other', async () => {
@@ -632,7 +632,7 @@ describe('saved segments', () => {
     listAudienceSegments.mockRejectedValueOnce(new Error('permission-denied'));
     render(<CommunicateCompose />);
     expect(await screen.findByText(/Could not load: permission-denied/)).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'All active kinfolk' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'All active Kinfolk' })).toBeInTheDocument();
   });
   it('surfaces a save failure rather than claiming a segment that was never stored', async () => {
     saveAudienceSegment.mockRejectedValueOnce(new Error('invalid-argument'));
@@ -687,10 +687,10 @@ describe('CommunicateCompose: live preview', () => {
     expect(screen.getByRole('button', { name: /review broadcast/i })).toBeDisabled();
     expect(await screen.findByText(/Remove or fix: firstname, kinName\./)).toBeInTheDocument();
   });
-  it('the confirm says how many kinfolk the broadcast reaches before sending (#1610)', async () => {
+  it('the confirm says how many Kinfolk the broadcast reaches before sending (#1610)', async () => {
     previewBroadcastAudience.mockResolvedValue({
       ok: true,
-      description: 'All active kinfolk',
+      description: 'All active Kinfolk',
       targeted: 12,
       withEmail: 10,
       withPhone: 11,
@@ -702,7 +702,7 @@ describe('CommunicateCompose: live preview', () => {
     await userEvent.type(screen.getByLabelText(/subject/i), 'Hi');
     await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
     const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText(/12 kinfolk match this audience/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/12 Kinfolk match this audience/)).toBeInTheDocument();
     expect(within(dialog).getByText(/2 have no first name on file and will read "Kinfolk"/)).toBeInTheDocument();
     expect(previewBroadcastAudience).toHaveBeenCalledWith({ criteria: { kind: 'all' } });
     expect(sendBroadcast).not.toHaveBeenCalled();

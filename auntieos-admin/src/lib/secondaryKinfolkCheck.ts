@@ -7,7 +7,7 @@ export interface SecondaryKinfolkFieldErrors {
   email?: string;
 }
 
-export const SECONDARY_NAME_REQUIRED = 'A secondary kinfolk needs a name.';
+export const SECONDARY_NAME_REQUIRED = 'A secondary Kinfolk needs a name.';
 export const SECONDARY_PHONE_INVALID = 'Enter a 10-digit phone number, or leave it blank.';
 export const SECONDARY_EMAIL_INVALID = 'Enter an email like name@example.com, or leave it blank.';
 

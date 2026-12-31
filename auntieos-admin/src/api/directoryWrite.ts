@@ -111,7 +111,7 @@ export interface CreateKinfolkResult {
  * word for word, so the refusal reads the same whichever side caught it. A
  * phone or an email is enough. Add only: an edit is never refused for it.
  */
-export const PRIMARY_CONTACT_REQUIRED = 'The primary kinfolk needs a phone number or an email.';
+export const PRIMARY_CONTACT_REQUIRED = 'The primary Kinfolk needs a phone number or an email.';
 
 /** True when the primary kinfolk has a phone or an email to reach them on. */
 export function hasPrimaryContact(input: Pick<NewKinfolkInput, 'phoneNumber' | 'email'>): boolean {
@@ -441,7 +441,7 @@ export async function updateKinfolkTags(
   context: { householdName: string; previous?: readonly string[] } = { householdName: '' },
 ): Promise<void> {
   const id = kinfolkId.trim();
-  if (id === '') throw new Error('updateKinfolkTags requires a kinfolk id');
+  if (id === '') throw new Error('updateKinfolkTags requires a Kinfolk id');
   await updateDoc(doc(db, 'kinfolk', id), { tags, updatedAt: serverTimestamp() });
   const before = context.previous ?? [];
   void logActivity({

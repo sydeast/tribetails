@@ -54,8 +54,8 @@ fun notificationCategoryLabel(category: String?): String {
 fun actorRoleLabel(role: String): String = when (val key = role.trim().uppercase()) {
     "" -> ""
     "AUNTIE" -> "Staff"
-    "PRIMARY" -> "Primary kinfolk"
-    "SECONDARY" -> "Secondary kinfolk"
+    "PRIMARY" -> "Primary Kinfolk"
+    "SECONDARY" -> "Secondary Kinfolk"
     "SYSTEM" -> "System"
     else -> humanizeKey(key)
 }

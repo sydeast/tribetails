@@ -268,6 +268,14 @@ enum class InvoiceTermsCode(
 fun invoiceTermsDefs(): List<InvoiceTermsCode> = InvoiceTermsCode.entries.toList()
 
 /**
+ * The stored terms sentence in the words a screen shows, whatever was stored
+ * (#2916). Mirrors the server's `householdTermsWords`: an invoice made before
+ * the wording changed still carries "the last visit" on its document.
+ */
+fun householdTermsWords(stored: String): String =
+    stored.replace(Regex("\\b(first|last) visit\\b"), "$1 KinCare session")
+
+/**
  * #1966: the options of Settings > Invoices > Payment terms, in the ruled
  * order: due on receipt, the first visit, the last visit, then 1 to 7, 14 and
  * 30 days after the last visit, then the same counts before the first visit.

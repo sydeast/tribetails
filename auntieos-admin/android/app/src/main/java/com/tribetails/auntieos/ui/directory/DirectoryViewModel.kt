@@ -437,7 +437,7 @@ const val HOUSEHOLD_NO_LONGER_EXISTS = "That household no longer exists."
  * word for word. A phone, a secondary phone or an email is enough. Add only:
  * an edit is never refused for it.
  */
-const val PRIMARY_CONTACT_REQUIRED = "The primary kinfolk needs a phone number or an email."
+const val PRIMARY_CONTACT_REQUIRED = "The primary Kinfolk needs a phone number or an email."
 
 /** True when Add has some way to reach the primary kinfolk. */
 fun hasPrimaryContact(state: AddKinfolkUiState): Boolean =
@@ -894,7 +894,7 @@ class DirectoryViewModel(
             _inviteBusy.value = true
             val all = _directoryState.value.allKinfolk.filter { it.email.isNotBlank() }
             if (all.isEmpty()) {
-                _inviteMessage.value = "No kinfolk have an email on file."
+                _inviteMessage.value = "No Kinfolk have an email on file."
                 _inviteBusy.value = false
                 return@launch
             }
@@ -1757,7 +1757,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "UPDATE_KINFOLK",
-                    description      = "Updated kinfolk ${updatedKinfolk.displayName}",
+                    description      = "Updated Kinfolk ${updatedKinfolk.displayName}",
                     targetId         = updatedKinfolk.id,
                     targetCollection = "kinfolk",
                 )
@@ -1925,7 +1925,7 @@ class DirectoryViewModel(
     fun uploadKinfolkPhoto(context: Context, uri: Uri) {
         val state = _editKinfolkState.value
         if (state.kinfolkId.isBlank()) {
-            _editKinfolkState.value = state.copy(error = "Save the kinfolk before adding a photo")
+            _editKinfolkState.value = state.copy(error = "Save the Kinfolk before adding a photo")
             return
         }
         viewModelScope.launch {

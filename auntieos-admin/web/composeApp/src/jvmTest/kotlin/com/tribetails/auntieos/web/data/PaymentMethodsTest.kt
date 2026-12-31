@@ -243,7 +243,7 @@ class PaymentMethodsTest {
         val zelle = PAYMENT_METHOD_CATALOGUE.first { it.id == "zelle" }
         val venmo = PAYMENT_METHOD_CATALOGUE.first { it.id == "venmo" }
         val card = PAYMENT_METHOD_CATALOGUE.first { it.id == "stripe" }
-        assertTrue(paymentBlankWarning(zelle, PaymentOptionDraft(true, " "), "")!!.startsWith("Write what kinfolk should do."))
+        assertTrue(paymentBlankWarning(zelle, PaymentOptionDraft(true, " "), "")!!.startsWith("Write what Kinfolk should do."))
         assertEquals(null, paymentBlankWarning(zelle, PaymentOptionDraft(false, ""), ""))
         assertTrue(paymentBlankWarning(venmo, PaymentOptionDraft(true, ""), "")!!.startsWith("Add your Venmo handle."))
         assertEquals(null, paymentBlankWarning(card, PaymentOptionDraft(true, ""), ""))

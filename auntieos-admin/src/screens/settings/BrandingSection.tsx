@@ -41,7 +41,7 @@ export function BrandingSection({ data, onSave, onServerChanged, decode }: Brand
         <LogoUploadField
           kind="businessLogo"
           label="Business logo"
-          help="Shown in this admin. It is NOT what kinfolk see: the portal has its own logo, under MyTribe portal."
+          help="Shown in this admin. It is NOT what Kinfolk see: the portal has its own logo, under MyTribe portal."
           logoUrl={data.logoUrl}
           logoRemovedAt={data.logoRemovedAt}
           onChanged={applyLogo}

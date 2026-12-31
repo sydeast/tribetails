@@ -19,7 +19,7 @@ import org.junit.Test
 
 /**
  * #1820. The owner's own clock taps opened on the Activity Log as ACTOR ROLE
- * "Primary kinfolk", with "This entry was written with no payload".
+ * "Primary Kinfolk", with "This entry was written with no payload".
  *
  * The role is the server's answer, so this client sends none. It sends the
  * facts behind the sentence, and reads the role back from what the server
@@ -134,13 +134,13 @@ class LogActivityRequestTest {
 
     @Test
     fun `a stamp is never read off a household line`() {
-        assertEquals("Primary kinfolk", actorRoleFor("PRIMARY", "kf-uid", mapOf("admin" to true), roster))
+        assertEquals("Primary Kinfolk", actorRoleFor("PRIMARY", "kf-uid", mapOf("admin" to true), roster))
     }
 
     @Test
     fun `a Kinfolk stays a Kinfolk and System stays System`() {
-        assertEquals("Primary kinfolk", actorRoleFor("PRIMARY", "kf-uid", emptyMap(), roster))
-        assertEquals("Secondary kinfolk", actorRoleFor("SECONDARY", "sk-uid", emptyMap(), roster))
+        assertEquals("Primary Kinfolk", actorRoleFor("PRIMARY", "kf-uid", emptyMap(), roster))
+        assertEquals("Secondary Kinfolk", actorRoleFor("SECONDARY", "sk-uid", emptyMap(), roster))
         assertEquals("System", actorRoleFor("SYSTEM", "owner-uid", emptyMap(), roster))
     }
 
@@ -148,7 +148,7 @@ class LogActivityRequestTest {
     fun `nothing is guessed when the roster has not answered or does not hold the actor`() {
         assertEquals("Staff", actorRoleFor("AUNTIE", "owner-uid"))
         assertEquals("Staff", actorRoleFor("AUNTIE", "gone", emptyMap(), roster))
-        assertEquals("Primary kinfolk", actorRoleFor("PRIMARY", "owner-uid"))
+        assertEquals("Primary Kinfolk", actorRoleFor("PRIMARY", "owner-uid"))
         assertEquals("", actorRoleFor("", "owner-uid"))
     }
 

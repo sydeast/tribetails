@@ -159,7 +159,7 @@ describe('activity words', () => {
     );
     expect(calendarSyncWords('updated')).toBe('Synced a visit to Google Calendar (updated)');
     expect(aiTitlesAppliedWords(3, 1, 0)).toBe(
-      'Applied AI KinTale titles (3 applied, 1 skipped, 0 errored)',
+      'Applied KinTale titles (3 applied, 1 skipped, 0 errored)',
     );
     expect(vetClinicNotFoundWords('archive')).toBe(
       'Vet clinic archive refused: the clinic was not found',

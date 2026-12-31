@@ -38,7 +38,7 @@ const SCALAR_FIELDS = ['gateCode', 'keyLocation', 'wifiPassword'] as const;
 
 /** #868: what a member without Home access is told when this callable refuses. */
 export const HOME_ACCESS_REQUIRED_MESSAGE =
-  'You need Home access to change the home details. Ask your primary kinfolk to give you Home access.';
+  'You need Home access to change the home details. Ask your primary Kinfolk to give you Home access.';
 
 /**
  * Writes `families/{kinfolkId}/homeAccess/current`.

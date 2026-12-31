@@ -65,7 +65,7 @@ export function audienceBlurb(stream: NotifStream): string {
     case STREAM_STAFF:
       return 'What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest.';
     default:
-      return 'What families receive: their own confirmations, arrivals, visit reports, and receipts.';
+      return 'What families receive: their own confirmations, arrivals, KinTales, and receipts.';
   }
 }
 

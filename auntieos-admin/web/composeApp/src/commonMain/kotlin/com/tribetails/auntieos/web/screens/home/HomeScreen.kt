@@ -56,6 +56,7 @@ import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.UserProfile
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.screens.inbox.ConversationSummary
+import com.tribetails.auntieos.web.screens.kintales.draftTypeLabel
 import com.tribetails.auntieos.web.screens.BookingServicePill
 import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.screens.bookingServiceTone
@@ -543,7 +544,7 @@ fun HomeScreen(
                             }
                             DashKey.KINTALES -> DenPanel(
                                 title = "KinTales pending",
-                                subtitle = "Visit reports waiting for your sign-off.",
+                                subtitle = "KinTales waiting for your sign-off.",
                                 modifier = Modifier.fillMaxWidth(),
                                 hoverLift = true,
                             ) {
@@ -977,7 +978,7 @@ private fun TaleRow(draft: GeneratedDraft, index: Int, onOpen: () -> Unit) {
         Box(Modifier.width(4.dp).height(40.dp).clip(RoundedCornerShape(4.dp)).background(markTone))
         Column(Modifier.weight(1f)) {
             Text(
-                draft.type().replace("_", " ").ifBlank { "Visit report" },
+                draftTypeLabel(draft.type()),
                 style = AuntieTheme.typography.titleSmall, color = c.textPrimary,
             )
             // item 6: blurb = first line of the real draft copy (was a redundant

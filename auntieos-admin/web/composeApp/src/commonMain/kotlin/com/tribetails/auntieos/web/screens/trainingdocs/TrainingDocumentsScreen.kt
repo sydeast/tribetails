@@ -557,7 +557,7 @@ private fun AddDocumentForm(
                 selected    = draft.selectedKinfolkId,
                 onSelect    = { vm.selectKinfolk(it) },
                 optionLabel = { id ->
-                    if (id.isBlank()) "Select a kinfolk..."
+                    if (id.isBlank()) "Select a Kinfolk..."
                     else state.kinfolk.firstOrNull { it._id == id }
                         ?.let { "${it.firstName} ${it.lastName}".trim().ifBlank { id } } ?: id
                 },

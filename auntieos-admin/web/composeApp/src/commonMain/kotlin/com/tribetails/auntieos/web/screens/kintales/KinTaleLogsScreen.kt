@@ -565,7 +565,7 @@ private fun AssignKinfolkDialog(
         )
 
         when (kinfolkState) {
-            FirestoreResult.Loading -> Text("Loading kinfolk...", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            FirestoreResult.Loading -> Text("Loading Kinfolk...", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             // Fail loud inside the dialog: an error banner that does not auto-dismiss.
             is FirestoreResult.Error -> AuntieBanner(
                 tone  = AuntieBannerTone.Error,
@@ -594,7 +594,7 @@ private fun AssignKinfolkDialog(
                 ) {
                     if (filtered.isEmpty()) {
                         Text(
-                            text = "No matching kinfolk.",
+                            text = "No matching Kinfolk.",
                             style = AuntieTheme.typography.bodySmall,
                             color = c.textDim,
                         )
@@ -663,7 +663,7 @@ private fun MarkDuplicateDialog(
             value = query,
             onValueChange = { query = it },
             label = "Search",
-            placeholder = "kinfolk name or body text",
+            placeholder = "Kinfolk name or body text",
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -832,6 +832,11 @@ internal fun GeneratedDraftRow(draft: GeneratedDraft, onOpenDraft: (GeneratedDra
     }
 }
 
+/** #2916: a stored `visit_report` draft is a KinTale wherever the Admin reads it. */
+internal fun draftTypeLabel(communicationType: String): String {
+    val type = communicationType.trim()
+    return if (type == "" || type == "visit_report") "KinTale" else type.replace('_', ' ')
+}
 /**
  * #1563: a draft row's line under the household: its type, then its date (with
  * the year when it is not [currentYear], #1599). Pure; tested.
@@ -840,7 +845,7 @@ internal fun draftSubmeta(
     d: GeneratedDraft,
     currentYear: Int = com.tribetails.auntieos.web.screens.invoices.localTodayIso().take(4).toIntOrNull() ?: 0,
 ): String {
-    val type = d.type().replace('_', ' ').ifBlank { "visit report" }
+    val type = draftTypeLabel(d.type())
     val whenText = if (d.created().isBlank()) "Date TBD" else kinTaleShortDateTime(d.created(), currentYear)
     return "$type · $whenText"
 }
@@ -1100,7 +1105,7 @@ private fun currentYear(): Int =
  * document id (`legacy_79`). The operator reads when it was written and whose
  * it is instead; the id still keys every write. Same words as web and Android.
  */
-internal const val TRIAGE_ASSIGN_TITLE = "Assign kinfolk to this KinTale"
+internal const val TRIAGE_ASSIGN_TITLE = "Assign Kinfolk to this KinTale"
 internal const val TRIAGE_DUPLICATE_TITLE = "Mark this KinTale as a duplicate"
 internal const val TRIAGE_ARCHIVE_TITLE = "Archive this KinTale as bad data"
 /** Web's archive hint. It said the reason "will be stored on the report doc + activity_log". */

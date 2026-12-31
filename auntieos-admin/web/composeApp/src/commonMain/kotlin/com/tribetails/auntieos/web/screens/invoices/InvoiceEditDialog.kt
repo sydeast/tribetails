@@ -104,7 +104,7 @@ internal fun InvoiceEditDialog(
                 selected = draft.termsCode,
                 onSelect = { onChange(draft.withPickedTerms(it)) },
                 optionLabel = { code ->
-                    code?.label ?: if (draft.terms.isBlank()) "Not set" else "As stored: ${draft.terms.trim()}"
+                    code?.label ?: if (draft.terms.isBlank()) "Not set" else "As stored: ${householdTermsWords(draft.terms.trim())}"
                 },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),

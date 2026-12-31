@@ -481,7 +481,7 @@ describe('pendingTaleRows and pendingDraftCount', () => {
   it('builds title, blurb and meta, naming the household exactly once', () => {
     const rows = pendingTaleRows([draft({ status: 'generated' })]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.title).toBe('visit report');
+    expect(rows[0]?.title).toBe('KinTale');
     expect(rows[0]?.blurb).toBe('Biscuit had a lovely time.');
     // #1598: "Draft" everywhere, never the stored status word.
     expect(rows[0]?.meta).toBe('DRAFT · Sara · 2026-07-20');
@@ -517,7 +517,7 @@ describe('pendingTaleRows and pendingDraftCount', () => {
 
   it('falls back to a readable title and omits a missing timestamp', () => {
     const rows = pendingTaleRows([draft({ communicationType: '', createdOn: '', status: '' })]);
-    expect(rows[0]?.title).toBe('Visit report');
+    expect(rows[0]?.title).toBe('KinTale');
     expect(rows[0]?.meta).toBe('DRAFT · Sara');
   });
 
@@ -571,7 +571,7 @@ describe('pendingTaleRows and pendingDraftCount', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: 'g1',
-      title: 'visit report',
+      title: 'KinTale',
       blurb: 'QA- test note',
       meta: 'DRAFT · Dre East · 2026-11-05',
     });

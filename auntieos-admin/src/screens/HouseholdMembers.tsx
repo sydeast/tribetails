@@ -609,17 +609,17 @@ export function HouseholdMembers({
       <DenPanel
         className="d2"
         // Q4 (operator, 2026-09-27): "Secondary kinfolk", the ruling's own term.
-        title="Secondary kinfolk"
+        title="Secondary Kinfolk"
         meta={secondaryMeta}
         // 2026-09-11 ruling: a tooltip at most, one sentence. DenPanel already
         // renders this behind the info button, never as copy under the title.
         subtitle="Added here with no portal access, or invited to the portal by their own primary."
       >
-        {members.status === 'loading' && <AsyncLoading what="secondary kinfolk" />}
+        {members.status === 'loading' && <AsyncLoading what="secondary Kinfolk" />}
         {/* One named failure on the page, in the panel above. This one only
             says it is unknown, so the same message is not read out twice. */}
         {members.status === 'error' && (
-          <ErrorHint>Secondary kinfolk with portal access are unavailable while the member list is failing.</ErrorHint>
+          <ErrorHint>Secondary Kinfolk with portal access are unavailable while the member list is failing.</ErrorHint>
         )}
         {members.status === 'ready' &&
           (members.data.some((m) => m.role === 'SECONDARY') ? (
@@ -642,7 +642,7 @@ export function HouseholdMembers({
             // added there is never contradicted by an empty sentence above it.
             noPortalSecondaryCount === 0 && (
               <EmptyHint>
-                No secondary kinfolk yet. Add one below, or their primary invites them from MyTribe.
+                No secondary Kinfolk yet. Add one below, or their primary invites them from MyTribe.
               </EmptyHint>
             )
           ))}

@@ -181,7 +181,7 @@ describe('AddKinfolkDialog', () => {
     // #1951: both names, and the missing contact, on the same press.
     expect(await screen.findByText("First name can't be blank.")).toBeInTheDocument();
     expect(screen.getByText("Last name can't be blank.")).toBeInTheDocument();
-    expect(screen.getByText('The primary kinfolk needs a phone number or an email.')).toBeInTheDocument();
+    expect(screen.getByText('The primary Kinfolk needs a phone number or an email.')).toBeInTheDocument();
     expect(screen.getAllByRole('alert')).toHaveLength(3);
     expect(createKinfolk).not.toHaveBeenCalled();
   });
@@ -301,7 +301,7 @@ describe('AddKinfolkDialog', () => {
     await userEvent.type(screen.getByLabelText('Last name'), 'Halbrook');
     await fillContact();
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
-    expect(await screen.findByText('The primary kinfolk needs a phone number or an email.')).toBeInTheDocument();
+    expect(await screen.findByText('The primary Kinfolk needs a phone number or an email.')).toBeInTheDocument();
     expect(createKinfolk).not.toHaveBeenCalled();
     expect(saveEmergencyContacts).not.toHaveBeenCalled();
   });
@@ -320,10 +320,10 @@ describe('AddKinfolkDialog', () => {
     // and its description, so the sentence still reaches a screen reader.
     const heading = screen.getByRole('heading', { name: 'Emergency Contacts' });
     expect(heading.textContent).toBe('Emergency Contacts');
-    expect(heading).toHaveAccessibleDescription('Called only when no kinfolk can be reached.');
+    expect(heading).toHaveAccessibleDescription('Called only when no Kinfolk can be reached.');
     const row = heading.parentElement as HTMLElement;
     const tip = within(row).getByRole('tooltip', { hidden: true });
-    expect(tip).toHaveTextContent('Called only when no kinfolk can be reached.');
+    expect(tip).toHaveTextContent('Called only when no Kinfolk can be reached.');
     await userEvent.click(within(row).getByRole('button', { name: 'About this section' }));
     expect(tip).toBeVisible();
   });

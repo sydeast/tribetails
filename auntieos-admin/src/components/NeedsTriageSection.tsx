@@ -212,7 +212,7 @@ function AssignOrphanDialog({ report, kinfolk, onClose, onAssigned }: AssignOrph
 
   return (
     <Dialog
-      title="Assign kinfolk to this KinTale"
+      title="Assign Kinfolk to this KinTale"
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -229,7 +229,7 @@ function AssignOrphanDialog({ report, kinfolk, onClose, onAssigned }: AssignOrph
       }
     >
       <label className="needs-triage__field-label" htmlFor="assign-orphan-search">
-        Search kinfolk
+        Search Kinfolk
       </label>
       <input
         id="assign-orphan-search"
@@ -247,7 +247,7 @@ function AssignOrphanDialog({ report, kinfolk, onClose, onAssigned }: AssignOrph
         </Banner>
       )}
       {kinfolk.status !== 'error' && options.length === 0 && (
-        <p className="needs-triage__hint">No matching kinfolk.</p>
+        <p className="needs-triage__hint">No matching Kinfolk.</p>
       )}
 
       <ul className="needs-triage__options">
@@ -348,7 +348,7 @@ function MarkDuplicateDialog({ report, candidates, onClose, onMarked }: MarkDupl
         this screen, same as the search box above the list.
       </p>
       <label className="needs-triage__field-label" htmlFor="duplicate-orphan-search">
-        Search by kinfolk, title or body
+        Search by Kinfolk, title or body
       </label>
       <input
         id="duplicate-orphan-search"

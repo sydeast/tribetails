@@ -34,13 +34,13 @@ class MapboxClient(private val repository: AuntieRepository) {
     suspend fun suggest(query: String, sessionToken: String, limit: Int = 5): SuggestResult =
         repository.mapboxSuggest(query, sessionToken, limit).fold(
             onSuccess = { SuggestResult.Ok(it) },
-            onFailure = { SuggestResult.Err(it.message ?: "Mapbox lookup failed") },
+            onFailure = { SuggestResult.Err(it.message ?: "The address lookup failed. Try again.") },
         )
 
     suspend fun retrieve(mapboxId: String, sessionToken: String): RetrieveResult =
         repository.mapboxRetrieve(mapboxId, sessionToken).fold(
             onSuccess = { RetrieveResult.Ok(it) },
-            onFailure = { RetrieveResult.Err(it.message ?: "Mapbox retrieve failed") },
+            onFailure = { RetrieveResult.Err(it.message ?: "The address could not be loaded. Try again.") },
         )
 }
 

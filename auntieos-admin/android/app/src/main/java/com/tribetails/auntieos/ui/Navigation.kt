@@ -502,7 +502,7 @@ private fun ShellTopBar(
         ) {
             Icon(Lucide.Search, contentDescription = "Search", tint = c.textFaint, modifier = Modifier.size(16.dp))
             Text(
-                text = "Find a kinfolk, kin, or KinTale",
+                text = "Find a Kinfolk, kin, or KinTale",
                 style = AuntieTheme.typography.labelSmall,
                 color = c.textFaint,
                 maxLines = 1,
@@ -555,7 +555,7 @@ private fun TestModeBanner(testTribeId: String) {
             pillLabel = "SANDBOX",
         ) {
             Text(
-                text = "Sandbox account. Every screen is restricted to test kinfolk \"$testTribeId\". No live data is shown or written.",
+                text = "Sandbox account. Every screen is restricted to test Kinfolk \"$testTribeId\". No live data is shown or written.",
                 style = AuntieTheme.typography.bodyMedium,
                 color = AuntieTheme.colors.textPrimary,
             )

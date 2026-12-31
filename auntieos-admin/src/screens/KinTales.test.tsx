@@ -594,7 +594,7 @@ describe('KinTales screen: the date window', () => {
   });
 });
 
-describe('KinTales screen: the kinfolk facet', () => {
+describe('KinTales screen: the Kinfolk facet', () => {
   it('offers the whole household directory, not just the households already loaded', () => {
     setHouseholds({
       status: 'ready',
@@ -1086,7 +1086,7 @@ describe('KinTales screen: a draft is a KinTale', () => {
     // copy itself is read on the detail screen, the row carries no headline.
     const row = within(bucket('Drafts')!).getByText('The Ruiz Family').closest('.kintales__row') as HTMLElement;
     expect(within(row).getByText('DRAFT')).toHaveClass('den-statuspill');
-    expect(within(row).getByText('visit report')).toBeInTheDocument();
+    expect(within(row).getByText('KinTale')).toBeInTheDocument();
   });
   it('never counts an approved draft as Sent, because nothing on the doc proves a delivery', () => {
     setDrafts([draft({ status: 'approved' })]);

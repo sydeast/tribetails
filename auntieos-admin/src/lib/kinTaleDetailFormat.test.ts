@@ -91,7 +91,7 @@ describe('commentAuthorLabel', () => {
     expect(commentAuthorLabel({ authorRole: 'admin', guestName: null })).toBe('Auntie');
   });
 
-  it('labels a kinfolk reply with the real guestName when present', () => {
+  it('labels a Kinfolk reply with the real guestName when present', () => {
     expect(commentAuthorLabel({ authorRole: 'kinfolk', guestName: 'Jamie' })).toBe('Jamie');
   });
 
@@ -250,7 +250,7 @@ describe('shareLinkPreflightError', () => {
 
   it('refuses a report with no household to route the link to', () => {
     expect(shareLinkPreflightError({ id: 'tale1', status: 'SENT', kinfolkId: '  ' })).toBe(
-      'Cannot share: this KinTale has no kinfolk to route the link to.',
+      'Cannot share: this KinTale has no Kinfolk to route the link to.',
     );
   });
 });
@@ -270,7 +270,7 @@ describe('kinfolkPreviewHeadline', () => {
 
   it('names neither party falsely when the report records neither', () => {
     expect(kinfolkPreviewHeadline({ title: '  ', bodyCopy: '', authorDisplayName: '', kinfolkName: '' })).toBe(
-      'From Auntie for your kinfolk',
+      'From Auntie for your Kinfolk',
     );
   });
 });

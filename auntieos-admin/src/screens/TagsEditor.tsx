@@ -540,7 +540,7 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
           <>
             <TagVocabSection
               title="Household tags"
-              subtitle="Label a household (a kinfolk), e.g. VIP or Slow pay. Used by broadcasts and KinTale rules."
+              subtitle="Label a household (a Kinfolk), e.g. VIP or Slow pay. Used by broadcasts and KinTale rules."
               scopeNoun="household"
               tags={household}
               onChange={editHousehold}

@@ -280,7 +280,7 @@ private fun GlobalSearchField(
         com.tribetails.auntieos.web.ui.components.AuntieSearchField(
             value = query,
             onValueChange = onQueryChange,
-            placeholder = "Find a kinfolk, kin, or KinTale...",
+            placeholder = "Find a Kinfolk, kin, or KinTale...",
             onClear = { onQueryChange("") },
             modifier = Modifier.fillMaxWidth(),
         )

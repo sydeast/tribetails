@@ -985,7 +985,7 @@ describe('Inbox on the glass ground (#755)', () => {
     listConversations.mockResolvedValue([]);
     render(<Inbox />);
     expect(
-      screen.getByText('Voicemails, calls, SMS and emails, everywhere kinfolk reach out.', { selector: '[role="tooltip"]' }),
+      screen.getByText('Voicemails, calls, SMS and emails, everywhere Kinfolk reach out.', { selector: '[role="tooltip"]' }),
     ).toBeInTheDocument();
   });
 });
@@ -1019,7 +1019,7 @@ describe('Inbox for an Auntie', () => {
   });
 });
 /**
- * #1927: Open on a "New message from a kinfolk" notification lands on the
+ * #1927: Open on a "New message from a Kinfolk" notification lands on the
  * Inbox with that household's conversation open, not on its Directory profile.
  */
 describe('Inbox opened on one conversation (#1927)', () => {

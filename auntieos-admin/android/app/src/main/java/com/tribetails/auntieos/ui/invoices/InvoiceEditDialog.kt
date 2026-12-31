@@ -25,6 +25,7 @@ import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieDialog
 import com.tribetails.auntieos.ui.components.AuntieDropdownField
 import com.tribetails.auntieos.domain.InvoiceTermsCode
+import com.tribetails.auntieos.domain.householdTermsWords
 import com.tribetails.auntieos.domain.invoiceTermsDefs
 import com.tribetails.auntieos.ui.components.AuntieField
 import com.tribetails.auntieos.ui.components.GhostButton
@@ -142,7 +143,7 @@ internal fun InvoiceEditDialog(
             options = (if (storedTermsCode == null) listOf<InvoiceTermsCode?>(null) else emptyList()) + invoiceTermsDefs(),
             onSelect = { onChange(draft.withPickedTerms(it)) },
             displayText = { code ->
-                code?.label ?: if (storedTerms.isBlank()) "Not set" else "As stored: ${storedTerms.trim()}"
+                code?.label ?: if (storedTerms.isBlank()) "Not set" else "As stored: ${householdTermsWords(storedTerms.trim())}"
             },
             label = "Terms",
             enabled = enabled,

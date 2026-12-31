@@ -119,7 +119,7 @@ fun GlobalSearchOverlay(
                     value = rawQuery,
                     onValueChange = { rawQuery = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = "Find a kinfolk, kin, or KinTale",
+                    placeholder = "Find a Kinfolk, kin, or KinTale",
                     onClear = { rawQuery = "" },
                 )
                 Text(
@@ -152,7 +152,7 @@ fun GlobalSearchOverlay(
                 }
                 debounced.trim().isEmpty() -> {
                     // Empty query shows nothing (just the hint).
-                    EmptyHint("Type to search kinfolk, kin, and KinTale reports.")
+                    EmptyHint("Type to search Kinfolk, kin, and KinTale reports.")
                 }
                 results.isEmpty -> {
                     EmptyHint("No matches for \"${debounced.trim()}\".")

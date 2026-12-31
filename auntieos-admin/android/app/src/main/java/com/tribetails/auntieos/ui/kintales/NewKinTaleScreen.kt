@@ -154,7 +154,7 @@ internal fun emptyMessage(state: NewKinTaleUiState): String =
     if (state.kinfolkId.isBlank()) {
         "Nothing has departed or completed yet. Once a visit ends, it shows up here."
     } else {
-        "This household has no departed or completed visit to recap. Once a visit ends, it shows up here."
+        "This household has no departed or completed visit to write up. Once a visit ends, it shows up here."
     }
 
 @Composable

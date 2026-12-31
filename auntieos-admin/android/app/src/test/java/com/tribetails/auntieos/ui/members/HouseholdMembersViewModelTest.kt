@@ -590,7 +590,7 @@ class HouseholdMembersViewModelTest {
         val vm = vm()
         vm.startPersonEdit(null)
         vm.savePerson(); advanceUntilIdle()
-        assertEquals("A secondary kinfolk needs a name.", vm.uiState.value.personFieldErrors.name)
+        assertEquals("A secondary Kinfolk needs a name.", vm.uiState.value.personFieldErrors.name)
         assertNull(vm.uiState.value.personError)
         coVerify(exactly = 0) { repo.saveSecondaryKinfolk(any(), any()) }
     }
@@ -654,13 +654,13 @@ class HouseholdMembersViewModelTest {
         stubLoads()
         coEvery { repo.removeSecondaryKinfolk("fam1", "p1") } returns Result.success(Unit)
         coEvery { repo.removeSecondaryKinfolk("fam1", "p2") } returns
-            Result.failure(RuntimeException("This secondary kinfolk has portal access. Remove them from the portal first."))
+            Result.failure(RuntimeException("This secondary Kinfolk has portal access. Remove them from the portal first."))
         val vm = vm()
         var removed = false
         vm.removePerson(person()) { removed = true }; advanceUntilIdle()
         assertTrue(removed)
         coVerify(exactly = 1) { repo.listSecondaryKinfolk("fam1") }
         vm.removePerson(person("p2")) {}; advanceUntilIdle()
-        assertEquals("This secondary kinfolk has portal access. Remove them from the portal first.", vm.uiState.value.personRemoveError)
+        assertEquals("This secondary Kinfolk has portal access. Remove them from the portal first.", vm.uiState.value.personRemoveError)
     }
 }

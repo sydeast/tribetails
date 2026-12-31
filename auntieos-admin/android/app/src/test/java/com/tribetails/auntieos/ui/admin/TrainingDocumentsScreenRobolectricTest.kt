@@ -122,7 +122,7 @@ class TrainingDocumentsScreenRobolectricTest {
         rule.onNodeWithText("Kinfolk").performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithText("Select a kinfolk...").assertExists()
+        rule.onNodeWithText("Select a Kinfolk...").assertExists()
     }
 
     @Test

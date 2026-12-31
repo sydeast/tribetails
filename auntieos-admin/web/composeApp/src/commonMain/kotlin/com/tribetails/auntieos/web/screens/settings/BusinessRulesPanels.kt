@@ -250,7 +250,7 @@ internal fun overlapNote(names: List<String>): String =
  * `mytribe/functions/src/scheduled/kincareReminderCron.ts`).
  */
 internal const val VISIT_REMINDER_TIMING = "24 to 48 hours before"
-internal const val VISIT_REMINDER_TOGGLE_TITLE = "Remind kinfolk $VISIT_REMINDER_TIMING a visit"
+internal const val VISIT_REMINDER_TOGGLE_TITLE = "Remind Kinfolk $VISIT_REMINDER_TIMING a visit"
 /**
  * #1884: two stored settings, in series. This switch decides whether the reminder
  * check runs at all; the Notifications row picks the channels. Both must be on.
@@ -261,7 +261,7 @@ internal const val VISIT_REMINDER_TOGGLE_DESCRIPTION =
 /** ISSUE #1612: names the switch it depends on, rather than "the switch above". */
 /** #1946: the Time blocks note, now a tip beside its heading. */
 internal const val TIME_BLOCKS_NOTE =
-    "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap."
+    "The windows Kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap."
 
 /** #1946: the visit routes note, now a tip beside its field. */
 internal const val ROUTE_DAYS_NOTE =
@@ -335,7 +335,7 @@ internal fun timeBlockError(rows: List<TimeBlockRow>): String? {
         if (!ids.add(row.id)) return "Two blocks share the id \"${row.id}\"."
     }
     firstActiveOverlap(rows.sortedWith(::compareBlocksByStart))?.let { (first, second) ->
-        return "\"$first\" and \"$second\" overlap. Two blocks a kinfolk can book at the same " +
+        return "\"$first\" and \"$second\" overlap. Two blocks a Kinfolk can book at the same " +
             "moment cannot both be on, because a visit in the overlap would be labelled with " +
             "whichever came first."
     }
@@ -464,7 +464,7 @@ internal fun visitRecordsError(
     // way, and a bad one left behind becomes an unfixable problem the first
     // time somebody turns verification on.
     if (only.arrivalRadius && parseWholeNumber(arrivalRadiusMeters, 10, 5000) == null) {
-        return "Arrival must be within: enter 10 to 5000 metres."
+        return "Arrival must be within: enter 10 to 5000 meters."
     }
     return null
 }
@@ -827,7 +827,7 @@ internal fun VisitsTrackingPanel(
     // server's sentence for itself, so every failing field is marked.
     val etaProblem = SettingsChecks.optionListProblem(etaOptions, "minutes")
     val draftProblem = SettingsChecks.optionListProblem(draftOptions, "days")
-    val radiusProblem = SettingsChecks.wholeNumberProblem(arrivalRadius, 10, 5000, "metres")
+    val radiusProblem = SettingsChecks.wholeNumberProblem(arrivalRadius, 10, 5000, "meters")
     val routeDaysProblem = SettingsChecks.wholeNumberProblem(routeDays, 1, 3650, "days")
 
     DenPanel(
@@ -930,7 +930,7 @@ internal fun VisitsTrackingPanel(
                 BottomBorderField(
                     value = arrivalRadius,
                     onValueChange = { arrivalRadius = it },
-                    label = "Arrival must be within (metres)",
+                    label = "Arrival must be within (meters)",
                     placeholder = "150",
                     isError = radiusProblem != null,
                     errorMessage = radiusProblem,
@@ -949,7 +949,7 @@ internal fun VisitsTrackingPanel(
                 },
             )
             AuntieSettingRow(
-                title = "Let kinfolk see visit locations",
+                title = "Let Kinfolk see visit locations",
                 description = "Off withholds route coordinates from the portal and the live map.",
                 leadingIcon = Lucide.MapPin,
                 iconTone = AuntieStatusTone.Teal,

@@ -303,7 +303,7 @@ fun FormSchemaListScreen(
                     kicker = railKicker(RailScreen.FORM_SCHEMAS),
                     title = "Form",
                     accentTail = "Schemas",
-                    subtitle = "Author the dynamic forms kinfolk fill out.",
+                    subtitle = "Author the dynamic forms Kinfolk fill out.",
                     // The mock's `.hicon`: a 46dp tile on the teal-to-purple brand
                     // gradient with the clipboard glyph in cream. Decorative: it
                     // restates the title, so it announces nothing of its own.

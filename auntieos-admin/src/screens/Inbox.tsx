@@ -436,7 +436,7 @@ export function Inbox({ onSelectThread, isAuntie = false, initialThreadId, onThr
       <DenScreenHeading
         kicker={navKicker('inbox')}
         title="Inbox"
-        subtitle="Voicemails, calls, SMS and emails, everywhere kinfolk reach out."
+        subtitle="Voicemails, calls, SMS and emails, everywhere Kinfolk reach out."
         trailing={
           unreadCount !== null && unreadCount > 0 ? (
             <span className="inbox__badge">{unreadCount} unread</span>
@@ -476,7 +476,7 @@ export function Inbox({ onSelectThread, isAuntie = false, initialThreadId, onThr
           loading={<LoadingRow label="Loading messages…" className="inbox__hint" />}
           empty={
             <EmptyHint>
-              No messages yet. When a kinfolk messages you from MyTribe, the thread shows up here.
+              No messages yet. When a Kinfolk messages you from MyTribe, the thread shows up here.
             </EmptyHint>
           }
         >
@@ -788,7 +788,7 @@ function ChannelsPanel() {
         ) : failed.length === 0 && pending.length === 0 ? (
           <EmptyHint>
             {filter === 'all'
-              ? 'No voicemails, calls, texts or emails yet. Inbound messages land here once Twilio is pointed at the webhooks.'
+              ? 'No voicemails, calls, texts or emails yet. Messages from Kinfolk appear here once the phone line is connected in Settings.'
               : 'Nothing on this channel yet.'}
           </EmptyHint>
         ) : null

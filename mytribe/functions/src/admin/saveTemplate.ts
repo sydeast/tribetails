@@ -162,7 +162,7 @@ export async function saveTemplateHandler(
     const cloud = process.env.CLOUDINARY_CLOUD_NAME ?? '';
     // #953 review fix: without a configured Cloudinary cloud name the sanitizer
     // cannot build a matching image-src prefix, so every <img> is silently
-    // stripped as "not from your Cloudinary library" -- an issue this callable
+    // stripped as "not from your gallery" -- an issue this callable
     // deliberately does not treat as blocking (see the filter below). Left
     // alone, that means a save with an image "succeeds" but the image never
     // makes it into the stored template. Refuse outright so the operator learns

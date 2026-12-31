@@ -72,7 +72,7 @@ describe('notification key aliases: catalog shape', () => {
   });
 
   it('relabels the three KinTale rows so the comment box and the body read differently', () => {
-    expect(NOTIFICATION_CATALOG[CANONICAL]!.label).toBe('KinTale (visit report) published');
+    expect(NOTIFICATION_CATALOG[CANONICAL]!.label).toBe('KinTale published');
     expect(NOTIFICATION_CATALOG['kintale.comment.added']!.label).toBe(
       'New comment on a KinTale (comment box)',
     );
@@ -346,6 +346,6 @@ describe('notification key aliases: kinfolk catalog read', () => {
     const row = res.categories
       .flatMap((c) => c.keys)
       .find((k) => k.key === CANONICAL)!;
-    expect(row.title).toBe('KinTale (visit report) published');
+    expect(row.title).toBe('KinTale published');
   });
 });

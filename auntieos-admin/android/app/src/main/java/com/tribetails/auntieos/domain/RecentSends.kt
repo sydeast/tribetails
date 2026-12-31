@@ -104,5 +104,5 @@ fun channelLabel(channel: String): String = when (channel.lowercase()) {
 /** "12 kinfolk · Email, Text" for a broadcast row (#1610). Pure. */
 fun broadcastSummaryLine(send: RecentSend): String {
     val via = send.channels.joinToString(", ") { channelLabel(it) }
-    return if (via.isBlank()) "${send.recipientCount} kinfolk" else "${send.recipientCount} kinfolk · $via"
+    return if (via.isBlank()) "${send.recipientCount} Kinfolk" else "${send.recipientCount} Kinfolk · $via"
 }

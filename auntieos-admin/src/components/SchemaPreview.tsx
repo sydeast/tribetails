@@ -64,7 +64,7 @@ export function SchemaPreview({ sections }: SchemaPreviewProps) {
       {sections.length === 0 ? (
         <div className="schema-preview__card">
           <p className="schema-preview__empty">
-            No fields yet. Each one you add appears here the way a kinfolk sees it.
+            No fields yet. Each one you add appears here the way a Kinfolk sees it.
           </p>
         </div>
       ) : (
@@ -77,7 +77,7 @@ export function SchemaPreview({ sections }: SchemaPreviewProps) {
 
             {section.fields.length === 0 ? (
               <p className="schema-preview__empty">
-                No fields yet. Each one you add appears here the way a kinfolk sees it.
+                No fields yet. Each one you add appears here the way a Kinfolk sees it.
               </p>
             ) : (
               <div className="schema-preview__fields">

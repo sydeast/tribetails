@@ -134,7 +134,7 @@ describe('Communicate screen', () => {
         id: 'broadcast_b1',
         kind: 'broadcast',
         channel: 'broadcast',
-        recipientRedacted: 'All active kinfolk',
+        recipientRedacted: 'All active Kinfolk',
         subject: 'Holiday hours',
         recipientCount: 12,
         channels: ['email', 'sms'],
@@ -151,14 +151,14 @@ describe('Communicate screen', () => {
       }),
     ]);
     renderRecent();
-    expect(await screen.findByText('Broadcast · All active kinfolk')).toBeInTheDocument();
-    expect(screen.getByText('12 kinfolk · Email, Text')).toBeInTheDocument();
+    expect(await screen.findByText('Broadcast · All active Kinfolk')).toBeInTheDocument();
+    expect(screen.getByText('12 Kinfolk · Email, Text')).toBeInTheDocument();
     expect(screen.getByText('Inbox reply · Dre East')).toBeInTheDocument();
     expect(screen.getByText('See you Tuesday')).toBeInTheDocument();
     expect(screen.queryByText(/nothing sent yet/i)).toBeNull();
     await userEvent.click(screen.getByRole('tab', { name: 'Inbox replies' }));
     expect(screen.getByText('Inbox reply · Dre East')).toBeInTheDocument();
-    expect(screen.queryByText('Broadcast · All active kinfolk')).toBeNull();
+    expect(screen.queryByText('Broadcast · All active Kinfolk')).toBeNull();
   });
   it('shows an honest "no delivery report yet" summary when nothing has landed yet', async () => {
     listRecentSends.mockResolvedValue([
@@ -375,14 +375,14 @@ describe('Communicate screen', () => {
       // never left.
       expect(listRecentSends).toHaveBeenCalledTimes(1);
     });
-    it('keeps the one heading, "Talk to your kinfolk", across both modes', async () => {
+    it('keeps the one heading, "Talk to your Kinfolk", across both modes', async () => {
       listRecentSends.mockResolvedValue([]);
       render(<Communicate />);
       expect(screen.getByText('Care Ops · Communicate')).toBeInTheDocument();
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your kinfolk');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your Kinfolk');
       await userEvent.click(screen.getByRole('tab', { name: 'Broadcast' }));
       expect(screen.getByText('Care Ops · Communicate')).toBeInTheDocument();
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your kinfolk');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your Kinfolk');
       expect(screen.queryByText(/many homes/)).toBeNull();
     });
     it('leads every Recent row with the channel dot the mock draws', async () => {
@@ -526,7 +526,7 @@ describe('#2444 Communicate for an Auntie', () => {
     // #1999: Saved drafts are the owner's Email, Text and Push drafts.
     expect(screen.queryByTestId('saved-drafts-stub')).toBeNull();
     expect(screen.getByTestId('personalize-stub')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your kinfolk');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your Kinfolk');
   });
 
   it('keeps all of it for the owner', async () => {

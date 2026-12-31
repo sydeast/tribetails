@@ -142,10 +142,10 @@ export function assertCloudinaryUrlInFolder(secureUrl: string, cloudName: string
   // since it's still under cloudinary.com, but there's no reason to accept
   // anything but the literal asset host).
   if (parsed.protocol !== 'https:' || parsed.hostname !== 'res.cloudinary.com') {
-    throw new Error('secureUrl is not a Cloudinary asset URL.');
+    throw new Error('That file was not stored by the upload service. Upload it again.');
   }
   if (!parsed.pathname.startsWith(`/${cloudName}/`)) {
-    throw new Error('secureUrl does not match this Cloudinary account.');
+    throw new Error('That file belongs to a different upload account. Upload it again.');
   }
   // Cloudinary's signature only covers body params, not the resource_type
   // segment of the upload URL — signing allowed_formats stops Cloudinary

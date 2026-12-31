@@ -55,7 +55,7 @@ export function KinTalesPendingWidget({ onReviewTales, onOpenKinTale }: KinTales
   return (
     <DenPanel
       title="KinTales pending"
-      subtitle="Visit reports waiting for your sign-off."
+      subtitle="KinTales waiting for your sign-off."
       hoverLift
     >
       <AsyncRegion

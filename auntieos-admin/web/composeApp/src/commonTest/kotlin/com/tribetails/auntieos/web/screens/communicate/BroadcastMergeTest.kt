@@ -33,7 +33,7 @@ class BroadcastMergeTest {
         )
         assertEquals(BroadcastAudiencePreview(12, 10, 11, 4, 1), p)
         assertEquals(
-            "12 kinfolk match this audience (10 with an email address, 11 with a phone number, 4 with the app). " +
+            "12 Kinfolk match this audience (10 with an email address, 11 with a phone number, 4 with the app). " +
                 "1 has no first name on file and will read \"Kinfolk\" where you wrote {{firstName}}.",
             reachLine(p),
         )
@@ -68,11 +68,11 @@ class BroadcastMergeTest {
     @Test fun `Recent decodes broadcasts and Inbox replies`() {
         val sends = decodeRecentSends(
             """{"sends":[
-              {"id":"broadcast_b1","kind":"broadcast","channel":"broadcast","recipientRedacted":"All active kinfolk","subject":"Holiday hours","sentAtMs":300,"recipientCount":12,"channels":["email","sms"],"counts":{}},
+              {"id":"broadcast_b1","kind":"broadcast","channel":"broadcast","recipientRedacted":"All active Kinfolk","subject":"Holiday hours","sentAtMs":300,"recipientCount":12,"channels":["email","sms"],"counts":{}},
               {"id":"reply_kf1","kind":"reply","channel":"message","recipientRedacted":"Dre East","subject":null,"sentAtMs":200,"preview":"See you Tuesday","counts":{}}
             ]}""",
         )
-        assertEquals("12 kinfolk · Email, Text", broadcastSummaryLine(sends[0]))
+        assertEquals("12 Kinfolk · Email, Text", broadcastSummaryLine(sends[0]))
         assertEquals("Broadcast", channelLabel(sends[0].channel))
         assertEquals("Inbox reply", channelLabel(sends[1].channel))
         assertEquals("See you Tuesday", sends[1].preview)

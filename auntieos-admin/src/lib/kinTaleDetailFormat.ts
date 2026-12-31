@@ -210,7 +210,7 @@ export interface ShareLinkPreflightInput {
 export function shareLinkPreflightError(report: ShareLinkPreflightInput): string | null {
   if (kinTaleState(report.status) !== 'sent') return 'Send this KinTale first. Only a sent KinTale can be shared.';
   if (report.id.trim() === '') return 'Cannot share: this KinTale has not been saved yet.';
-  if (report.kinfolkId.trim() === '') return 'Cannot share: this KinTale has no kinfolk to route the link to.';
+  if (report.kinfolkId.trim() === '') return 'Cannot share: this KinTale has no Kinfolk to route the link to.';
   return null;
 }
 
@@ -239,7 +239,7 @@ export function kinfolkPreviewHeadline(report: KinfolkPreviewInput): string {
   const title = report.title.trim();
   if (title !== '') return title;
   const author = report.authorDisplayName.trim() || 'Auntie';
-  const recipient = report.kinfolkName.trim() || 'your kinfolk';
+  const recipient = report.kinfolkName.trim() || 'your Kinfolk';
   return `From ${author} for ${recipient}`;
 }
 

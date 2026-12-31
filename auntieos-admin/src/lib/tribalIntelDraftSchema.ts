@@ -204,7 +204,7 @@ function targetNounCopy(noun: TribalIntelTargetNoun): { thing: string; action: s
     case 'household':
       return { thing: 'household on the roster', action: 'Pick the right household' };
     case 'kinfolk':
-      return { thing: 'kinfolk on the roster', action: 'Pick the right kinfolk' };
+      return { thing: 'Kinfolk on the roster', action: 'Pick the right Kinfolk' };
     case 'kin':
       return { thing: 'Kin on the roster', action: 'Pick the right Kin' };
   }

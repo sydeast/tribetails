@@ -32,6 +32,7 @@ import com.tribetails.auntieos.domain.cutWhole
 import com.tribetails.auntieos.ui.branding.brandIdentity
 import com.tribetails.auntieos.ui.admin.ServiceCatalog
 import com.tribetails.auntieos.ui.admin.bookingServiceTone
+import com.tribetails.auntieos.ui.admin.draftTypeLabel
 import com.tribetails.auntieos.ui.admin.overdueOnAuntieTime
 import com.tribetails.auntieos.ui.admin.serviceCatalog
 import com.tribetails.auntieos.ui.branding.homeHeading
@@ -484,7 +485,7 @@ fun HomeScreen(
                             }
                             DashKey.KINTALES -> DenPanel(
                                 title = "KinTales pending",
-                                subtitle = "Visit reports waiting for your sign-off.",
+                                subtitle = "KinTales waiting for your sign-off.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 when {
@@ -637,7 +638,7 @@ fun HomeScreen(
                             }
                             DashKey.HOLIDAY_RUNWAY -> DenPanel(
                                 title = "Holiday runway",
-                                subtitle = "The next big pet-care holidays and what's already booked.",
+                                subtitle = "The next big holidays for Kin care and what's already booked.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 if (state.isLoading) EmptyHint("Loading visits…")
@@ -1073,7 +1074,7 @@ private fun TaleRow(draft: Draft, index: Int, onOpen: () -> Unit) {
         Box(Modifier.width(4.dp).height(40.dp).clip(RoundedCornerShape(4.dp)).background(markTone))
         Column(Modifier.weight(1f)) {
             Text(
-                draft.communicationType.replace("_", " ").ifBlank { "Visit report" },
+                draftTypeLabel(draft.communicationType),
                 style = AuntieTheme.typography.titleSmall, color = c.textPrimary,
             )
             // item 6: blurb = first line of the real draft copy (was a redundant
@@ -1119,7 +1120,7 @@ private fun TodayVisitCardView(
 ) {
     val session = card.session
     val status = VisitStatus.fromStored(session.status) ?: VisitStatus.SCHEDULED
-    val kinName = card.kinfolk?.displayName ?: session.kinfolkName.ifBlank { "Unknown kinfolk" }
+    val kinName = card.kinfolk?.displayName ?: session.kinfolkName.ifBlank { "Unknown Kinfolk" }
     val serviceName = catalog.nameOf(session.serviceType)
     val tone = bookingServiceTone(session.serviceType, catalog)
 

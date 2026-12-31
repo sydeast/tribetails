@@ -109,7 +109,7 @@ describe('saveHomeAccess permission gate (home_access)', () => {
       saveHomeAccessHandler({ data: { ...homeData, customFields: [{ key: 'alarm', label: 'Alarm', value: '9' }] }, auth: { uid: 'u1' } } as any),
     ).rejects.toMatchObject({ code: 'permission-denied', message: HOME_ACCESS_REQUIRED_MESSAGE });
     expect(HOME_ACCESS_REQUIRED_MESSAGE).toBe(
-      'You need Home access to change the home details. Ask your primary kinfolk to give you Home access.',
+      'You need Home access to change the home details. Ask your primary Kinfolk to give you Home access.',
     );
     // No home details, and no rate-limit count either: the gate runs before the transaction.
     expect(ctx.writes).toEqual([]);

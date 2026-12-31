@@ -75,7 +75,7 @@ describe('convertTemplateToVisual', () => {
     const r = await run('img');
     expect(r).toMatchObject({ ok: true, subject: 'S4', headline: 'Hi there' });
     if (!r.ok) throw new Error('expected ok');
-    expect(r.warnings).toEqual(['Removed an image that is not from your Cloudinary library.']);
+    expect(r.warnings).toEqual(['Removed an image that is not from your gallery.']);
     expect(r.content).not.toContain('<img');
   });
 

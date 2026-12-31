@@ -23,7 +23,7 @@ enum class BroadcastChannel(val wire: String, val label: String) {
 
 /** How a saved segment selects kinfolk. Wire value matches the criteria schema. */
 enum class SegmentKind(val wire: String, val label: String) {
-    All("all", "All active kinfolk"),
+    All("all", "All active Kinfolk"),
     Status("status", "By status"),
     Tags("tags", "By tag"),
 }
@@ -271,7 +271,7 @@ fun broadcastErrorText(message: String): String = when {
     // #1834: held while notices to households are off, or broadcasts are turned off.
     heldSendText(message, HeldSendKind.Broadcast) != null -> heldSendText(message, HeldSendKind.Broadcast)!!
     message.contains("no_recipients", ignoreCase = true) ->
-        "That audience has no kinfolk right now. Nothing was sent."
+        "That audience has no Kinfolk right now. Nothing was sent."
     // #1610: the server refuses a merge field it cannot fill.
     message.contains("unsupported_merge_fields", ignoreCase = true) -> {
         val list = message.substringAfter("unsupported_merge_fields:", "").trim()
@@ -299,7 +299,7 @@ fun broadcastSummary(result: BroadcastResult): String {
     val parts = result.perChannel.entries
         .filter { it.value.sent > 0 || it.value.failed > 0 || it.value.skipped > 0 }
         .map { (ch, c) -> "$ch: ${c.sent} sent" + (if (c.skipped > 0) ", ${c.skipped} skipped" else "") + (if (c.failed > 0) ", ${c.failed} failed" else "") }
-    return "Reached ${result.recipientCount} kinfolk. " + parts.joinToString("; ")
+    return "Reached ${result.recipientCount} Kinfolk. " + parts.joinToString("; ")
 }
 
 // ── #1610: merge fields, the By status picker, and the pre-send count ──────
@@ -401,7 +401,7 @@ fun decodeBroadcastAudiencePreview(raw: Map<String, Any?>?): BroadcastAudiencePr
 
 /** The confirm's reach line. Mirrors the React admin's reachLine word for word. Pure. */
 fun reachLine(p: BroadcastAudiencePreview): String {
-    val base = "${p.targeted} kinfolk match this audience (${p.withEmail} with an email address, " +
+    val base = "${p.targeted} Kinfolk match this audience (${p.withEmail} with an email address, " +
         "${p.withPhone} with a phone number, ${p.withApp} with the app)."
     if (p.withoutFirstName == 0) return base
     val who = if (p.withoutFirstName == 1) "1 has" else "${p.withoutFirstName} have"

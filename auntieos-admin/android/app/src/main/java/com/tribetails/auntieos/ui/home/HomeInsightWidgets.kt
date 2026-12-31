@@ -184,7 +184,7 @@ internal fun OverdueVisitsWidget(
 internal fun PetBreakdownWidget(kin: List<Kin>) {
     val slices = speciesBreakdown(kin)
     if (slices.isEmpty()) {
-        InsightHint("No active kin yet. Add your first pet to see the mix.")
+        InsightHint("No active kin yet. Add your first Kin to see the mix.")
         return
     }
     val c = AuntieTheme.colors

@@ -118,7 +118,7 @@ internal object JvmMediaUpload {
                 val msg = runCatchingCancellable {
                     codec.parseToJsonElement(cloudText).jsonObject["error"]?.jsonObject
                         ?.get("message")?.jsonPrimitive?.content
-                }.getOrNull() ?: "Cloudinary upload failed (${cloudResp.status.value})"
+                }.getOrNull() ?: "The upload failed (${cloudResp.status.value}). Try again."
                 return WriteResult.Err(msg)
             }
             val obj = codec.parseToJsonElement(cloudText).jsonObject
@@ -258,7 +258,7 @@ internal object JvmMediaUpload {
             }.toString())
         }
         val text = resp.bodyAsText()
-        if (!resp.status.isSuccess()) error("Cloudinary signing failed (${resp.status.value}): ${text.take(180)}")
+        if (!resp.status.isSuccess()) error("The upload could not start (${resp.status.value}): ${text.take(180)}. Try again.")
         val o: JsonObject = codec.parseToJsonElement(text).jsonObject
         val signed = CloudinarySignedUpload(
             cloudName = o["cloudName"]?.jsonPrimitive?.content.orEmpty(),
@@ -276,7 +276,7 @@ internal object JvmMediaUpload {
             entityId = entityId,
         )
         require(signed.cloudName.isNotBlank() && signed.apiKey.isNotBlank() && signed.signature.isNotBlank()) {
-            "Cloudinary signing response missing required fields"
+            "The upload could not start because the setup reply was incomplete. Try again."
         }
         return signed
     }

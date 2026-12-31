@@ -107,7 +107,7 @@ export function sanitizeEmailContent(html: string, cloudName: string): SanitizeR
       if (frame.tag === 'img') {
         const src = frame.attribs['src'] ?? '';
         if (!src.startsWith(imagePrefix)) {
-          issues.add('Removed an image that is not from your Cloudinary library.');
+          issues.add('Removed an image that is not from your gallery.');
           return true;
         }
       }

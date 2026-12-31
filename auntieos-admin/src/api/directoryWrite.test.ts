@@ -132,7 +132,7 @@ describe('createKinfolk', () => {
   // #829, ruling 2026-09-27: "PK: contact info required".
   it('rejects a primary with no phone and no email without calling the callable', async () => {
     await expect(createKinfolk(kinfolkInput({ phoneNumber: ' ', email: '' }))).rejects.toThrow(PRIMARY_CONTACT_REQUIRED);
-    expect(PRIMARY_CONTACT_REQUIRED).toBe('The primary kinfolk needs a phone number or an email.');
+    expect(PRIMARY_CONTACT_REQUIRED).toBe('The primary Kinfolk needs a phone number or an email.');
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -249,7 +249,7 @@ describe('updateKinTags', () => {
 });
 
 describe('updateKinfolkTags', () => {
-  it('merges the tag name list plus a stamped updatedAt onto the kinfolk doc', async () => {
+  it('merges the tag name list plus a stamped updatedAt onto the Kinfolk doc', async () => {
     updateDoc.mockResolvedValue(undefined);
     await updateKinfolkTags('kf1', ['VIP']);
     expect(doc).toHaveBeenCalledWith({}, 'kinfolk', 'kf1');
@@ -259,7 +259,7 @@ describe('updateKinfolkTags', () => {
     });
   });
 
-  it('rejects a blank kinfolk id without calling updateDoc', async () => {
+  it('rejects a blank Kinfolk id without calling updateDoc', async () => {
     await expect(updateKinfolkTags('', ['x'])).rejects.toThrow(/kinfolk id/i);
     expect(updateDoc).not.toHaveBeenCalled();
   });

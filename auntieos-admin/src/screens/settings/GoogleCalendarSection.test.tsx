@@ -287,7 +287,7 @@ describe('GoogleCalendarSection, connected', () => {
     render(<GoogleCalendarSection />);
     await userEvent.click(await screen.findByRole('button', { name: /load calendars/i }));
     await userEvent.selectOptions(
-      screen.getByLabelText(/write visits to/i),
+      screen.getByLabelText(/write KinCare sessions to/i),
       'shared@group.calendar.google.com',
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(/same hour twice/i);

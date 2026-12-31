@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 /**
  * #1820. The owner's own clock taps opened on the Activity Log as ACTOR ROLE
- * "Primary kinfolk". The role is the server's answer, so this client sends
+ * "Primary Kinfolk". The role is the server's answer, so this client sends
  * none; it reads the role back from what the server stamped on the line or
  * from the staff roster.
  */
@@ -57,13 +57,13 @@ class ActivityActorRoleTest {
 
     @Test
     fun aStampIsNeverReadOffAHouseholdLine() {
-        assertEquals("Primary kinfolk", actorRoleFor("PRIMARY", "kf-uid", stamp(true, null), roster))
+        assertEquals("Primary Kinfolk", actorRoleFor("PRIMARY", "kf-uid", stamp(true, null), roster))
     }
 
     @Test
     fun aKinfolkStaysAKinfolkAndSystemStaysSystem() {
-        assertEquals("Primary kinfolk", actorRoleFor("PRIMARY", "kf-uid", null, roster))
-        assertEquals("Secondary kinfolk", actorRoleFor("SECONDARY", "sk-uid", null, roster))
+        assertEquals("Primary Kinfolk", actorRoleFor("PRIMARY", "kf-uid", null, roster))
+        assertEquals("Secondary Kinfolk", actorRoleFor("SECONDARY", "sk-uid", null, roster))
         assertEquals("System", actorRoleFor("SYSTEM", "owner-uid", null, roster))
     }
 
@@ -71,7 +71,7 @@ class ActivityActorRoleTest {
     fun nothingIsGuessedWhenTheRosterHasNotAnsweredOrDoesNotHoldTheActor() {
         assertEquals("Staff", actorRoleFor("AUNTIE", "owner-uid"))
         assertEquals("Staff", actorRoleFor("AUNTIE", "gone", null, roster))
-        assertEquals("Primary kinfolk", actorRoleFor("PRIMARY", "owner-uid"))
+        assertEquals("Primary Kinfolk", actorRoleFor("PRIMARY", "owner-uid"))
         assertEquals("", actorRoleFor("", "owner-uid"))
         // A payload that is not an object, or carries odd values, relabels nothing.
         assertEquals("Staff", actorRoleFor("AUNTIE", "gone", JsonPrimitive("x"), roster))
@@ -82,13 +82,13 @@ class ActivityActorRoleTest {
     fun anEntryIsReadWithItsOwnRoleActorAndPayload() {
         val entry = ActivityLogEntry(actionType = "VISIT_ARRIVED", actorId = "owner-uid", actorRole = "PRIMARY")
         assertEquals("Operator", actorRoleFor(entry, roster))
-        assertEquals("Primary kinfolk", actorRoleFor(entry))
+        assertEquals("Primary Kinfolk", actorRoleFor(entry))
     }
 
     @Test
     fun aStoredRoleReadsAsWords() {
         assertEquals("Staff", actorRoleLabel("AUNTIE"))
-        assertEquals("Secondary kinfolk", actorRoleLabel("secondary"))
+        assertEquals("Secondary Kinfolk", actorRoleLabel("secondary"))
         assertEquals("Some new role", actorRoleLabel("SOME_NEW_ROLE"))
         assertEquals("", actorRoleLabel(" "))
     }

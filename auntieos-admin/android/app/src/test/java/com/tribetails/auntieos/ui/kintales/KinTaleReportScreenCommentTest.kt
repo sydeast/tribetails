@@ -134,7 +134,7 @@ class KinTaleReportScreenCommentTest {
         compose.onNodeWithText("Reply").performScrollTo().performClick()
 
         // Compose a reply and post it.
-        compose.onNodeWithText("Write a note back to the kinfolk...").performScrollTo()
+        compose.onNodeWithText("Write a note back to the Kinfolk...").performScrollTo()
             .performTextInput("You're welcome!")
         compose.onNodeWithText("Post reply").performScrollTo().performClick()
 

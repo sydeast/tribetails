@@ -419,7 +419,8 @@ def claude_recap(entries: list[dict]) -> str:
         model=model, max_tokens=200, extra_body=NO_THINKING_BODY,
         system=system, messages=[{"role": "user", "content": user}],
     )
-    return (resp.content[0].text if resp.content else "").strip()
+    from reconcile_prompts import brand_words
+    return brand_words((resp.content[0].text if resp.content else "").strip())
 
 
 # ---------- merge step ----------

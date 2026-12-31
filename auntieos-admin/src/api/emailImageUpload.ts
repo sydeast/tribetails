@@ -45,7 +45,7 @@ export async function uploadEmailImage(file: File, onStage?: (stage: UploadStage
   // rather than silently losing it on save the way `saveTemplate` does.
   const deliveryPrefix = `https://res.cloudinary.com/${sign.cloudName}/image/upload/`;
   if (!cloud.secureUrl.startsWith(deliveryPrefix)) {
-    throw new Error('Cloudinary did not store this file as an image. Pick a JPG, PNG, GIF or WebP image.');
+    throw new Error('This file was not stored as an image. Pick a JPG, PNG, GIF or WebP image and try again.');
   }
   onStage?.('saving');
   await writeMediaFileDoc({

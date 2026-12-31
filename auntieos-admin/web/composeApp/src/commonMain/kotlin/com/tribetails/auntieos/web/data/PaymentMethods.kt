@@ -253,7 +253,7 @@ fun paymentBlankWarning(method: PaymentMethodRow, option: PaymentOptionDraft, ha
             "Add your ${method.label} handle. Until then this stays off invoices, because a button with no handle behind it opens nothing."
         } else null
         PaymentMethodKind.INSTRUCTIONS -> if (option.instructions.isBlank()) {
-            "Write what kinfolk should do. Until then this stays off invoices, because a heading with nothing under it tells them nothing."
+            "Write what Kinfolk should do. Until then this stays off invoices, because a heading with nothing under it tells them nothing."
         } else null
         PaymentMethodKind.CHECKOUT -> null
     }

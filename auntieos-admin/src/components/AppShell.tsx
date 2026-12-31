@@ -505,7 +505,7 @@ export function AppShell({ counts }: { counts?: RailCounts } = {}) {
           <Banner tone="warning" title="Sandbox account">
             You are signed in as a Stage 0I test admin (scoped to{' '}
             <code>{access.testTribeId}</code>). Admin callables reject this account by
-            design; nothing here can broadcast, text, or invoice a real client.
+            design; nothing here can broadcast, text, or invoice a real Kinfolk.
           </Banner>
         ) : null}
 

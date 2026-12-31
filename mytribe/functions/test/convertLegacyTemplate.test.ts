@@ -26,7 +26,7 @@ describe('convertLegacyTemplate', () => {
     const r = convertLegacyTemplate(frame('<p>Hello <img src="https://evil.example/pic.png" alt="x"></p>'), 'tribetails');
     expect(r).toMatchObject({ ok: true, content: '<p>Hello </p>' });
     if (!r.ok) throw new Error('expected ok');
-    expect(r.warnings).toEqual(['Removed an image that is not from your Cloudinary library.']);
+    expect(r.warnings).toEqual(['Removed an image that is not from your gallery.']);
   });
 
   it("keeps a single-quoted button as a button", () => {

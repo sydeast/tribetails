@@ -49,13 +49,13 @@ class DesktopReadFailureRenderTest {
             }
         }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load Kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        assert(onAllNodesWithText("No kinfolk on file to schedule for.", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
-            "the empty-kinfolk copy must not show while the read is failed"
+        assert(onAllNodesWithText("No Kinfolk on file to schedule for.", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+            "the empty-Kinfolk copy must not show while the read is failed"
         }
 
         JvmFirestoreFixtures.kinfolk = emptyList()
         onNodeWithTag(LOAD_ERROR_RETRY_TAG, useUnmergedTree = true).performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("No kinfolk on file to schedule for.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("No Kinfolk on file to schedule for.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

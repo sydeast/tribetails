@@ -59,7 +59,7 @@ export interface DirectSendKey {
 export const DIRECT_SEND_KEYS: readonly DirectSendKey[] = Object.freeze([
   { key: 'error.daily-digest', label: 'Daily error digest, to the business inbox' },
   { key: 'invite.auntie-notify', label: 'A member was invited, to the business inbox' },
-  { key: 'invite.primary', label: 'Portal invite to a primary kinfolk' },
+  { key: 'invite.primary', label: 'Portal invite to a primary Kinfolk' },
   { key: 'invite.primary-receipt', label: 'Invite-sent receipt, back to the primary' },
   { key: 'invite.secondary', label: 'Portal invite to a secondary member' },
   { key: 'invite.verify-email', label: 'Verify your email address' },

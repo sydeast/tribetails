@@ -912,7 +912,7 @@ internal fun ProfilePanel(
         }
     }
 
-    DenPanel(title = "Profile", subtitle = "Who the kinfolk see on your KinTales and replies.") {
+    DenPanel(title = "Profile", subtitle = "Who the Kinfolk see on your KinTales and replies.") {
         (profileLoad as? ProfileLoad.Failed)?.let {
             LoadErrorBanner(
                 "Couldn't load your profile",
@@ -1191,7 +1191,7 @@ private fun BusinessProfilePanel(
         SettingsChecks.blocksSave(emailError, businessEmail, stored.businessEmail) ||
         SettingsChecks.blocksSave(phoneError, businessPhone, stored.businessPhone) ||
         SettingsChecks.blocksSave(privacyPolicyError, privacyPolicyUrl, stored.privacyPolicyUrl)
-    DenPanel(title = "Business Profile", subtitle = "The contact details kinfolk and invoices use.") {
+    DenPanel(title = "Business Profile", subtitle = "The contact details Kinfolk and invoices use.") {
         when (uiState.settingsResult) {
             is FirestoreResult.Loading -> EmptyHintLine("Loading settings", c.textDim)
             is FirestoreResult.Error ->
@@ -1306,7 +1306,7 @@ private fun PaymentOptionsPanel(
         // explanation is a tooltip, same words as the web panel's.
         trailing = {
             AuntieInfoTip(
-                "Turn on the ways kinfolk can pay you. What is on here shows up on new invoices and " +
+                "Turn on the ways Kinfolk can pay you. What is on here shows up on new invoices and " +
                     "prints on the PDF. Invoices already sent keep the options they were sent with.",
             )
         },
@@ -1379,7 +1379,7 @@ private fun PaymentOptionsPanel(
                                             (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                     )
                                 },
-                                label = "What kinfolk should do",
+                                label = "What Kinfolk should do",
                                 placeholder = method.instructionsPlaceholderFor(settingsData?.businessName.orEmpty()),
                                 enabled = editable,
                                 singleLine = false,
@@ -1775,7 +1775,7 @@ private fun notifAudienceBlurb(tab: NotifAudience): String = when (tab) {
     NotifAudience.Staff ->
         "What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest."
     NotifAudience.Kinfolk ->
-        "What families receive: their own confirmations, arrivals, visit reports, and receipts."
+        "What families receive: their own confirmations, arrivals, KinTales, and receipts."
 }
 
 // #13: the four notification columns, in a fixed order so header + rows align.
@@ -2041,7 +2041,7 @@ private fun KinCareTypesPanel(
     fun edit(next: List<KinCareTypeRow>) { rows = next; refusal = null }
     DenPanel(
         title = "KinCare types",
-        subtitle = "The service types and rates kinfolk pick when booking. Used by Schedule and the new-visit dialog.",
+        subtitle = "The service types and rates Kinfolk pick when booking. Used by Schedule and the new-visit dialog.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (!settingsLoaded) {
@@ -2347,7 +2347,7 @@ private fun TagVocabularyPanel(
         } else {
             TagVocabSection(
                 title = "Household tags",
-                subtitle = "Label a household (a kinfolk), e.g. VIP or Slow pay. Broadcasts and KinTale rules can target them.",
+                subtitle = "Label a household (a Kinfolk), e.g. VIP or Slow pay. Broadcasts and KinTale rules can target them.",
                 scopeNoun = "household",
                 tags = household,
                 onChange = { household = it },
@@ -2816,7 +2816,7 @@ private fun VetClinicsPanel(vm: SettingsViewModel) {
 
     DenPanel(
         title = "Vet clinics",
-        subtitle = "The shared vet bank every household can pick from. Approve clinics kinfolk submit, then add, edit, or tidy any entry here.",
+        subtitle = "The shared vet bank every household can pick from. Approve clinics Kinfolk submit, then add, edit, or tidy any entry here.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             // #6: this is a shared admin surface; the count next to each clinic is how
@@ -2924,7 +2924,7 @@ private fun VetClinicsPanel(vm: SettingsViewModel) {
                             color = c.textPrimary,
                         )
                         Text(
-                            "Retired clinics are hidden from every picker and from the kinfolk portal. A household already linked to one keeps its name, phone and address. Restoring puts a clinic back in the bank.",
+                            "Retired clinics are hidden from every picker and from the Kinfolk portal. A household already linked to one keeps its name, phone and address. Restoring puts a clinic back in the bank.",
                             style = AuntieTheme.typography.bodySmall, color = c.textDim,
                         )
                         retired.forEach { clinic ->
@@ -3503,8 +3503,8 @@ private fun BookingBehaviorPanel(
         val s = settingsData
         Column {
             AuntieSettingRow(
-                title = "Auto-confirm repeat kinfolk",
-                description = "Kinfolk who have booked before skip the manual approval queue. New kinfolk still need approval.",
+                title = "Auto-confirm repeat Kinfolk",
+                description = "Kinfolk who have booked before skip the manual approval queue. New Kinfolk still need approval.",
                 leadingIcon = Lucide.CalendarClock,
                 iconTone = AuntieStatusTone.Orange,
                 showDivider = true,

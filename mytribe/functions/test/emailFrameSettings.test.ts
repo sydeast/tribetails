@@ -442,7 +442,7 @@ describe('previewEmailFrame', () => {
     expect(res.html).toContain('class="button"');
     expect(res.html).toContain('<blockquote>');
     expect(res.subject).toBeTruthy();
-    expect(res.text).toContain('View the visit: https://kinfolk.tribetails.com/sample');
+    expect(res.text).toContain('View the KinCare session: https://kinfolk.tribetails.com/sample');
   });
 
   it('renders the default frame for an empty draft, and writes nothing', async () => {

@@ -119,7 +119,7 @@ describe('NeedsTriageSection: the row', () => {
 });
 
 describe('NeedsTriageSection: Assign', () => {
-  it('assigns the orphan to the chosen kinfolk, confirms, and removes the row', async () => {
+  it('assigns the orphan to the chosen Kinfolk, confirms, and removes the row', async () => {
     listOrphanReports.mockResolvedValue([orphan()]);
     assignKinfolkToOrphanReport.mockResolvedValue({ ok: true, action: 'ASSIGN', reportId: 'legacy_79' });
     render(
@@ -128,7 +128,7 @@ describe('NeedsTriageSection: Assign', () => {
     await screen.findByText('Fed and walked, all calm today.');
     await user.click(screen.getByRole('button', { name: 'Assign' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Assign kinfolk to this KinTale' });
+    const dialog = screen.getByRole('dialog', { name: 'Assign Kinfolk to this KinTale' });
     await user.click(within(dialog).getByRole('button', { name: 'Loretta Wall' }));
     await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
 
@@ -140,7 +140,7 @@ describe('NeedsTriageSection: Assign', () => {
     expect(screen.queryByText(/legacy_79/)).toBeNull();
   });
 
-  it('excludes an archived kinfolk from the search results', async () => {
+  it('excludes an archived Kinfolk from the search results', async () => {
     listOrphanReports.mockResolvedValue([orphan()]);
     render(
       <NeedsTriageSection
@@ -151,10 +151,10 @@ describe('NeedsTriageSection: Assign', () => {
     await screen.findByText('Fed and walked, all calm today.');
     await user.click(screen.getByRole('button', { name: 'Assign' }));
     expect(screen.queryByRole('button', { name: 'Old Record' })).toBeNull();
-    expect(screen.getByText('No matching kinfolk.')).toBeInTheDocument();
+    expect(screen.getByText('No matching Kinfolk.')).toBeInTheDocument();
   });
 
-  it('names an unavailable kinfolk directory instead of silently offering an empty list', async () => {
+  it('names an unavailable Kinfolk directory instead of silently offering an empty list', async () => {
     listOrphanReports.mockResolvedValue([orphan()]);
     render(
       <NeedsTriageSection kinfolk={{ status: 'error', message: 'deadline-exceeded' }} candidateReports={[]} />,
@@ -165,7 +165,7 @@ describe('NeedsTriageSection: Assign', () => {
     expect(screen.getByText('deadline-exceeded')).toBeInTheDocument();
   });
 
-  it('keeps the Assign button disabled until a kinfolk is picked', async () => {
+  it('keeps the Assign button disabled until a Kinfolk is picked', async () => {
     listOrphanReports.mockResolvedValue([orphan()]);
     render(<NeedsTriageSection kinfolk={readyKinfolk([kf()])} candidateReports={[]} />);
     await screen.findByText('Fed and walked, all calm today.');

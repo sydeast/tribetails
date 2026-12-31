@@ -30,7 +30,7 @@ import { useReportUnsaved } from './unsavedSections';
 
 /** #1946: the Time blocks note, in its tooltip beside the heading. */
 export const TIME_BLOCKS_NOTE =
-  'The windows kinfolk book into. They pick one of these by name rather than typing a clock ' +
+  'The windows Kinfolk book into. They pick one of these by name rather than typing a clock ' +
   'time, so this list is what is on offer. Turn a block off to stop offering it without ' +
   'losing its hours. Two blocks that are both on cannot overlap.';
 
@@ -376,7 +376,7 @@ export function BookingRulesSection({ data, onSave }: BookingRulesSectionProps) 
         <ul className="settingsEdit__toggleList">
           <li className="settingsEdit__toggleRow">
             <span className="settingsEdit__toggleLabel">
-              Remind kinfolk {VISIT_REMINDER_TIMING} a visit <InfoTip text={VISIT_REMINDER_SWITCH_NOTE} />
+              Remind Kinfolk {VISIT_REMINDER_TIMING} a visit <InfoTip text={VISIT_REMINDER_SWITCH_NOTE} />
             </span>
             <Toggle
               label="Toggle the visit reminder"

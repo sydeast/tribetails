@@ -411,7 +411,7 @@ private fun SchemaMetaFields(
 private fun LivePreviewPanel(sections: List<FormSchemaSection>) {
     DenPanel(
         title = "Live preview",
-        subtitle = "How a kinfolk sees this form. Sample values only; nothing here is saved.",
+        subtitle = "How a Kinfolk sees this form. Sample values only; nothing here is saved.",
         modifier = Modifier.fillMaxWidth().testTag("form-schema-live-preview"),
     ) {
         if (!FormSchemaPreviewMapper.hasRenderableFields(sections)) {

@@ -720,7 +720,7 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   companyHolidays: checkCompanyHolidays,
   specialHours: checkSpecialHours,
   // Booking rules
-  defaultBookingMode: oneOf(BOOKING_MODES, 'Pick how kinfolk book from the list.'),
+  defaultBookingMode: oneOf(BOOKING_MODES, 'Pick how Kinfolk book from the list.'),
   defaultCalendarView: oneOf(CALENDAR_VIEWS, 'Pick a calendar view from the list.'),
   allowTimeBlockBooking: bool('Time blocks'),
   allowSpecificTimeBooking: bool('Specific times'),

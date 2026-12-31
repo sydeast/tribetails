@@ -21,7 +21,7 @@ function renderField(over: Partial<Parameters<typeof LogoUploadField>[0]> = {}) 
     <LogoUploadField
       kind="portalLogo"
       label="Portal logo"
-      help="This is the logo kinfolk see."
+      help="This is the logo Kinfolk see."
       logoUrl=""
       logoRemovedAt=""
       onChanged={onChanged}
@@ -130,10 +130,10 @@ describe('removal', () => {
 });
 
 describe('what the operator is told about the uploaded file', () => {
-  it('states that removing does not delete the file from Cloudinary', () => {
+  it('states that removing does not delete the uploaded file', () => {
     // The alternative is implying a deletion that does not happen.
     renderField({ logoUrl: URL_A });
-    expect(screen.getByText(/stays in Cloudinary/)).toBeTruthy();
+    expect(screen.getByText(/uploaded file is kept/)).toBeTruthy();
   });
 
   it('previews a portal logo on the portal background, not the admin surface', () => {

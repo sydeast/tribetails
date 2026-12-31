@@ -117,7 +117,7 @@ class BroadcastTest {
 
     // ── broadcastErrorText ───────────────────────────────────────────────────
     @Test fun errorTextMapsSentinels() {
-        assertTrue(broadcastErrorText("FAILED_PRECONDITION: no_recipients").contains("no kinfolk", ignoreCase = true))
+        assertTrue(broadcastErrorText("FAILED_PRECONDITION: no_recipients").contains("no Kinfolk", ignoreCase = true))
         assertTrue(broadcastErrorText("UNAVAILABLE: broadcast_all_failed").contains("failed", ignoreCase = true))
         assertEquals("raw provider boom", broadcastErrorText("raw provider boom"))
         // #823's stopBroadcast sentinels. Both mean the stop was a no-op, and
@@ -148,7 +148,7 @@ class BroadcastTest {
         assertTrue(!text.contains("Reached 900"))
 
         val done = pending.copy(pending = false, sent = 900)
-        assertTrue(broadcastSummary(done).startsWith("Reached 900 kinfolk."))
+        assertTrue(broadcastSummary(done).startsWith("Reached 900 Kinfolk."))
     }
 
     @Test fun summaryMentionsRecipientCountAndChannels() {

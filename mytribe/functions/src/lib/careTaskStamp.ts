@@ -72,7 +72,7 @@ export interface StampDone {
 /**
  * Where `items` came from:
  *  - `template`: the tale's own `kintale_templates` doc;
- *  - `builtIn`: a blank `templateId`, the built-in Standard Visit;
+ *  - `builtIn`: a blank `templateId`, the built-in Standard KinCare;
  *  - `templateMissing`: the tale names a template that no longer exists, so
  *    nothing could be labelled (a send racing a delete; never the backfill,
  *    which reports these instead of stamping them).
@@ -93,7 +93,7 @@ export interface CareTaskStamp {
   done: StampDone[];
 }
 
-const BUILT_IN_NAME = 'Standard Visit';
+const BUILT_IN_NAME = 'Standard KinCare';
 
 function item(
   key: string,
@@ -111,7 +111,7 @@ function cond(source: string, op: string, value: string, attributeKey = ''): Sta
 }
 
 /**
- * The built-in Standard Visit checklist, conditions included, mirroring
+ * The built-in Standard KinCare checklist, conditions included, mirroring
  * Android's `DefaultKinTaleTemplate` (`KinTaleTemplateEngine.kt`) and the admin
  * web port of it (`auntieos-admin/src/lib/kinTale/model.ts`
  * `DEFAULT_KINTALE_TEMPLATE`) key for key. These are the keys a blank

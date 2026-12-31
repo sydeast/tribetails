@@ -988,7 +988,7 @@ class FirestoreClient {
      * was sent, Ok(false) when nothing changed and nothing (no stamp) was written.
      */
     suspend fun updateKinfolk(loaded: Kinfolk, edited: Kinfolk): WriteResult<Boolean> {
-        if (edited._id.isBlank()) return WriteResult.Err("updateKinfolk requires a kinfolk id")
+        if (edited._id.isBlank()) return WriteResult.Err("updateKinfolk requires a Kinfolk id")
         val changes = kinfolkChanges(loaded, edited)
         if (changes.isEmpty()) return WriteResult.Ok(false)
         return when (val r = platformUpdateKinfolkFields(edited._id, withKinfolkUpdatedAt(changes, kinfolkUpdatedAtNow()))) {
@@ -1008,7 +1008,7 @@ class FirestoreClient {
      * is the one it held before the archive ([restoredKinfolkStatusFrom]).
      */
     suspend fun setKinfolkArchived(id: String, archived: Boolean, reason: String = ""): WriteResult<String> {
-        if (id.isBlank()) return WriteResult.Err("setKinfolkArchived requires a kinfolk id")
+        if (id.isBlank()) return WriteResult.Err("setKinfolkArchived requires a Kinfolk id")
         val payload = buildJsonObject {
             put("kinfolkId", JsonPrimitive(id.trim()))
             put("archived", JsonPrimitive(archived))
@@ -1352,7 +1352,7 @@ class FirestoreClient {
         require(report._id.isNotBlank()) { "sendReport requires a saved report (non-blank id)" }
         val familyId = session.kinfolkId
         if (familyId.isBlank()) {
-            return WriteResult.Err("Cannot send: session has no kinfolk to route the KinTale to.")
+            return WriteResult.Err("Cannot send: session has no Kinfolk to route the KinTale to.")
         }
 
         // NOTE-53: prefer the server's envelope IDs (batchId + visitId) when both are

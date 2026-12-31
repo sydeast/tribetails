@@ -53,7 +53,7 @@ function stageLabel(stage: BrandUploadStage): string {
     case 'signing':
       return 'Requesting upload permission…';
     case 'uploading':
-      return 'Uploading to Cloudinary…';
+      return 'Uploading…';
     case 'saving':
       return 'Saving…';
   }
@@ -180,7 +180,7 @@ export function LogoUploadField(props: LogoUploadFieldProps) {
       ) : null}
 
       <p className="settingsEdit__hint">
-        Removing clears the logo from this app only. The uploaded file stays in Cloudinary, so a removal can be
+        Removing clears the logo from this app only. The uploaded file is kept, so a removal can be
         undone by uploading it again, and any copy already sent out keeps working.
       </p>
     </div>

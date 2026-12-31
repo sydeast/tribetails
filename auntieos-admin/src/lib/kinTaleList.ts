@@ -106,7 +106,10 @@ export function draftCreatedAt(draft: GeneratedDraftRow): string {
  * Home so the two surfaces name the same draft the same way.
  */
 export function draftTypeLabel(draft: GeneratedDraftRow): string {
-  return either(draft.communicationType, draft.communication_type).replace(/_/g, ' ').trim();
+  const type = either(draft.communicationType, draft.communication_type);
+  // A stored `visit_report` is a KinTale everywhere the Admin reads it (#2916).
+  if (type === 'visit_report') return 'KinTale';
+  return type.replace(/_/g, ' ').trim();
 }
 
 /**

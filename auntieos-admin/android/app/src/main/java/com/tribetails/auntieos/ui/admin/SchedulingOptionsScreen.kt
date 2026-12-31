@@ -370,7 +370,7 @@ internal fun GoogleCalendarSyncCard(
             Text("Google Calendar Sync", style = AuntieTheme.typography.titleMedium)
         }
         Text(
-            "Workflow: non-app Busy events from Google import as private blocking slots on booking calendar. Admin can edit/remove blocks; kinfolk only see unavailable time.",
+            "Workflow: non-app Busy events from Google import as private blocking slots on booking calendar. Admin can edit/remove blocks; Kinfolk only see unavailable time.",
             style = AuntieTheme.typography.bodySmall,
             color = AuntieTheme.colors.textPrimary
         )

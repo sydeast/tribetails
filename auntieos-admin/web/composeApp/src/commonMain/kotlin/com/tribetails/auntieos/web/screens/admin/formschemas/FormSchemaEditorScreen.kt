@@ -232,7 +232,7 @@ fun FormSchemaEditorScreen(
         // ── sections ───────────────────────────────────────────────────────
         DenPanel(
             title    = "Sections",
-            subtitle = "Each section groups the fields a kinfolk fills in. Need at least one section, each with at least one field.",
+            subtitle = "Each section groups the fields a Kinfolk fills in. Need at least one section, each with at least one field.",
             modifier = Modifier.fillMaxWidth(),
             trailing = {
                 GhostButton(
@@ -341,7 +341,7 @@ private fun LivePreviewPanel(
 
     DenPanel(
         title    = "Live preview",
-        subtitle = "Exactly what a kinfolk sees. Sample input here is not saved.",
+        subtitle = "Exactly what a Kinfolk sees. Sample input here is not saved.",
         modifier = Modifier.fillMaxWidth(),
     ) {
         val hasFields = model.schema.sections.any { it.fields.isNotEmpty() }

@@ -185,7 +185,7 @@ fun EditKinfolkScreen(
     ) {
         if (state.isLoading) {
             com.tribetails.auntieos.ui.components.LoadingScreen(
-                message  = "Loading kinfolk data...",
+                message  = "Loading Kinfolk data...",
                 modifier = Modifier.fillMaxSize()
             )
         } else {

@@ -134,19 +134,19 @@ fun KinTaleTemplateEditorScreen(
                             )
                             DisplaySectionRow(
                                 title = "Visit notes",
-                                description = "Free-text notes from Auntie to the kinfolk.",
+                                description = "Free-text notes from Auntie to the Kinfolk.",
                                 enabled = state.template.visitNotesEnabled,
                                 onToggle = { viewModel.toggleVisitNotes(it); viewModel.persist() }
                             )
                             DisplaySectionRow(
                                 title = "Next appointment",
-                                description = "Show the kinfolk's next booking with a Book Now nudge.",
+                                description = "Show the Kinfolk's next booking with a Book Now nudge.",
                                 enabled = state.template.nextAppointmentEnabled,
                                 onToggle = { viewModel.toggleNextAppointment(it); viewModel.persist() }
                             )
                             DisplaySectionRow(
                                 title = "Review booster",
-                                description = "Embeds a review request section to encourage kinfolk to leave reviews.",
+                                description = "Embeds a review request section to encourage Kinfolk to leave reviews.",
                                 enabled = state.template.reviewBoosterEnabled,
                                 actionLabel = "Configure review booster",
                                 onToggle = { viewModel.toggleReviewBooster(it); viewModel.persist() },
@@ -183,7 +183,7 @@ private fun BasicSettingsSection(
                 AuntieField(
                     value = state.template.name,
                     onValueChange = viewModel::updateName,
-                    placeholder = "Default Pet Care Report",
+                    placeholder = "Default KinTale",
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { if (!it.isFocused) viewModel.persist() },
@@ -203,7 +203,7 @@ private fun BasicSettingsSection(
             }
 
             LabeledField(
-                label = "Default message to kinfolk",
+                label = "Default message to Kinfolk",
                 helper = "Left empty on a new template. Anything typed here opens the recap's note; Auntie can still change it for each visit.",
             ) {
                 AuntieField(

@@ -63,7 +63,7 @@ fun kinTaleTemplateArchiveImpact(isDefault: Boolean): List<String> = buildList {
     if (isDefault) {
         add(
             "It is the default template, so visits with no matching service type use the built-in " +
-                "Standard Visit until it is restored or another template is made the default.",
+                "Standard KinCare until it is restored or another template is made the default.",
         )
     }
 }

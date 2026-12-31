@@ -189,13 +189,13 @@ export async function saveEmailFrameHandler(req: CallableRequest<unknown>): Prom
  * shows somewhere. Plain markup of the kind the template sanitizer keeps.
  */
 export const FRAME_PREVIEW_SAMPLE = {
-  subject: 'Your visit is booked',
+  subject: 'Your KinCare is booked',
   headline: 'See you Saturday, Biscuit',
   content: [
     '<p>Hi Jordan,</p>',
-    '<p>Your drop-in visit is confirmed. Here is the plan:</p>',
+    '<p>Your drop-in KinCare session is confirmed. Here is the plan:</p>',
     '<ul><li>Saturday, 10:00 AM</li><li>Walk, fresh water and dinner</li></ul>',
-    '<p><a class="button" href="https://kinfolk.tribetails.com/sample">View the visit</a></p>',
+    '<p><a class="button" href="https://kinfolk.tribetails.com/sample">View the KinCare session</a></p>',
     '<blockquote><p>Leave the spare key in the lockbox by Friday night.</p></blockquote>',
     '<p>Thanks,<br>Auntie</p>',
   ].join(''),

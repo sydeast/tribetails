@@ -1147,7 +1147,7 @@ export async function broadcastMessageHandler(
     // different facts, and the operator should read the second one without
     // opening a payload.
     description:
-      `Broadcast to ${recipients.length} kinfolk (${description}) via ${channels.join(', ')}: ${totalSent} sent, ${totalSkipped} skipped, ${totalFailed} failed; reached ${reach.reached} of ${reach.targeted} households, ${reach.suppressedByPrefs} silenced by notification preferences` +
+      `Broadcast to ${recipients.length} Kinfolk (${description}) via ${channels.join(', ')}: ${totalSent} sent, ${totalSkipped} skipped, ${totalFailed} failed; reached ${reach.reached} of ${reach.targeted} households, ${reach.suppressedByPrefs} silenced by notification preferences` +
       // #823. A handed-off send must not read as a finished one in the audit
       // trail, which is the one place the counts are quoted later.
       (run.complete

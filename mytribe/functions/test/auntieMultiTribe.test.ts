@@ -200,7 +200,7 @@ describe.each(CASES)('#984 $name', (c) => {
       return;
     }
     if (want === 'primaryOnly') {
-      expect(err).toMatchObject({ code: 'permission-denied', message: 'Only the primary kinfolk can invite a secondary kinfolk to the portal.' });
+      expect(err).toMatchObject({ code: 'permission-denied', message: 'Only the primary Kinfolk can invite a secondary Kinfolk to the portal.' });
       expect(mocks.resolved).toEqual([]);
       return;
     }

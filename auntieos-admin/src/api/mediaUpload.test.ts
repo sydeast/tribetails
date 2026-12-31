@@ -308,7 +308,7 @@ describe('uploadToCloudinary', () => {
 
   it('fails loud when Cloudinary reports success but no secure_url, never a silent blank URL', async () => {
     vi.mocked(fetch).mockResolvedValue(jsonResponse(200, { public_id: 'x' }));
-    await expect(uploadToCloudinary(file(), signedUpload())).rejects.toThrow(/secure_url/i);
+    await expect(uploadToCloudinary(file(), signedUpload())).rejects.toThrow(/no link to the file came back/i);
   });
 });
 

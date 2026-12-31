@@ -292,7 +292,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
           aria-invalid={anchorMessage != null}
         >
           <option value="">
-            {draft.targetType === 'KINFOLK' ? 'Select a kinfolk...' : 'Select a household...'}
+            {draft.targetType === 'KINFOLK' ? 'Select a Kinfolk...' : 'Select a household...'}
           </option>
           {/*
             The stale value gets an option of its own so the select can show it.
@@ -342,7 +342,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
           </select>
           {draft.targetKinfolkId !== '' && petsForHousehold.length === 0 && (
             <p className="tribal-form__hint">
-              This household has no active Kin on file. Target the household or one kinfolk instead.
+              This household has no active Kin on file. Target the household or one Kinfolk instead.
             </p>
           )}
           {kinMessage != null && <p className="tribal-form__error">{kinMessage}</p>}

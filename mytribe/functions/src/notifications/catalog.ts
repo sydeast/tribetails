@@ -227,7 +227,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'kincare.note.kinfolk', push: 'kincare.note.kinfolk' },
-    description: 'Kinfolk added a note to the kinfolk-facing note box on a KinCare.',
+    description: 'Kinfolk added a note to the note box Kinfolk can see on a KinCare.',
   },
   {
     // Vendor-parity (2026-07-02): the office hears when a kinfolk asks to cancel
@@ -245,7 +245,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'kincare.cancel.requested', sms: 'kincare.cancel.requested', push: 'kincare.cancel.requested' },
-    description: 'A kinfolk asked to cancel a KinCare visit.',
+    description: 'A Kinfolk asked to cancel a KinCare visit.',
   },
   {
     // #438: the office ruled on that ask and the visit is STAYING. The accept
@@ -270,7 +270,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'kincare.cancel.declined',
       push: 'kincare.cancel.declined',
     },
-    description: 'A visit the household asked to cancel is kept on the schedule.',
+    description: 'A KinCare session the household asked to cancel is kept on the schedule.',
     householdTitle: 'Your cancellation request was declined',
     householdDescription: 'When {business} keeps a KinCare session you asked to cancel.',
   },
@@ -308,7 +308,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // admin/resolveBookingRescheduleRequest, and the household hears about
     // THAT through the existing kincare.changed key.
     key: 'kincare.reschedule.requested',
-    label: 'Kinfolk proposed a new visit time',
+    label: 'Kinfolk proposed a new KinCare time',
     audience: 'business',
     audiences: { business: true },
     category: 'visit',
@@ -323,7 +323,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'kincare.reschedule.requested',
       push: 'kincare.reschedule.requested',
     },
-    description: 'A kinfolk asked to move a KinCare visit to a different time.',
+    description: 'A Kinfolk asked to move a KinCare visit to a different time.',
   },
   {
     // Vendor-parity (2026-07-02): the office hears when an Auntie writes a visit
@@ -354,7 +354,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // 2026-07-24: absorbed the old `kincare.report.sent` row. A KinTale IS the
     // visit report, so the household had two switches for one thing.
     key: 'kintale.published',
-    label: 'KinTale (visit report) published',
+    label: 'KinTale published',
     audience: 'kinfolk',
     audiences: { kinfolk: true },
     category: 'kintale',
@@ -366,7 +366,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'kinfolkAcct',
     templates: { email: 'kintale.published', sms: 'kintale.published', push: 'kintale.published' },
-    description: 'Your Auntie published a KinTale, the written report from a KinCare visit.',
+    description: 'Your Auntie published a KinTale, the written recap of a KinCare visit.',
     householdTitle: 'Your KinTale is ready',
     householdDescription: 'When your Auntie posts the KinTale from a KinCare session.',
   },
@@ -783,7 +783,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // Vendor-parity (2026-07-02): the office hears when a kinfolk sends a 1:1
     // message from the portal. Emitted by sendKinfolkMessage.
     key: 'message.received',
-    label: 'New message from a kinfolk',
+    label: 'New message from a Kinfolk',
     audience: 'business',
     audiences: { business: true },
     category: 'messages',
@@ -794,7 +794,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'message.received', sms: 'message.received', push: 'message.received' },
-    description: 'A kinfolk sent your business a message.',
+    description: 'A Kinfolk sent your business a message.',
   },
   {
     // #1874: the other direction of `message.received`, one household at a
@@ -926,7 +926,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'specificUid',
     templates: { email: 'account.welcome.kinfolk' },
-    description: 'Welcome email to kinfolk on account creation (invite redemption).',
+    description: 'Welcome email to Kinfolk on account creation (invite redemption).',
     householdTitle: 'Welcome to MyTribe',
     householdDescription: 'The welcome message you get when your MyTribe account is created.',
   },
@@ -947,7 +947,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'invite.expired' },
-    description: "A kinfolk's MyTribe invite expired before they accepted it.",
+    description: "A Kinfolk's MyTribe invite expired before they accepted it.",
   },
   {
     key: 'auth.password.reset',
@@ -1040,7 +1040,7 @@ const CATALOG_LIST: NotificationDef[] = [
       push: 'security.account.locked.operator',
     },
     description:
-      'A kinfolk account locked after 10 failed sign-in attempts in 20 minutes. It clears after 30 minutes or on a password reset.',
+      'A Kinfolk account locked after 10 failed sign-in attempts in 20 minutes. It clears after 30 minutes or on a password reset.',
   },
   {
     // #877: the operator's copy of the 5-failure warning, shaped like the lock
@@ -1049,7 +1049,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // household and the saved burst start, so a retry of one burst is refused
     // and a later burst sends.
     key: 'security.failedLogin.attempts.operator',
-    label: 'Repeated failed sign-ins on a kinfolk account',
+    label: 'Repeated failed sign-ins on a Kinfolk account',
     audience: 'business',
     audiences: { business: true },
     category: 'security',
@@ -1065,7 +1065,7 @@ const CATALOG_LIST: NotificationDef[] = [
       push: 'security.failedLogin.attempts.operator',
     },
     description:
-      'A kinfolk account had 5 failed sign-in attempts in 10 minutes. It is not locked yet; it locks at 10 in 20 minutes.',
+      'A Kinfolk account had 5 failed sign-in attempts in 10 minutes. It is not locked yet; it locks at 10 in 20 minutes.',
   },
   {
     // #891: the operator's signal that an account's failed-login reports stopped
@@ -1074,7 +1074,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // for a day. Fired by auth/loginSecurity.ts on the refusal, once per account
     // per exhaustion (dedupeKey names the account and the saved exhaustion).
     key: 'security.failedLogin.budgetExhausted.operator',
-    label: 'Sign-in protection paused on a kinfolk account',
+    label: 'Sign-in protection paused on a Kinfolk account',
     audience: 'business',
     audiences: { business: true },
     category: 'security',
@@ -1090,7 +1090,7 @@ const CATALOG_LIST: NotificationDef[] = [
       push: 'security.failedLogin.budgetExhausted.operator',
     },
     description:
-      'A kinfolk account used its 15 failed sign-in reports for the day. For 24 hours more failures neither warn nor lock.',
+      'A Kinfolk account used its 15 failed sign-in reports for the day. For 24 hours more failures neither warn nor lock.',
   },
   {
     // #891: one alert when LOCK_SPIKE_ACCOUNTS (3) distinct kinfolk accounts
@@ -1098,7 +1098,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // security.account.locked.operator; this is the pattern across them. Fired
     // by auth/loginSecurity.ts with a dedupeKey naming the saved spike start.
     key: 'security.account.locked.spike.operator',
-    label: 'Several kinfolk accounts locked at once',
+    label: 'Several Kinfolk accounts locked at once',
     audience: 'business',
     audiences: { business: true },
     category: 'security',
@@ -1113,7 +1113,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'security.account.locked.spike.operator',
       push: 'security.account.locked.spike.operator',
     },
-    description: '3 or more kinfolk accounts locked within 30 minutes.',
+    description: '3 or more Kinfolk accounts locked within 30 minutes.',
   },
   {
     key: 'security.breach_attempt.kinfolk',
@@ -1134,7 +1134,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // Fired by /account/secure-reset; also files a securityIncidents audit doc and
     // lands in the in-app inbox via the dispatcher write to notifications/.
     description:
-      "Someone tried to reset a kinfolk's password without asking. A security incident record is filed automatically.",
+      "Someone tried to reset a Kinfolk's password without asking. A security incident record is filed automatically.",
   },
   {
     // #892 review: the same secure-reset flow, when the account holds the admin
@@ -1225,7 +1225,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'kin.removal.requested', sms: 'kin.removal.requested', push: 'kin.removal.requested' },
-    description: 'A household asked to remove a Kin that has visits, KinTales, photos or records on file.',
+    description: 'A household asked to remove a Kin that has KinCare sessions, KinTales, photos or records on file.',
   },
   {
     // #1408: the office archived the Kin the household asked to remove
@@ -1471,7 +1471,7 @@ export const RETIRED_NOTIFICATION_KEYS: Readonly<Record<string, RetiredNotificat
     'account.welcome.business': {
       retiredOn: '2026-08-18',
       reason:
-        'The office no longer wants to be told when an invited kinfolk finishes ' +
+        'The office no longer wants to be told when an invited Kinfolk finishes ' +
         'account setup. Retired at the operator’s request; nothing replaces it.',
     },
   });

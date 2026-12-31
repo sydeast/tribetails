@@ -16,7 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 /**
- * The desktop "Secondary kinfolk" panel (operator rulings 2026-09-27, Q3 and
+ * The desktop "Secondary Kinfolk" panel (operator rulings 2026-09-27, Q3 and
  * Q4): people listed with their access state, Add, Edit and Remove, and no
  * invite control, because only the primary can invite a secondary kinfolk.
  */
@@ -46,7 +46,7 @@ class SecondaryKinfolkRenderTest {
         for (text in listOf("Invite", "Give portal access", "Send invite")) {
             assertTrue(onAllNodesWithText(text).fetchSemanticsNodes().isEmpty(), text)
         }
-        onNodeWithText("Add secondary kinfolk").performClick()
+        onNodeWithText("Add secondary Kinfolk").performClick()
         assertEquals(1, added)
         onAllNodesWithText("Edit")[1].performClick()
         assertEquals("p2", edited?.personId)
@@ -59,7 +59,7 @@ class SecondaryKinfolkRenderTest {
             }
         }
         onNodeWithText("Could not load: permission-denied").assertIsDisplayed()
-        assertTrue(onAllNodesWithText("No secondary kinfolk on this household yet.").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("No secondary Kinfolk on this household yet.").fetchSemanticsNodes().isEmpty())
     }
     @Test
     fun theDialogSaysNoInviteIsSentAndShowsTheServerRefusal() = runDesktopComposeUiTest {
@@ -73,7 +73,7 @@ class SecondaryKinfolkRenderTest {
                 )
             }
         }
-        onNodeWithText("Add secondary kinfolk").assertIsDisplayed()
+        onNodeWithText("Add secondary Kinfolk").assertIsDisplayed()
         onNodeWithText("No invite is sent. Only their primary can give them portal access.").assertIsDisplayed()
         onNodeWithText("That is the household's Emergency Contact. An Emergency Contact is someone outside the household.").assertIsDisplayed()
     }

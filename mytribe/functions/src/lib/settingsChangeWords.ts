@@ -70,7 +70,7 @@ export const SETTING_WORDS: Readonly<Record<string, SettingWords>> = {
   travelBufferMinutes: { label: 'Travel buffer', section: BOOKING, shown: 'number', unit: 'minutes' },
   timeBlocks: { label: 'Time blocks', section: BOOKING, shown: 'changed' },
   enableConflictDetection: { label: 'Block bookings during busy events', section: BOOKING, shown: 'switch' },
-  autoConfirmRepeatKinfolk: { label: 'Auto-confirm repeat kinfolk', section: BOOKING, shown: 'switch' },
+  autoConfirmRepeatKinfolk: { label: 'Auto-confirm repeat Kinfolk', section: BOOKING, shown: 'switch' },
 
   enableGPSTrackingForAllVisits: { label: 'Track visits by GPS', section: VISITS, shown: 'switch' },
   enablePhotoLocationTagging: { label: 'Tag visit photos with where they were taken', section: VISITS, shown: 'switch' },
@@ -80,7 +80,7 @@ export const SETTING_WORDS: Readonly<Record<string, SettingWords>> = {
   autoStartTrackingOnVisitStart: { label: 'Start tracking when a visit starts', section: VISITS, shown: 'switch' },
   trackingAccuracy: { label: 'Tracking accuracy', section: VISITS, shown: 'choice' },
   saveRoutesForDays: { label: 'Keep visit routes for', section: VISITS, shown: 'number', unit: 'days' },
-  allowClientLocationSharing: { label: 'Let kinfolk see visit locations', section: VISITS, shown: 'switch' },
+  allowClientLocationSharing: { label: 'Let Kinfolk see visit locations', section: VISITS, shown: 'switch' },
   defaultEtaMinutes: { label: 'Default ETA', section: VISITS, shown: 'number', unit: 'minutes' },
   etaMinuteOptions: { label: 'ETA choices offered', section: VISITS, shown: 'changed' },
   draftRetentionDays: { label: 'Keep drafts for', section: VISITS, shown: 'number', unit: 'days' },

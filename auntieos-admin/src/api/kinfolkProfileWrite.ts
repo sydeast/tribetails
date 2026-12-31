@@ -159,7 +159,7 @@ export async function updateKinfolkProfile(
   householdName = '',
 ): Promise<boolean> {
   const id = kinfolkId.trim();
-  if (id === '') throw new Error('updateKinfolkProfile requires a kinfolk id');
+  if (id === '') throw new Error('updateKinfolkProfile requires a Kinfolk id');
 
   // #829 review item 5: only the fields the caller passes are written, walked
   // off the fixed key list so nothing riding along on the object can leak in.
@@ -262,7 +262,7 @@ async function setKinfolkArchived(id: string, archived: boolean, reason?: string
  */
 export async function archiveKinfolk(kinfolkId: string, reason: string): Promise<SetKinfolkArchivedResult> {
   const id = kinfolkId.trim();
-  if (id === '') throw new Error('archiveKinfolk requires a kinfolk id');
+  if (id === '') throw new Error('archiveKinfolk requires a Kinfolk id');
   return setKinfolkArchived(id, true, reason);
 }
 
@@ -275,7 +275,7 @@ export async function archiveKinfolk(kinfolkId: string, reason: string): Promise
  */
 export async function unarchiveKinfolk(kinfolkId: string): Promise<SetKinfolkArchivedResult> {
   const id = kinfolkId.trim();
-  if (id === '') throw new Error('unarchiveKinfolk requires a kinfolk id');
+  if (id === '') throw new Error('unarchiveKinfolk requires a Kinfolk id');
   return setKinfolkArchived(id, false);
 }
 

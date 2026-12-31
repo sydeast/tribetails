@@ -26,7 +26,7 @@ export function HolidayRunwayWidget() {
   return (
     <DenPanel
       title="Holiday runway"
-      subtitle="The next big pet-care holidays, and what is already booked."
+      subtitle="The next big holidays for Kin care, and what is already booked."
       hoverLift
     >
       <AsyncRegion

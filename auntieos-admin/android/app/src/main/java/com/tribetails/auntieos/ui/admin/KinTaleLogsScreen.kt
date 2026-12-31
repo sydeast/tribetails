@@ -512,12 +512,12 @@ private fun AssignKinfolkDialog(
         AuntieField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "Search kinfolk by name, phone, or email",
+            placeholder = "Search Kinfolk by name, phone, or email",
             leading = { Icon(Lucide.Search, contentDescription = null) },
             modifier = Modifier.fillMaxWidth(),
         )
         if (kinfolk.isEmpty()) {
-            EmptyHint("No kinfolk loaded. Pull to refresh.", error = true)
+            EmptyHint("No Kinfolk loaded. Pull to refresh.", error = true)
         } else {
             Column(
                 modifier = Modifier
@@ -526,7 +526,7 @@ private fun AssignKinfolkDialog(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (filtered.isEmpty()) {
-                    EmptyHint("No matching kinfolk.")
+                    EmptyHint("No matching Kinfolk.")
                 } else {
                     filtered.forEach { k ->
                         val name = "${k.firstName} ${k.lastName}".trim().ifBlank { "Unnamed Kinfolk" }
@@ -588,7 +588,7 @@ private fun MarkDuplicateDialog(
         AuntieField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "Search by kinfolk name or body",
+            placeholder = "Search by Kinfolk name or body",
             leading = { Icon(Lucide.Search, contentDescription = null) },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -1111,12 +1111,17 @@ internal fun kinTaleServiceLabel(serviceType: String?, serviceRates: Map<String,
     return if (stored.isEmpty()) "" else bookingServiceName(stored, serviceRates)
 }
 
+/** #2916: a stored `visit_report` draft is a KinTale wherever the Admin reads it. */
+internal fun draftTypeLabel(communicationType: String): String {
+    val type = communicationType.trim()
+    return if (type == "" || type == "visit_report") "KinTale" else type.replace('_', ' ')
+}
 /**
  * #1563: a draft row's line under the household: its type, then its date
  * (with the year when it is not [currentYear], #1599). Pure; tested.
  */
 internal fun draftSubmeta(d: Draft, currentYear: Int = java.time.LocalDate.now().year): String {
-    val type = d.communicationType.replace('_', ' ').trim().ifBlank { "visit report" }
+    val type = draftTypeLabel(d.communicationType)
     val whenText = if (d.createdOn.isBlank()) "Date TBD" else kinTaleShortDateTime(d.createdOn, currentYear)
     return "$type · $whenText"
 }
@@ -1144,7 +1149,7 @@ internal fun matchesSearch(r: KinCareReport, query: String): Boolean {
  * document id (`legacy_79`). The operator reads when it was written and whose
  * it is instead; the id still keys every write. Same words as web.
  */
-internal const val TRIAGE_ASSIGN_TITLE = "Assign kinfolk to this KinTale"
+internal const val TRIAGE_ASSIGN_TITLE = "Assign Kinfolk to this KinTale"
 internal const val TRIAGE_DUPLICATE_TITLE = "Mark this KinTale as a duplicate"
 internal const val TRIAGE_ARCHIVE_TITLE = "Archive this KinTale as bad data"
 /** Web's archive hint. It said the report "stays in Firestore" and the reason "is recorded in activity_log". */

@@ -411,7 +411,7 @@ describe('FormSchemas screen', () => {
     // Decorative: the tile restates the title and must not announce a second name.
     expect(tile).toHaveAttribute('aria-hidden', 'true');
     // The explanation is the heading's tooltip, never a line of copy.
-    expect(screen.queryByText('Author the dynamic forms kinfolk fill out.')).toHaveAttribute('role', 'tooltip');
+    expect(screen.queryByText('Author the dynamic forms Kinfolk fill out.')).toHaveAttribute('role', 'tooltip');
   });
   it('#1592: counts a single schema in the singular', async () => {
     listFormSchemas.mockResolvedValue([schema({})]);

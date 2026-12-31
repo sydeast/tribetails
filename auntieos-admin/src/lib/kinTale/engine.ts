@@ -304,8 +304,8 @@ export interface ConditionSourceOption {
 
 /** The full list of sources the editor offers, including the two I7 household sources. */
 export const conditionSourceOptions: readonly ConditionSourceOption[] = [
-  { source: ConditionSource.KIN_SPECIES, label: "Pet's species" },
-  { source: ConditionSource.KIN_ATTRIBUTE, label: 'Pet attribute' },
+  { source: ConditionSource.KIN_SPECIES, label: "Kin's species" },
+  { source: ConditionSource.KIN_ATTRIBUTE, label: 'Kin attribute' },
   { source: ConditionSource.SERVICE_TYPE, label: 'Service type' },
   { source: ConditionSource.KINFOLK_ATTRIBUTE, label: 'Household attribute' },
   { source: ConditionSource.KINFOLK_TAG, label: 'Household tag' },
@@ -348,7 +348,7 @@ export function conditionSummary(c: FieldCondition): string {
     const label = attributeLabel(conditionAttributeCatalog, c.attributeKey);
     switch (op) {
       case ConditionOp.EXISTS:
-        return `Only show when the pet has ${label}`;
+        return `Only show when the Kin has ${label}`;
       case ConditionOp.EQUALS:
         return `Only show when the Kin's ${label} is ${value}`;
       case ConditionOp.NOT_EQUALS:

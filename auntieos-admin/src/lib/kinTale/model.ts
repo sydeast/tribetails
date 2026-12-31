@@ -244,7 +244,7 @@ export const DEFAULT_KINTALE_TEMPLATE_ID = '__builtin_default__';
  */
 export const DEFAULT_KINTALE_TEMPLATE: KinTaleTemplate = {
   _id: DEFAULT_KINTALE_TEMPLATE_ID,
-  name: 'Standard Visit',
+  name: 'Standard KinCare',
   description: 'Built-in default. Used when no service-specific template is configured.',
   // Deliberately blank. Mark 23 of the 2026-08-17 walk: a canned default here
   // invited Auntie to send it unedited, when the message is meant to be the

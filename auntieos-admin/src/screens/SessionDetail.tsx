@@ -691,7 +691,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
 
               <DenPanel
                 title="Route"
-                subtitle="GPS breadcrumbs recorded during the visit. Operator view; the kinfolk sharing switch does not apply here."
+                subtitle="GPS breadcrumbs recorded during the visit. Operator view; the Kinfolk sharing switch does not apply here."
                 className="d2"
               >
                 {crumbs.error !== null ? (

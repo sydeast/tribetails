@@ -104,7 +104,7 @@ class NewKinTaleScreenTest {
 
         compose.onNodeWithText("No visits to write up yet").assertIsDisplayed()
         compose.onNodeWithText(
-            "This household has no departed or completed visit to recap. Once a visit ends, it shows up here.",
+            "This household has no departed or completed visit to write up. Once a visit ends, it shows up here.",
         ).assertIsDisplayed()
     }
 

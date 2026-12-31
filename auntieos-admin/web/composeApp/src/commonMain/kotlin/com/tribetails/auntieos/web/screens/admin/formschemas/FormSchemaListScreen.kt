@@ -238,7 +238,7 @@ fun FormSchemaListScreen(
             kicker     = navKicker(Destination.FormSchemas),
             title      = "Form",
             accentTail = "Schemas",
-            subtitle   = "Author the dynamic forms kinfolk fill out.",
+            subtitle   = "Author the dynamic forms Kinfolk fill out.",
             trailing   = {
                 PrimaryButton(
                     label = "New schema",

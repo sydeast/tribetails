@@ -108,10 +108,10 @@ class MembersRepository(
             get() = name ?: if (role == MemberRole.PRIMARY) UNNAMED_PRIMARY else UNNAMED_SECONDARY
         /** The same, to open a sentence: "The primary contact is suspended". */
         val subject: String
-            get() = name ?: if (role == MemberRole.PRIMARY) "The primary contact" else "This secondary kinfolk"
+            get() = name ?: if (role == MemberRole.PRIMARY) "The primary contact" else "This secondary Kinfolk"
         companion object {
             const val UNNAMED_PRIMARY = "Primary contact"
-            const val UNNAMED_SECONDARY = "Secondary kinfolk"
+            const val UNNAMED_SECONDARY = "Secondary Kinfolk"
         }
     }
 
@@ -465,7 +465,7 @@ class MembersRepository(
         /** `SECONDARY_KINFOLK_NAME_MAX` in `functions/src/portal/secondaryKinfolk.ts`. */
         const val SECONDARY_KINFOLK_NAME_MAX = 80
         /** The server's own refusal, word for word. */
-        const val SECONDARY_KINFOLK_NAME_REQUIRED = "A secondary kinfolk needs a name."
+        const val SECONDARY_KINFOLK_NAME_REQUIRED = "A secondary Kinfolk needs a name."
 
         // SECONDARY_LABEL_MAX and DEFAULT_SECONDARY_LABEL lived here for the
         // admin invite form's label field. Both went with it: a label names a

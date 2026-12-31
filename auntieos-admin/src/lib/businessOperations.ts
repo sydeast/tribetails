@@ -86,7 +86,7 @@ export const NUMBER_FIELDS = {
    * would refuse every arrival; the switch beside it is how the check is
    * turned off.
    */
-  arrivalRadiusMeters: { min: 10, max: 5000, unit: 'metres' },
+  arrivalRadiusMeters: { min: 10, max: 5000, unit: 'meters' },
 } as const satisfies Record<string, NumberFieldSpec>;
 
 /**
@@ -296,7 +296,7 @@ export function validateTimeBlocks(
   const clash = firstActiveOverlap(out);
   if (clash) {
     return {
-      error: `"${clash[0]}" and "${clash[1]}" overlap. Two blocks a kinfolk can book at the same moment cannot both be on, because a visit in the overlap would be labelled with whichever came first.`,
+      error: `"${clash[0]}" and "${clash[1]}" overlap. Two blocks a Kinfolk can book at the same moment cannot both be on, because a visit in the overlap would be labelled with whichever came first.`,
     };
   }
   return { value: out };

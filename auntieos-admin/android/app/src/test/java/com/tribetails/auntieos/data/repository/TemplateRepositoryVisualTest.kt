@@ -104,14 +104,14 @@ class TemplateRepositoryVisualTest {
         val payload = slot<Map<String, Any>>()
         val functions = functionsFor(
             "previewEmailTemplate",
-            mapOf("subject" to "Reset", "html" to "<html>framed</html>", "text" to "framed", "issues" to listOf("Removed an image that is not from your Cloudinary library.")),
+            mapOf("subject" to "Reset", "html" to "<html>framed</html>", "text" to "framed", "issues" to listOf("Removed an image that is not from your gallery.")),
             payload,
         )
         val preview = TemplateRepository(functions).previewEmailTemplate("Reset", "Headline", "<p>Hi</p>", "auth.password.reset").getOrThrow()
         assertEquals(mapOf("subject" to "Reset", "headline" to "Headline", "content" to "<p>Hi</p>", "catalogKey" to "auth.password.reset"), payload.captured)
         assertEquals("<html>framed</html>", preview.html)
         assertEquals("framed", preview.text)
-        assertEquals(listOf("Removed an image that is not from your Cloudinary library."), preview.issues)
+        assertEquals(listOf("Removed an image that is not from your gallery."), preview.issues)
     }
 
     @Test

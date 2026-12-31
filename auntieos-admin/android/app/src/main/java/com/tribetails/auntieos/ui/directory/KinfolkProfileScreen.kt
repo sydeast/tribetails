@@ -826,7 +826,7 @@ private fun AuntieNotesPanel(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (dossier == null || dossier.needsMoreSamples) {
                 NeedsMoreSamplesBanner(
-                    message = "Not enough comms history yet to summarize this kinfolk. Send/receive a few more messages.",
+                    message = "Not enough comms history yet to summarize this Kinfolk. Send/receive a few more messages.",
                 )
             }
             val summary = listOf(dossier?.tldr.orEmpty(), dossier?.rawSummary.orEmpty())

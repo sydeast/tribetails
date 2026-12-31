@@ -76,7 +76,7 @@ export function writeCalendarProblem(
 ): string | null {
   const value = writeCalendarId.trim();
   if (value === '') {
-    return 'Pick the calendar AuntieOS should write visits to.';
+    return 'Pick the calendar AuntieOS should write KinCare sessions to.';
   }
   if (value.toLowerCase() !== PRIMARY_CALENDAR_ID && !CALENDAR_ID_PATTERN.test(value)) {
     return (

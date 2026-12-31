@@ -326,7 +326,7 @@ export function AddKinfolkDialog({
     const name = pendingHouseholdName(offered);
     return (
       <Dialog
-        title="Add kinfolk"
+        title="Add Kinfolk"
         onClose={onClose}
         footer={
           <>
@@ -357,7 +357,7 @@ export function AddKinfolkDialog({
       !isBlankDrafts(ecDrafts));
   return (
     <Dialog
-      title="Add kinfolk"
+      title="Add Kinfolk"
       onClose={closeUnlessSaving}
       // #1993: Enter in a field does what the Add button does.
       onSubmit={() => void handleSave()}
@@ -373,7 +373,7 @@ export function AddKinfolkDialog({
                   : 'Adding…'
                 : createdId !== null
                   ? 'Save Emergency Contact'
-                  : 'Add kinfolk'
+                  : 'Add Kinfolk'
             }
             onClick={() => void handleSave()}
             disabled={saving}

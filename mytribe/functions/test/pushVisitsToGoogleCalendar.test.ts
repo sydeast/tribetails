@@ -135,7 +135,7 @@ describe('buildEventBody', () => {
     });
     const body = buildEventBody(session, '2026-08-01T10:00:00.000Z');
     expect(body.summary).toBe('Drop-in visit for kin-1');
-    expect(body.description).toContain('Visit sess-9');
+    expect(body.description).toContain('KinCare session sess-9');
     expect(body.extendedProperties.private.tribetailsSessionId).toBe('sess-9');
     expect(body.end.dateTime).toBe('2026-08-01T10:00:00.000Z');
   });

@@ -238,7 +238,7 @@ function report(summary: Summary, writes: PlannedWrite[], mode: Mode): void {
     console.log('');
     console.log('-- planned copies --');
     for (const w of writes) {
-      const what = w.stamp.source === 'builtIn' ? 'Standard Visit' : `"${w.stamp.templateName}"`;
+      const what = w.stamp.source === 'builtIn' ? 'Standard KinCare' : `"${w.stamp.templateName}"`;
       console.log(`  ${REPORTS_COLLECTION}/${w.reportId}  ${w.stamp.done.length} task(s) done, from ${what}`);
     }
   }

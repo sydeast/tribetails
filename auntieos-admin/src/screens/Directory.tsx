@@ -333,7 +333,7 @@ function noMatchHint(query: string, tag: string, show?: KinShow, kinfolkShow?: K
   if (q !== '' && tag !== '') return `No matches for "${q}" tagged "${tag}".`;
   if (tag !== '') return `Nothing here is tagged "${tag}".`;
   // #1957: on the Kinfolk tab the Show picker alone can empty the list too.
-  if (q === '' && kinfolkShow === 'archived') return 'No archived kinfolk.';
+  if (q === '' && kinfolkShow === 'archived') return 'No archived Kinfolk.';
   if (q === '' && kinfolkShow === 'all') return 'Every household on file is archived. Choose Archived under Show to see them.';
   // #1902: on the Kin tab the Show picker alone can empty the list, so it is named.
   if (q === '' && show === 'archived') return 'No archived kin.';
@@ -686,13 +686,13 @@ export function Directory({
         <DenScreenHeading
           kicker={navKicker('directory')}
           title="Your"
-          accentTail="kinfolk"
+          accentTail="Kinfolk"
           subtitle="Every household and kin on file."
           trailing={
             <div className="directory__header-actions">
               {!isAuntie && (
                 <PrimaryButton
-                  label="Add kinfolk"
+                  label="Add Kinfolk"
                   onClick={() => setShowAddKinfolk(true)}
                   leading={<PlusGlyph />}
                 />
@@ -770,7 +770,7 @@ export function Directory({
             }
             aria-label={
               tab === 'kinfolk'
-                ? 'Search kinfolk by name, phone, or email'
+                ? 'Search Kinfolk by name, phone, or email'
                 : 'Search kin by name, species, or breed'
             }
           />
@@ -794,7 +794,7 @@ export function Directory({
               onChange={(e) =>
                 tab === 'kinfolk' ? setKinfolkTag(e.target.value) : setKinTag(e.target.value)
               }
-              aria-label={tab === 'kinfolk' ? 'Filter kinfolk by tag' : 'Filter kin by tag'}
+              aria-label={tab === 'kinfolk' ? 'Filter Kinfolk by tag' : 'Filter kin by tag'}
             >
               <option value={TAG_FILTER_ALL}>All tags</option>
               {(tab === 'kinfolk' ? kinfolkTagOptions : kinTagOptions).map((name) => (
@@ -816,7 +816,7 @@ export function Directory({
               className="directory__sort-select"
               value={kinfolkShow}
               onChange={(e) => setKinfolkShow(e.target.value as KinfolkShow)}
-              aria-label="Filter kinfolk by status"
+              aria-label="Filter Kinfolk by status"
             >
               {KINFOLK_SHOW_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -886,8 +886,8 @@ export function Directory({
           state={kinfolkState}
           what="kinfolk"
           isEmpty={(rows) => rows.length === 0}
-          loading={<LoadingRow label="Loading kinfolk…" className="den-hint" />}
-          empty={<EmptyHint>No kinfolk on file yet.</EmptyHint>}
+          loading={<LoadingRow label="Loading Kinfolk…" className="den-hint" />}
+          empty={<EmptyHint>No Kinfolk on file yet.</EmptyHint>}
         >
           {(rows) => {
             const visible = filterSortKinfolk(rows, query, sort, activeKinfolkTag, kinfolkShow);

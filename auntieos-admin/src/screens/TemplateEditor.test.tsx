@@ -1578,7 +1578,7 @@ describe('TemplateEditor: converting an old-format template (#953)', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
   it('lists what the conversion could not keep, and still lets the operator save', async () => {
-    const WARNING = 'Removed an image that is not from your Cloudinary library.';
+    const WARNING = 'Removed an image that is not from your gallery.';
     convertTemplateToVisual.mockResolvedValue(ok({ warnings: [WARNING] }));
     saveTemplate.mockResolvedValue({ templateId: 'auth.password.reset' });
     render(<TemplateEditor template={OLD()} onClose={vi.fn()} onSaved={vi.fn()} />);

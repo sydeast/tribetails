@@ -377,7 +377,7 @@ describe('KinTalesPendingWidget', () => {
     wire({ generated_drafts: { status: 'ready', data: [draft({ status: 'generated' })] } });
     render(<KinTalesPendingWidget onReviewTales={noop} />);
 
-    expect(screen.getByText('visit report')).toBeInTheDocument();
+    expect(screen.getByText('KinTale')).toBeInTheDocument();
     expect(screen.getByText('Biscuit had a lovely time.')).toBeInTheDocument();
     expect(screen.getByText(`DRAFT · Sara · ${TODAY}`)).toBeInTheDocument();
   });

@@ -99,7 +99,7 @@ fun decodeBroadcastAudiencePreview(dataJson: String): BroadcastAudiencePreview {
 
 /** The confirm's reach line, word for word the React admin's. */
 fun reachLine(p: BroadcastAudiencePreview): String {
-    val base = "${p.targeted} kinfolk match this audience (${p.withEmail} with an email address, " +
+    val base = "${p.targeted} Kinfolk match this audience (${p.withEmail} with an email address, " +
         "${p.withPhone} with a phone number, ${p.withApp} with the app)."
     if (p.withoutFirstName == 0) return base
     val who = if (p.withoutFirstName == 1) "1 has" else "${p.withoutFirstName} have"
@@ -153,5 +153,5 @@ fun splitSubjectLine(text: String): SubjectSplit {
 /** "12 kinfolk · Email, Text" for a broadcast row in Recent. */
 fun broadcastSummaryLine(send: RecentSend): String {
     val via = send.channels.joinToString(", ") { channelLabel(it) }
-    return if (via.isBlank()) "${send.recipientCount} kinfolk" else "${send.recipientCount} kinfolk · $via"
+    return if (via.isBlank()) "${send.recipientCount} Kinfolk" else "${send.recipientCount} Kinfolk · $via"
 }

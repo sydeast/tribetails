@@ -309,7 +309,7 @@ describe('KinTaleTemplates: the workflow modal', () => {
     // Basic settings keeps all six of its controls open at once.
     expect(screen.getByLabelText('Template name')).toBeInTheDocument();
     expect(screen.getByLabelText('Description')).toBeInTheDocument();
-    expect(screen.getByLabelText('Default message to kinfolk')).toBeInTheDocument();
+    expect(screen.getByLabelText('Default message to Kinfolk')).toBeInTheDocument();
     expect(await screen.findByRole('group', { name: 'Service types' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Make default template' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Active' })).toBeInTheDocument();
@@ -347,7 +347,7 @@ describe('KinTaleTemplates: the workflow modal', () => {
     await openNewTemplate();
     expect(screen.getByLabelText('Template name')).toHaveValue('New template');
     // Mark 23 of the 2026-08-17 walk: no canned default message on a fresh draft.
-    expect(screen.getByLabelText('Default message to kinfolk')).toHaveValue('');
+    expect(screen.getByLabelText('Default message to Kinfolk')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: /^cancel$/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -433,10 +433,10 @@ describe('KinTaleTemplates: create-from-default', () => {
     // Visit"); `lib/kinTale/model.ts` records why Android is the reference and
     // not the Compose desktop.
     await openNewTemplate();
-    expect(screen.getByDisplayValue('Standard Visit')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Standard KinCare')).toBeInTheDocument();
     // Even this seed carries no canned message: the built-in default's own
     // `defaultEmailMessage` is blank (mark 23 of the 2026-08-17 walk).
-    expect(screen.getByLabelText('Default message to kinfolk')).toHaveValue('');
+    expect(screen.getByLabelText('Default message to Kinfolk')).toHaveValue('');
   });
 
   it('New template starts a fresh, non-default draft', async () => {
