@@ -68,7 +68,7 @@ class InvoiceTermsPanelTest {
     fun pickingTermsAndSavingSavesThem() = runDesktopComposeUiTest {
         val loaded = BusinessSettings(businessName = "Tribe Tails")
         val fake = show(loaded)
-        pick("Due on receipt", "Due 14 days after the last visit")
+        pick("Due on receipt", "Due 14 days after the last KinCare session")
         onNodeWithText("Save payment terms").performScrollTo().performClick()
         waitUntil(timeoutMillis = 10_000) { fake.lastSavedBusinessSettings != null }
         assertEquals(loaded.copy(invoicePaymentTerms = "net_14_after_last_visit"), fake.lastSavedBusinessSettings)
@@ -79,7 +79,7 @@ class InvoiceTermsPanelTest {
         show(BusinessSettings())
         onNodeWithText("Due on receipt").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Due 30 days before the first visit").assertExists()
+        onNodeWithText("Due 30 days before the first KinCare session").assertExists()
         assertEquals(0, onAllNodesWithText("A date I pick myself").fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("Due 14 days after the invoice date").fetchSemanticsNodes().size)
     }
@@ -87,13 +87,13 @@ class InvoiceTermsPanelTest {
     @Test
     fun aStoredSettingReadsBack() = runDesktopComposeUiTest {
         show(BusinessSettings(invoicePaymentTerms = "net_7_before_first_visit"))
-        onNodeWithText("Due 7 days before the first visit").assertExists()
+        onNodeWithText("Due 7 days before the first KinCare session").assertExists()
     }
 
     @Test
     fun aRefusedSaveSavesNothing() = runDesktopComposeUiTest {
         val fake = show(BusinessSettings(), saveFails = true)
-        pick("Due on receipt", "Due on the day of the first visit")
+        pick("Due on receipt", "Due on the day of the first KinCare session")
         onNodeWithText("Save payment terms").performScrollTo().performClick()
         waitForIdle()
         assertNull(fake.lastSavedBusinessSettings)

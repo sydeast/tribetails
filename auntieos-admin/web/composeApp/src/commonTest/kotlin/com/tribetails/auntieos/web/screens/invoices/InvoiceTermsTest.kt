@@ -289,8 +289,8 @@ class InvoiceTermsTest {
         assertEquals(25, invoiceTermsDefs().size)
         assertEquals(InvoiceTermsCode.DUE_ON_RECEIPT, invoiceTermsDefs().first())
         assertEquals(InvoiceTermsCode.CUSTOM, invoiceTermsDefs().last())
-        assertEquals("Due 1 day after the last visit", InvoiceTermsCode.NET_1_AFTER_LAST_VISIT.label)
-        assertEquals("Due 1 day before the first visit", InvoiceTermsCode.NET_1_BEFORE_FIRST_VISIT.label)
+        assertEquals("Due 1 day after the last KinCare session", InvoiceTermsCode.NET_1_AFTER_LAST_VISIT.label)
+        assertEquals("Due 1 day before the first KinCare session", InvoiceTermsCode.NET_1_BEFORE_FIRST_VISIT.label)
         invoiceTermsDefs().forEach { assertFalse(Regex("""\b1 days\b""").containsMatchIn(it.label), it.wire) }
     }
 
